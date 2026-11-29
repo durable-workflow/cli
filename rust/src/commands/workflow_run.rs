@@ -5,7 +5,7 @@ use crate::cli::Input;
 use crate::client::Context;
 use crate::commands::workflow::with_namespace;
 use crate::error::CliError;
-use crate::{formatter, output, php};
+use crate::{formatter, output, payload, php};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -189,7 +189,15 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         ("Memo", "memo"),
         ("Search Attributes", "search_attributes"),
     ] {
-        if let Some(value) = result.get(key).filter(|value| !value.is_null()) {
+        let protected = match key {
+            "input" => result.get("input_envelope"),
+            "output" => result.get("output_envelope"),
+            _ => None,
+        }
+        .and_then(payload::operator_payload_label);
+        if let Some(preview) = protected {
+            lines.push(format!("  {label}: {preview}"));
+        } else if let Some(value) = result.get(key).filter(|value| !value.is_null()) {
             lines.push(format!(
                 "  {label}: {}",
                 formatter::display_text(&php::json_encode(value))
@@ -304,6 +312,11 @@ pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
         return Ok(0);
     }
     formatter::writeln_out(&format!("Namespace: {namespace}"));
+    for event in &mut events {
+        if let Some(details) = event.get_mut("payload") {
+            payload::project_operator_payloads(details);
+        }
+    }
     let rows = events
         .iter()
         .map(|event| {

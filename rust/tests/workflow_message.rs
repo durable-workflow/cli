@@ -607,6 +607,33 @@ fn query_posts_input_without_a_key_and_prints_the_result() {
     );
 }
 
+#[test]
+fn query_labels_protected_results_and_keeps_the_machine_envelope() {
+    let scratch = Scratch::new();
+    let blob = "wwELpww/1sMRygAAAA==";
+    let envelope = json!({"codec":"avro","blob":blob});
+    let response = || {
+        ok(json!({
+            "workflow_id": "chk-42",
+            "query_name": "status",
+            "result": null,
+            "result_envelope": envelope,
+            "control_plane": contract("query", json!({})),
+        }))
+    };
+    let server = Server::new(vec![response(), response()]);
+    let args = ["workflow:query", "chk-42", "status"];
+    let output = scratch.run(&server.url, &args);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.ends_with("Protected payload\n"), "{stdout}");
+    assert!(!stdout.contains(blob), "{stdout}");
+    let output = scratch.run(&server.url, &[args[0], args[1], args[2], "--json"]);
+    let json = stdout_json(&output);
+    assert_eq!(json["result_envelope"], envelope);
+    assert_eq!(json["result"], Value::Null);
+}
+
 /// Cluster info of a Server with the update outcome read route (native
 /// Server 3.6.0, Server #1131).
 fn outcome_info() -> Value {
@@ -689,6 +716,36 @@ fn update_outcome_reads_a_completed_result_once_without_resubmitting() {
     assert!(stdout.contains(r#""blob": "{\"quota\":50}""#), "{stdout}");
     assert!(!stdout.contains("pending"), "{stdout}");
     assert!(server.lines().iter().all(|line| line.starts_with("GET ")));
+}
+
+#[test]
+fn update_outcome_labels_protected_and_unavailable_external_payloads() {
+    let scratch = Scratch::new();
+    for (envelope, label) in [
+        (
+            json!({"codec":"avro","blob":"wwELpww/1sMRygAAAA=="}),
+            "Protected payload",
+        ),
+        (
+            json!({"codec":"avro","external_payload":{"reference_id":"opaque-reference"}}),
+            "External payload unavailable",
+        ),
+    ] {
+        let server = Server::with_info(
+            outcome_info(),
+            vec![ok(receipt(json!({
+                "update_status": "completed",
+                "result_envelope": envelope,
+            })))],
+        );
+        let output = scratch.run(&server.url, &["workflow:update-outcome", "chk-42", "upd-1"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(&format!("  Result: {label}\n")), "{stdout}");
+        assert!(!stdout.contains("opaque-reference"), "{stdout}");
+        assert!(!stdout.contains("wwELpww/1sMRygAAAA=="), "{stdout}");
+        assert_eq!(server.lines(), [OUTCOME_READ]);
+    }
 }
 
 #[test]

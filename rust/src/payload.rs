@@ -205,6 +205,49 @@ fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Operator preview for the public ProtectedValue Avro header and opaque
+/// external envelopes. Reading the label needs no payload key or network I/O.
+pub fn operator_payload_label(value: &Value) -> Option<&'static str> {
+    const PROTECTED_HEADER: &[u8] = b"\xC3\x01\x0B\xA7\x0C\x3F\xD6\xC3\x11\xCA";
+
+    if value.as_object().is_some_and(|fields| fields.len() == 2)
+        && value["$type"] == "protected"
+        && value["version"].as_u64().is_some_and(|version| version > 0)
+    {
+        return Some("Protected payload");
+    }
+    if value["codec"] == "avro" && value["external_payload"].is_object() {
+        return Some("External payload unavailable");
+    }
+    let blob = if value["codec"] == "avro" {
+        value["blob"].as_str()
+    } else {
+        value.as_str()
+    }?;
+    if base64_decode(&blob.as_bytes()[..blob.len().min(16)])
+        .is_some_and(|bytes| bytes.starts_with(PROTECTED_HEADER))
+    {
+        return Some("Protected payload");
+    }
+    None
+}
+
+/// Replace only structured payload envelopes in human-readable history.
+pub fn project_operator_payloads(value: &mut Value) {
+    if let Some(label) = value
+        .as_object()
+        .and_then(|_| operator_payload_label(value))
+    {
+        *value = Value::String(label.to_owned());
+        return;
+    }
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(project_operator_payloads),
+        Value::Array(items) => items.iter_mut().for_each(project_operator_payloads),
+        _ => {}
+    }
+}
+
 /// The request body PHP sends, or the refusal its JSON encoder raises while
 /// sending it, reported as 2.x reports a request that never left: after the
 /// compatibility preflight, as a transport failure.

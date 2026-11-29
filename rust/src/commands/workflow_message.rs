@@ -222,10 +222,17 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     formatter::writeln_out("<info>Query result</info>");
     namespace_line(&result);
     optional_line(&result, "Query", "query_name");
-    // Pretty JSON keeps its line breaks; only console markup is escaped.
-    formatter::writeln_out(&formatter::escape(&php::json_encode_pretty(
-        result.get("result").unwrap_or(&Value::Null),
-    )));
+    if let Some(label) = result
+        .get("result_envelope")
+        .and_then(payload::operator_payload_label)
+    {
+        formatter::writeln_out(label);
+    } else {
+        // Pretty JSON keeps its line breaks; only console markup is escaped.
+        formatter::writeln_out(&formatter::escape(&php::json_encode_pretty(
+            result.get("result").unwrap_or(&Value::Null),
+        )));
+    }
     Ok(0)
 }
 
@@ -338,6 +345,12 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     optional_line(&result, "Update Status", "update_status");
     optional_line(&result, "Wait For", "wait_for");
     receipt_lines(&result);
+    if let Some(label) = result
+        .get("result_envelope")
+        .and_then(payload::operator_payload_label)
+    {
+        formatter::writeln_out(&format!("  Result: {label}"));
+    }
     // Only a Server with the read route (native, Server #1131) gets the
     // hint, so 2.x output is unchanged elsewhere.
     if crate::compat::advertises_capability(&info, UPDATE_OUTCOME_READS)
@@ -471,14 +484,14 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
     optional_line(&result, "Closed At", "closed_at");
     match status.as_deref() {
         Some("completed") => {
-            formatter::writeln_out("  Result Envelope:");
-            // Pretty JSON keeps its line breaks; only console markup is
-            // escaped. An encoded null is still a result.
-            for line in
-                php::json_encode_pretty(result.get("result_envelope").unwrap_or(&Value::Null))
-                    .lines()
-            {
-                formatter::writeln_out(&format!("    {}", formatter::escape(line)));
+            let envelope = result.get("result_envelope").unwrap_or(&Value::Null);
+            if let Some(label) = payload::operator_payload_label(envelope) {
+                formatter::writeln_out(&format!("  Result: {label}"));
+            } else {
+                formatter::writeln_out("  Result Envelope:");
+                for line in php::json_encode_pretty(envelope).lines() {
+                    formatter::writeln_out(&format!("    {}", formatter::escape(line)));
+                }
             }
         }
         Some("accepted") => {

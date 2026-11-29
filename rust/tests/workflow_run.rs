@@ -197,6 +197,40 @@ fn describe_encodes_identifiers_as_single_path_segments() {
 }
 
 #[test]
+fn human_run_descriptions_label_protected_and_unavailable_external_payloads() {
+    let scratch = Scratch::new();
+    let mut body = run_body("completed");
+    body["input_envelope"] = json!({"codec":"avro","blob":"wwELpww/1sMRygAAAA=="});
+    body["output_envelope"] =
+        json!({"codec":"avro","external_payload":{"reference_id":"reference"}});
+    let server = Server::new(
+        info(),
+        vec![ok(body.clone()), ok(body.clone()), ok(body.clone())],
+    );
+    for args in [
+        vec!["workflow:describe", "chk-42", "--run-id=run-7"],
+        vec!["workflow:show-run", "chk-42", "run-7"],
+    ] {
+        let output = scratch.run(&server.url, &args);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("  Input: Protected payload\n"), "{stdout}");
+        assert!(
+            stdout.contains("  Output: External payload unavailable\n"),
+            "{stdout}"
+        );
+        assert!(!stdout.contains("wwELpww/1sMRygAAAA=="), "{stdout}");
+    }
+    let output = scratch.run(
+        &server.url,
+        &["workflow:show-run", "chk-42", "run-7", "--json"],
+    );
+    let result = json_stdout(&output);
+    assert_eq!(result["input_envelope"], body["input_envelope"]);
+    assert_eq!(result["output_envelope"], body["output_envelope"]);
+}
+
+#[test]
 fn describe_without_a_truthy_run_id_reads_the_current_run() {
     let scratch = Scratch::new();
     for run_id in ["--run-id=0", "--run-id="] {
@@ -327,6 +361,35 @@ fn history_follows_every_page_and_returns_one_envelope() {
             "GET /prefix/api/workflows/chk-42/runs/run-7/history?wait_new_event=0&page_size=2&next_page_token=page%2F2 HTTP/1.1",
         ]
     );
+}
+
+#[test]
+fn human_history_labels_protected_envelopes_and_preserves_machine_payloads() {
+    let scratch = Scratch::new();
+    let blob = "wwELpww/1sMRygAAAA==";
+    let payload = json!({
+        "activity": {"result": {"codec": "avro", "blob": blob}},
+        "attempt_number": 1,
+    });
+    let events = json!([{"sequence":7,"event_type":"ActivityCompleted","payload":payload}]);
+    let server = Server::new(
+        info(),
+        vec![
+            history_page(events.clone(), None),
+            history_page(events, None),
+        ],
+    );
+    let output = scratch.run(&server.url, &["workflow:history", "chk-42", "run-7"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Protected payload"), "{stdout}");
+    assert!(stdout.contains("ActivityCompleted"), "{stdout}");
+    assert!(!stdout.contains(blob), "{stdout}");
+    let result = json_stdout(&scratch.run(
+        &server.url,
+        &["workflow:history", "chk-42", "run-7", "--json"],
+    ));
+    assert_eq!(result["events"][0]["payload"], payload);
 }
 
 #[test]

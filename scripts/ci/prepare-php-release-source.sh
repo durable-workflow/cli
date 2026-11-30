@@ -13,6 +13,24 @@ git -C "$root" worktree add --quiet --detach "$directory" "$commit"
 epoch="$(git -C "$directory" log -1 --format=%ct)"
 [[ "$epoch" =~ ^[0-9]+$ ]]
 
+python3 -I -S -B - "$directory" "$epoch" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+directory = Path(sys.argv[1])
+source = directory / "box.json"
+if not source.exists():
+    source = directory / "box.json.dist"
+configuration = json.loads(source.read_text())
+configuration["timestamp"] = "@" + sys.argv[2]
+output = directory / "box.release.json"
+with output.open("x") as file:
+    json.dump(configuration, file, indent=4)
+    file.write("\n")
+output.chmod(0o400)
+PYTHON
+
 for path in vendor build; do
     [[ ! -L "$directory/$path" ]]
     mkdir -p "$directory/$path"

@@ -443,7 +443,7 @@ jobs:
 
       - name: Build PHAR
         working-directory: ${{ steps.package.outputs.directory }}
-        run: box compile --no-parallel
+        run: box compile --configuration box.release.json --no-parallel
 
       - name: Verify PHAR
         working-directory: ${{ steps.package.outputs.directory }}

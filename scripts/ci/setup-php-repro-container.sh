@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+if [[ "$#" != 0 && ( "$#" != 1 || "$1" != prepare ) ]]; then exit 2; fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 metadata="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/cli-repro-setup.XXXXXX")"
 trap 'rm -rf -- "$metadata"' EXIT

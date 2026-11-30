@@ -6,15 +6,29 @@ case "$command" in php|composer|box) ;; *) echo 'Invoke this PHAR launcher as ph
 root="${CLI_PHP_CI_ROOT:?PHP CI repository root is required}"
 state="${CLI_PHP_CI_STATE:?PHP CI state directory is required}"
 image="${CLI_PHP_CI_IMAGE:?PHP CI image is required}"
+control="$root"
+work_directory="$PWD"
+if [[ -n "${CLI_PHP_RELEASE_SOURCE:-}" ]] &&
+    [[ "$PWD" == "$CLI_PHP_RELEASE_SOURCE" ||
+        ( "${1:-}" == "${GITHUB_ACTION_PATH:-/unused}/verify.php" && "${3:-}" == "$CLI_PHP_RELEASE_SOURCE" ) ]]; then
+    [[ "$control" == "$(cd "$(dirname "$(realpath -- "$0")")/../.." && pwd -P)" ]]
+    root="$CLI_PHP_RELEASE_SOURCE"
+    [[ "$root" == "${RUNNER_TEMP:?}"/cli-php-release.* && "$(realpath -e -- "$root")" == "$root" && -O "$root" ]]
+    [[ "$(dirname -- "$root")" == "$RUNNER_TEMP" ]]
+    [[ "$PWD" == "$root" || "$PWD" == "$control" ]]
+    work_directory="$root"
+fi
 if [[ ! "$image" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     echo 'PHP CI must use the inspected immutable image config ID.' >&2
     exit 1
 fi
 
-options=(--rm --init --interactive --name "cli-php-ci-${command}-${BASHPID}"
+prefix="${CLI_PHP_CI_CONTAINER_PREFIX:-cli-php-ci}"
+[[ "$prefix" =~ ^[a-z0-9][a-z0-9-]*$ ]]
+options=(--rm --init --interactive --name "$prefix-${command}-${BASHPID}"
     --cpus 2 --memory 2g --pids-limit 512 --network host
     --cap-drop ALL --security-opt no-new-privileges
-    --user "$(id -u):$(id -g)" --workdir "$PWD"
+    --user "$(id -u):$(id -g)" --workdir "$work_directory"
     --env "HOME=$state/home"
     --mount "type=bind,source=$root,target=$root,readonly"
     --mount "type=bind,source=$state,target=$state,readonly")
@@ -34,11 +48,14 @@ generated="$root/src/GeneratedBuildInfo.php"
 }
 [[ -n "$(find "$generated" -prune -type f -links 1)" ]] || exit 1
 options+=(--mount "type=bind,source=$generated,target=$generated"
-    --mount "type=bind,source=$root/docker/php-ci/phar.ini,target=/usr/local/etc/php/conf.d/zz-cli-phar.ini,readonly")
+    --mount "type=bind,source=$control/docker/php-ci/phar.ini,target=/usr/local/etc/php/conf.d/zz-cli-phar.ini,readonly")
 
 # The Composer verifier is a composite action outside the checkout.
 if [[ -n "${GITHUB_ACTION_PATH:-}" ]]; then
     options+=(--mount "type=bind,source=$GITHUB_ACTION_PATH,target=$GITHUB_ACTION_PATH,readonly")
+fi
+if [[ "$root" != "$control" ]]; then
+    options+=(--mount "type=bind,source=$control/scripts/ci/exec-box.php,target=$control/scripts/ci/exec-box.php,readonly")
 fi
 git_directory="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
 if [[ "$git_directory" != "$root/"* ]]; then
@@ -84,6 +101,6 @@ if [[ "$command" = box ]]; then
         && -n "$(find "$artifact" -prune -type f -links 1 -perm 0400)" ]] || {
         echo 'Box must be a single-link owned read-only artifact.' >&2; exit 1;
     }
-    exec docker run "${options[@]}" "$image" php "$root/scripts/ci/exec-box.php" "$state/artifacts/box.phar" "${arguments[@]}"
+    exec docker run "${options[@]}" "$image" php "$control/scripts/ci/exec-box.php" "$state/artifacts/box.phar" "${arguments[@]}"
 fi
 exec docker run "${options[@]}" "$image" "$command" "${arguments[@]}"

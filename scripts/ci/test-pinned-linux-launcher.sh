@@ -10,8 +10,8 @@ case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
     linux/aarch64|linux/arm64) platform=linux/arm64; expected=dw-linux-aarch64 ;;
     *) exit 2 ;;
 esac
-[[ "$binary" == "$root/build/$expected" && "$(realpath -e -- "$binary")" == "$binary" && -x "$binary" ]]
-[[ "$(realpath -e -- "$root/vendor")" == "$root/vendor" && -f "$root/vendor/autoload.php" ]]
+[[ "$binary" == "$root/build/$expected" && -x "$binary" && "$(realpath "$binary")" == "$binary" ]]
+[[ -f "$root/vendor/autoload.php" && "$(realpath "$root/vendor")" == "$root/vendor" ]]
 
 image="cli-launcher-qualification:${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-${expected#dw-}"
 docker build --platform "$platform" --network none --tag "$image" - < "$root/docker/php-ci/Dockerfile.launcher-qualification"

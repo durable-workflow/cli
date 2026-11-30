@@ -531,7 +531,9 @@ SH;
         self::assertStringContainsString('release-control/scripts/verify-public-release-assets.sh', $releaseWorkflow);
         self::assertStringContainsString('durable-workflow.cli.release-control-authority/v1', $releaseWorkflow);
         self::assertStringContainsString('"control": {"ref": "%s", "commit": "%s"}', $releaseWorkflow);
-        self::assertSame(3, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
+        self::assertSame(2, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
+        self::assertStringContainsString('RELEASE_SOURCE_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
+        self::assertStringContainsString('prepare-php-release-source.sh "$RELEASE_SOURCE_COMMIT"', $releaseWorkflow);
         self::assertStringNotContainsString('|| github.ref }}', $releaseWorkflow);
         self::assertStringContainsString('EXPECTED_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
         self::assertSame(2, substr_count($releaseWorkflow, 'RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}'));
@@ -568,7 +570,9 @@ SH);
         self::assertTrue(chmod($fakeGh, 0755));
 
         self::assertStringContainsString('PUSH_COMMIT: ${{ github.sha }}', $releaseWorkflow);
-        self::assertSame(3, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
+        self::assertSame(2, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
+        self::assertStringContainsString('RELEASE_SOURCE_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
+        self::assertStringContainsString('prepare-php-release-source.sh "$RELEASE_SOURCE_COMMIT"', $releaseWorkflow);
         self::assertSame(2, substr_count($releaseWorkflow, 'RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}'));
 
         $environment = [
@@ -691,7 +695,10 @@ SH);
         $generator = self::readRepoFile('scripts/generate-build-info.php');
 
         self::assertStringContainsString('SOURCE_DATE_EPOCH', $releaseWorkflow);
-        self::assertStringContainsString('Pin SOURCE_DATE_EPOCH', $releaseWorkflow);
+        $releaseSource = self::readRepoFile('scripts/ci/prepare-php-release-source.sh');
+        self::assertStringContainsString('log -1 --format=%ct', $releaseSource);
+        self::assertStringContainsString('SOURCE_DATE_EPOCH=%s', $releaseSource);
+        self::assertStringContainsString('box compile --config box.release.json', $releaseWorkflow);
         self::assertStringContainsString('Normalize input mtimes', $releaseWorkflow);
 
         self::assertStringContainsString('SOURCE_DATE_EPOCH', $buildScript);

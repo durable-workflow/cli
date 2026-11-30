@@ -1,3 +1,5 @@
 FROM docker.io/library/php@sha256:85da896b3eeb8bcd83fe612e51a529b7d5983a1fab92ef5f63c7ac6e2842fc46
 
 RUN docker-php-ext-install -j2 pcntl
+
+USER 65534:65534

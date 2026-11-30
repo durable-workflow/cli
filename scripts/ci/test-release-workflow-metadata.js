@@ -195,7 +195,9 @@ test('native launcher qualification reuses the guarded PHAR dependency artifact'
   const native = workflow.split('\n  build-binary:')[1].split(/\n {2}(?=\S)/)[0];
 
   assert.match(phar, /launcher-vendor-id: \$\{\{ steps\.launcher_vendor\.outputs\.artifact-id \}\}/);
-  assert.match(phar, /id: launcher_vendor[\s\S]*?name: launcher-vendor\n\s+path: vendor\//);
+  assert.match(phar, /ref: \$\{\{ github\.sha \}\}\n\s+persist-credentials: false/);
+  assert.match(phar, /id: package\n\s+env:\n\s+RELEASE_SOURCE_COMMIT: \$\{\{ needs\.resolve-release\.outputs\.commit \}\}/);
+  assert.match(phar, /id: launcher_vendor[\s\S]*?name: launcher-vendor\n\s+path: \$\{\{ steps\.package\.outputs\.directory \}\}\/vendor\//);
   assert.match(workflow, /artifact-ids: \$\{\{ needs\.build-phar\.outputs\.launcher-vendor-id \}\}\n\s+path: vendor\n\s+digest-mismatch: error/);
   assert.match(native, /needs: \[resolve-release, release-preflight, build-phar\]/);
   assert.doesNotMatch(native, /composer install/);

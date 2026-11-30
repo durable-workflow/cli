@@ -366,7 +366,7 @@ jobs:
   build-phar:
     name: Build PHAR
     needs: [resolve-release, release-preflight]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: >-
       needs.resolve-release.outputs.cache_warm != 'true' &&
       (github.event_name != 'workflow_dispatch' ||
@@ -378,15 +378,18 @@ jobs:
     outputs:
       phar-name: dw.phar
       launcher-vendor-id: ${{ steps.launcher_vendor.outputs.artifact-id }}
-    env:
-      BOX_VERSION: '4.6.6'
-      GITHUB_TOKEN: ${{ github.token }}
-      PHP_VERSION: '8.4'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
           fetch-depth: 0
-          ref: ${{ needs.resolve-release.outputs.commit }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Select the exact release package source
+        id: package
+        env:
+          RELEASE_SOURCE_COMMIT: ${{ needs.resolve-release.outputs.commit }}
+        run: bash scripts/ci/prepare-php-release-source.sh "$RELEASE_SOURCE_COMMIT"
 
       - name: Set up Python for verified dependency trust
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
@@ -401,24 +404,19 @@ jobs:
       - name: Disable APT download retries (CVE-2026-109518)
         run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
+      - name: Check out the accepted PHP container build source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
-          php-version: ${{ env.PHP_VERSION }}
-          tools: composer:2.10.3, box:${{ env.BOX_VERSION }}
-          coverage: none
-          ini-values: phar.readonly=0
+          repository: durable-workflow/.github
+          ref: 18783be6bef737cc778e4c7282a8797e39daa61a
+          path: .central-apt-source
+          persist-credentials: false
 
-      - name: Pin SOURCE_DATE_EPOCH for reproducible build
-        run: |
-          # Pin the build clock to the tag-pointed commit so the PHAR
-          # produced here matches the PHAR an operator rebuilds locally
-          # from the same tag. See docs/distribution.md.
-          epoch=$(git log -1 --pretty=%ct)
-          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
-          echo "SOURCE_DATE_EPOCH pinned to $epoch ($(date -u -d "@$epoch" +%FT%TZ))"
+      - name: Build and prepare the pinned PHAR caller profile
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/setup-php-phar-container.sh" prepare
 
       - name: Generate build metadata
+        working-directory: ${{ steps.package.outputs.directory }}
         env:
           DW_CLI_VERSION: ${{ needs.resolve-release.outputs.tag }}
         run: |
@@ -427,11 +425,15 @@ jobs:
 
       - name: Verify actual Composer dependency trust
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
+        with:
+          working-directory: ${{ steps.package.outputs.directory }}
 
       - name: Install dependencies
+        working-directory: ${{ steps.package.outputs.directory }}
         run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
 
       - name: Normalize input mtimes for reproducible PHAR
+        working-directory: ${{ steps.package.outputs.directory }}
         run: |
           # Box hashes archive entry mtimes. Pinning them to the build
           # epoch (which is itself the commit time) makes the PHAR's
@@ -440,11 +442,13 @@ jobs:
           [ -f src/GeneratedBuildInfo.php ] && touch -h -d "@$SOURCE_DATE_EPOCH" src/GeneratedBuildInfo.php
 
       - name: Build PHAR
-        run: box compile --no-parallel
+        working-directory: ${{ steps.package.outputs.directory }}
+        run: box compile --config box.release.json --no-parallel
 
       - name: Verify PHAR
+        working-directory: ${{ steps.package.outputs.directory }}
         run: |
-          php build/dw.phar --version || true
+          php build/dw.phar --version
           box info build/dw.phar
 
       - name: Retain locked launcher qualification dependencies
@@ -452,14 +456,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: launcher-vendor
-          path: vendor/
+          path: ${{ steps.package.outputs.directory }}/vendor/
           if-no-files-found: error
           retention-days: 1
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: dw-phar
-          path: build/dw.phar
+          path: ${{ steps.package.outputs.directory }}/build/dw.phar
           if-no-files-found: error
 
   build-binary:
@@ -1028,16 +1032,6 @@ jobs:
           ./spc micro:combine ../../build/dw.phar \
             --output=../../build/dw-${{ matrix.name }}
 
-      - name: Set up external PHP for native launcher qualification
-        if: needs.resolve-release.outputs.cache_warm != 'true' && runner.os != 'macOS'
-        timeout-minutes: 10
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
-        with:
-          php-version: '8.4'
-          extensions: pcntl, posix
-          tools: none
-          coverage: none
-
       - name: Install macOS qualification tools
         if: needs.resolve-release.outputs.cache_warm != 'true' && runner.os == 'macOS'
         timeout-minutes: 10
@@ -1081,9 +1075,14 @@ jobs:
 
       - name: Qualify direct signals in the packaged POSIX launcher
         if: needs.resolve-release.outputs.cache_warm != 'true'
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
-          php scripts/ci/test-start-dev-signals.php "$GITHUB_WORKSPACE/build/dw-${{ matrix.name }}"
+          binary="$GITHUB_WORKSPACE/build/dw-${{ matrix.name }}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash scripts/ci/test-pinned-linux-launcher.sh "$binary"
+          else
+            php scripts/ci/test-start-dev-signals.php "$binary"
+          fi
 
       - name: Retain the verified standalone dependency inventory
         if: needs.resolve-release.outputs.cache_warm != 'true'

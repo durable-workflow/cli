@@ -45,10 +45,9 @@ class PharLauncherTests(unittest.TestCase):
                            'COMPOSER_AUTH':'synthetic-secret', 'GITHUB_TOKEN':'synthetic-secret',
                            'PHP_INI_SCAN_DIR':'untrusted', 'DW_TOKEN':'synthetic-secret',
                            'GITHUB_SHA':'a'*40, 'SOURCE_DATE_EPOCH':'123'}
-            if mutate:
-                mutate(root, state, environment)
+            cwd = mutate(root, state, environment) if mutate else None
             args = [str(state/'bin/composer') if x == '{composer}' else x for x in arguments]
-            result = subprocess.run([str(state/'bin'/command), *args], cwd=root, env=environment,
+            result = subprocess.run([str(state/'bin'/command), *args], cwd=cwd or root, env=environment,
                                     capture_output=True, text=True, timeout=10)
             return result, str(root), str(state)
 
@@ -103,6 +102,25 @@ class PharLauncherTests(unittest.TestCase):
         result, _, _ = self.invoke('box', mutate=hardlinked)
         self.assertNotEqual(0, result.returncode)
         self.assertEqual('', result.stdout)
+
+    def test_historical_release_uses_the_protected_box_launcher_and_ini(self):
+        def historical(root, _state, environment):
+            release = root.parent/'cli-php-release.fixture'
+            for path in ('build', 'src', 'vendor'):
+                (release/path).mkdir(parents=True)
+            (release/'src/GeneratedBuildInfo.php').touch()
+            subprocess.run(['git', 'init', '--quiet', str(release)], check=True)
+            environment.update(RUNNER_TEMP=str(root.parent), CLI_PHP_RELEASE_SOURCE=str(release))
+            return release
+
+        result, root, state = self.invoke('box', ('compile',), mutate=historical)
+        self.assertEqual(0, result.returncode, result.stderr)
+        options = json.loads(result.stdout)
+        release = str(Path(root).parent/'cli-php-release.fixture')
+        self.assertEqual(release, options[options.index('--workdir') + 1])
+        self.assertIn(f'type=bind,source={release},target={release},readonly', options)
+        self.assertIn(f'type=bind,source={root}/scripts/ci/exec-box.php,target={root}/scripts/ci/exec-box.php,readonly', options)
+        self.assertEqual(['php', root+'/scripts/ci/exec-box.php', state+'/artifacts/box.phar', 'compile'], options[-4:])
 
 
 @unittest.skipUnless(os.environ.get('CLI_PHP_CI_TEST_IMAGE'), 'requires inspected PHP image')

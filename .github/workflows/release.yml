@@ -413,7 +413,7 @@ jobs:
           persist-credentials: false
 
       - name: Build and prepare the pinned PHAR caller profile
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/setup-php-phar-container.sh" prepare
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/setup-php-phar-container.sh" prepare 8.4
 
       - name: Generate build metadata
         working-directory: ${{ steps.package.outputs.directory }}

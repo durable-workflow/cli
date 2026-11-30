@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-if [[ "$#" != 0 && ( "$#" != 1 || "$1" != prepare ) ]]; then exit 2; fi
+minor="${2:-8.4}"
+[[ "$#" -le 2 && "${1:-prepare}" == prepare && "$minor" == 8.4 ]]
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 metadata="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/cli-repro-setup.XXXXXX")"
 trap 'rm -rf -- "$metadata"' EXIT
@@ -10,7 +11,7 @@ trap 'rm -rf -- "$metadata"' EXIT
 # Reuse the accepted build/ancestry source without changing the admitted test
 # profile. Its private outputs are parsed as data, never sourced as shell code.
 GITHUB_ENV="$metadata/environment" GITHUB_PATH="$metadata/path" \
-    bash "$root/scripts/ci/setup-php-phar-container.sh"
+    bash "$root/scripts/ci/setup-php-phar-container.sh" prepare "$minor"
 bindings="$(python3 -I -S -B - "$metadata/environment" "$metadata/path" "$root" <<'PY'
 from pathlib import Path
 import re,sys

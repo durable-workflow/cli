@@ -19,11 +19,7 @@ class BuildWorkflowTest(unittest.TestCase):
         self.gate = self.jobs['target-branch-qualification']
 
     def test_all_supported_php_versions_still_run_once(self):
-        versions = self.jobs['test']['strategy']['matrix']['php'][:]
-        steps = self.jobs['test-php83']['steps']
-        setup = next(step for step in steps if step.get('uses', '').startswith(
-            'shivammathur/setup-php@'))
-        versions.append(setup['with']['php-version'])
+        versions = self.jobs['test']['strategy']['matrix']['php']
         self.assertCountEqual(['8.2', '8.3', '8.4', '8.5'], versions)
 
     def test_container_cells_require_accepted_policy_before_execution(self):

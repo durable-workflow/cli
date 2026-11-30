@@ -3,7 +3,9 @@ set -euo pipefail
 umask 077
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-minor="${1:?Usage: setup-php-container.sh 8.2|8.3|8.4|8.5}"
+if [[ "${1:-}" == prepare ]]; then shift; fi
+minor="${1:?Usage: setup-php-container.sh [prepare] 8.2|8.3|8.4|8.5}"
+[[ "$#" == 1 ]]
 image="$(python3 -I -S -B - "$root/scripts/ci/php-container-images.json" "$minor" <<'PY'
 import json,re,sys
 images=json.load(open(sys.argv[1]))

@@ -466,12 +466,33 @@ fn custom_token_is_enforced_and_is_not_printed() {
         .contains("synthetic-custom-token"));
 }
 
+/// The running Server's arguments, as other local users see them, carry the
+/// token file option but not the token.
+#[cfg(target_os = "linux")]
+fn assert_token_not_in_arguments(server: &DevServer, option: &str, token: &str) {
+    let arguments = fs::read(format!("/proc/{}/cmdline", server.child.id())).unwrap();
+    let arguments: Vec<_> = arguments
+        .split(|byte| *byte == 0)
+        .map(String::from_utf8_lossy)
+        .collect();
+    assert!(
+        arguments.iter().any(|argument| argument == option),
+        "{arguments:?}"
+    );
+    assert!(
+        !arguments.iter().any(|argument| argument.contains(token)),
+        "{arguments:?}"
+    );
+}
+
 #[test]
 fn token_file_is_enforced_and_is_not_printed() {
     let project = Project::new();
     let path = project.token_file("dev.token", b"synthetic-file-token\n");
     let flag = format!("--token-file={}", path.to_str().unwrap());
     let mut server = DevServer::start(&project, &[&flag]);
+    #[cfg(target_os = "linux")]
+    assert_token_not_in_arguments(&server, &flag, "synthetic-file-token");
     assert_eq!(server.get("/api/cluster/info", Some("dev-token")).0, 401);
     assert_eq!(
         server
@@ -496,6 +517,8 @@ fn token_file_dash_reads_the_token_from_stdin() {
         &["--token-file=-"],
         Some(b"synthetic-stdin-token\r\n"),
     );
+    #[cfg(target_os = "linux")]
+    assert_token_not_in_arguments(&server, "--token-file=-", "synthetic-stdin-token");
     assert_eq!(server.get("/api/cluster/info", Some("dev-token")).0, 401);
     assert_eq!(
         server
@@ -557,7 +580,8 @@ fn missing_empty_and_malformed_token_input_is_refused() {
     let padded = project.token_file("padded.token", b" synthetic-secret-a\n");
     let large = project.token_file("large.token", &[b'x'; 4097]);
     let invalid = project.token_file("invalid.token", b"synthetic-secret-a\xff");
-    let cases: [(&std::path::Path, &str); 7] = [
+    let bom = project.token_file("bom.token", b"\xef\xbb\xbfsynthetic-secret-a\r\n");
+    let cases: [(&std::path::Path, &str); 8] = [
         (&missing, "--token-file must be a readable file"),
         (&directory, "--token-file must be a readable file"),
         (&empty, "--token-file must not be empty."),
@@ -565,6 +589,7 @@ fn missing_empty_and_malformed_token_input_is_refused() {
         (&lines, "alone on one line"),
         (&padded, "alone on one line"),
         (&large, "at most 4096 bytes"),
+        (&bom, "byte order mark"),
     ];
     for (path, expected) in cases {
         let flag = format!("--token-file={}", path.to_str().unwrap());
@@ -581,14 +606,20 @@ fn missing_empty_and_malformed_token_input_is_refused() {
         "--token-file must not be empty.",
         "synthetic-secret",
     );
-    for stdin in [&b""[..], b"\n", b"synthetic-secret-a\nsynthetic-secret-b"] {
+    let mut oversized = b"synthetic-secret-".to_vec();
+    oversized.resize(4097, b'x');
+    let stdin_cases: [(&[u8], &str); 4] = [
+        (b"", "--token-file must not be empty."),
+        (b"\n", "--token-file must not be empty."),
+        (
+            b"synthetic-secret-a\nsynthetic-secret-b",
+            "alone on one line",
+        ),
+        (&oversized, "at most 4096 bytes"),
+    ];
+    for (stdin, expected) in stdin_cases {
         let output =
             project.run_with_stdin(&["server:start-dev", "--port=0", "--token-file=-"], stdin);
-        let expected = if stdin.is_empty() || stdin == b"\n" {
-            "--token-file must not be empty."
-        } else {
-            "alone on one line"
-        };
         assert_token_refused(&project, &output, expected, "synthetic-secret");
     }
 }
@@ -632,6 +663,114 @@ fn shared_or_unreadable_token_file_is_refused() {
         &project,
         &output,
         "--token-file must be a readable file",
+        "synthetic",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn token_file_symlink_is_judged_by_its_target() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let project = Project::new();
+    let private = project.token_file("private.token", b"synthetic-linked-token\n");
+    let link = project.0.join("private.link");
+    symlink(&private, &link).unwrap();
+    let flag = format!("--token-file={}", link.to_str().unwrap());
+    let mut server = DevServer::start(&project, &[&flag]);
+    assert_eq!(
+        server
+            .get("/api/cluster/info", Some("synthetic-linked-token"))
+            .0,
+        200
+    );
+    server.stop();
+    assert!(!server
+        .text
+        .lock()
+        .unwrap()
+        .contains("synthetic-linked-token"));
+    fs::remove_dir_all(project.0.join("config/dev-server")).unwrap();
+
+    let shared = project.token_file("shared.token", b"synthetic-linked-secret\n");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o644)).unwrap();
+    let link = project.0.join("shared.link");
+    symlink(&shared, &link).unwrap();
+    let flag = format!("--token-file={}", link.to_str().unwrap());
+    let output = project.run(&["server:start-dev", "--port=0", &flag]);
+    assert_token_refused(
+        &project,
+        &output,
+        "--token-file must be private to its owner",
+        "synthetic-linked-secret",
+    );
+
+    // project.run's deadline fails the test if opening the FIFO blocks.
+    let fifo = project.0.join("linked.fifo");
+    let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let link = project.0.join("fifo.link");
+    symlink(&fifo, &link).unwrap();
+    let flag = format!("--token-file={}", link.to_str().unwrap());
+    let output = project.run(&["server:start-dev", "--port=0", &flag]);
+    assert_token_refused(
+        &project,
+        &output,
+        "--token-file must be a readable file",
+        "synthetic",
+    );
+}
+
+/// A pseudo-terminal: the terminal end, and the controller that must stay
+/// open while the terminal is in use.
+#[cfg(target_os = "linux")]
+fn pseudo_terminal() -> (fs::File, std::os::fd::OwnedFd) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    // SAFETY: each call gets a valid descriptor and a buffer of its stated size.
+    let (controller, name) = unsafe {
+        let raw = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(raw >= 0);
+        let controller = OwnedFd::from_raw_fd(raw);
+        assert_eq!(libc::grantpt(controller.as_raw_fd()), 0);
+        assert_eq!(libc::unlockpt(controller.as_raw_fd()), 0);
+        let mut name = [0 as libc::c_char; 128];
+        assert_eq!(
+            libc::ptsname_r(controller.as_raw_fd(), name.as_mut_ptr(), name.len()),
+            0
+        );
+        let name = std::ffi::CStr::from_ptr(name.as_ptr())
+            .to_str()
+            .unwrap()
+            .to_owned();
+        (controller, name)
+    };
+    let terminal = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(name)
+        .unwrap();
+    (terminal, controller)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn token_file_dash_refuses_a_terminal_without_waiting() {
+    let project = Project::new();
+    let (terminal, _controller) = pseudo_terminal();
+    let child = project
+        .command(&["server:start-dev", "--port=0", "--token-file=-"])
+        .stdin(Stdio::from(terminal))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // wait's deadline fails the test if dw waits for terminal input.
+    let output = wait(child, Duration::from_secs(10));
+    assert_token_refused(
+        &project,
+        &output,
+        "--token-file=- reads piped input, not a terminal.",
         "synthetic",
     );
 }

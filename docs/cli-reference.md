@@ -454,9 +454,11 @@ It does not take over or upgrade an unrelated PHP database.
 The default development bearer token is `dev-token`. To use a custom token,
 prefer `--token-file=PATH`: it keeps the token out of the process list, where
 other local users can read `--token` values. On Unix the file must be a regular
-file that only its owner can access (for example mode `0600`). It holds the
-token on one line; one trailing line ending is ignored. `--token-file=-` reads
-the token from stdin until end of input. `--token` remains supported. Passing
+file owned by the user running `dw` that only its owner can access (for
+example mode `0600`). It holds the token on one line, as UTF-8 without a byte
+order mark; one trailing line ending is ignored. `--token-file=-` reads the
+token from piped stdin until end of input and refuses a terminal, which would
+echo the token. `--token` remains supported. Passing
 both options is refused. A custom token is never printed, and errors name the
 token file but not its contents. Connect from another terminal:
 

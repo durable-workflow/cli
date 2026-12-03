@@ -5,7 +5,7 @@ use crate::cli::Input;
 use crate::error::CliError;
 use crate::{config, formatter};
 use durable_workflow_server::runtime::{router, schema_upgrade, Runtime, RuntimeError};
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -99,9 +99,9 @@ impl Settings {
     }
 }
 
-/// Read `--token-file`: a private regular file, or stdin for `-`. One
-/// trailing line ending is removed; the rest must be a single non-blank line.
-/// Errors name the path but never the contents.
+/// Read `--token-file`: a private regular file owned by the user running dw,
+/// or piped stdin for `-`. One trailing line ending is removed; the rest must
+/// be a single non-blank line. Errors name the path but never the contents.
 fn read_token_file(path: &str) -> Result<String, CliError> {
     let invalid = CliError::Invalid;
     if path.is_empty() {
@@ -110,28 +110,44 @@ fn read_token_file(path: &str) -> Result<String, CliError> {
     let shown = formatter::display_text(path);
     let mut contents = Vec::new();
     if path == "-" {
+        // A terminal would wait silently for end of input and echo the token.
+        if std::io::stdin().is_terminal() {
+            return Err(invalid(
+                "--token-file=- reads piped input, not a terminal. Pipe the token or use a private file."
+                    .into(),
+            ));
+        }
         std::io::stdin()
             .take(TOKEN_FILE_LIMIT + 1)
             .read_to_end(&mut contents)
             .map_err(|_| invalid("--token-file could not read from stdin.".into()))?;
     } else {
         let unreadable = || invalid(format!("--token-file must be a readable file: {shown}"));
-        // Check before opening, so a FIFO or device cannot block or be read.
+        // An early refusal that avoids opening FIFOs and devices at all. The
+        // checks that count are made on the opened file below.
         if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
             return Err(unreadable());
         }
-        let file = std::fs::File::open(path).map_err(|_| unreadable())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        // A FIFO swapped in after the check cannot block the open.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            libc::O_NONBLOCK | libc::O_NOCTTY,
+        );
+        let file = options.open(path).map_err(|_| unreadable())?;
         let metadata = file.metadata().map_err(|_| unreadable())?;
         if !metadata.is_file() {
             return Err(unreadable());
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o077 != 0 {
-                return Err(invalid(format!(
-                    "--token-file must be private to its owner (for example chmod 600): {shown}"
-                )));
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            let user = unsafe { libc::geteuid() };
+            if let Some(problem) = private_file_problem(metadata.mode(), metadata.uid(), user) {
+                return Err(invalid(format!("--token-file {problem}: {shown}")));
             }
         }
         file.take(TOKEN_FILE_LIMIT + 1)
@@ -149,6 +165,12 @@ fn read_token_file(path: &str) -> Result<String, CliError> {
         .unwrap_or(&contents);
     let token = std::str::from_utf8(line)
         .map_err(|_| invalid("--token-file must contain UTF-8 text.".into()))?;
+    if token.starts_with('\u{feff}') {
+        return Err(invalid(
+            "--token-file starts with a UTF-8 byte order mark. Save it as UTF-8 without a BOM."
+                .into(),
+        ));
+    }
     if token.trim().is_empty() {
         return Err(invalid("--token-file must not be empty.".into()));
     }
@@ -159,6 +181,19 @@ fn read_token_file(path: &str) -> Result<String, CliError> {
         ));
     }
     Ok(token.to_owned())
+}
+
+/// Why a token file with this mode and owner is not private to the user
+/// running dw, as OpenSSH requires of private keys.
+#[cfg(unix)]
+fn private_file_problem(mode: u32, owner: u32, user: u32) -> Option<&'static str> {
+    if owner != user {
+        Some("must be owned by the user running dw")
+    } else if mode & 0o077 != 0 {
+        Some("must be private to its owner (for example chmod 600)")
+    } else {
+        None
+    }
 }
 
 fn data_error(error: std::io::Error) -> CliError {
@@ -305,4 +340,27 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
     runtime.close().await;
     data.verify().map_err(data_error)?;
     outcome
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::private_file_problem;
+
+    #[test]
+    fn token_file_must_be_owned_by_the_user_and_private() {
+        assert_eq!(private_file_problem(0o100600, 1000, 1000), None);
+        assert_eq!(private_file_problem(0o100400, 0, 0), None);
+        for (mode, owner, user) in [(0o100600, 0, 1000), (0o100600, 1000, 0)] {
+            assert_eq!(
+                private_file_problem(mode, owner, user),
+                Some("must be owned by the user running dw")
+            );
+        }
+        for mode in [0o100640, 0o100604, 0o100660, 0o100700 | 0o001] {
+            assert_eq!(
+                private_file_problem(mode, 1000, 1000),
+                Some("must be private to its owner (for example chmod 600)")
+            );
+        }
+    }
 }

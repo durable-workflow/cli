@@ -273,6 +273,16 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
     let code = server.stop();
     #[cfg(unix)]
     assert_eq!(code, 143);
+    // The ready output names the embedded Native release from Cargo.toml,
+    // whose tag tests/native_server_pin.rs binds to the pinned source.
+    let output = server.text.lock().unwrap().clone();
+    let release = env!("DW_NATIVE_SERVER_RELEASE");
+    assert!(
+        output.contains(&format!(
+            "\nBuilt-in native runtime: Native Server {release} (development build).\n"
+        )),
+        "{output}"
+    );
 }
 
 #[test]
@@ -353,7 +363,9 @@ fn development_database_from_cli_2_9_0_is_upgraded_in_place_with_its_data() {
     upgraded.stop();
     let text = upgraded.text.lock().unwrap().clone();
     assert_eq!(
-        text.matches("Upgraded the development database from schema 14 to 15.")
+        // Native 3.35.0's SQLite schema is 21 (CLI 2.10.0 through 2.15.0
+        // embedded Native 3.12.0, schema 15).
+        text.matches("Upgraded the development database from schema 14 to 21.")
             .count(),
         1,
         "{text}"

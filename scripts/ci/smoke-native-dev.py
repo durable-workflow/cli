@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 
 
 def start(binary, root, environment):
@@ -32,6 +33,7 @@ def start(binary, root, environment):
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    process.output = output
     try:
         port = address.get(timeout=20)
     except queue.Empty as error:
@@ -57,6 +59,19 @@ def stop(process, reader):
     reader.join(timeout=5)
     if os.name == 'posix' and process.returncode != 130:
         raise RuntimeError(f'development Server shutdown returned {process.returncode}')
+
+
+def embedded_release():
+    """The Native Server release rust/Cargo.toml says the binary embeds."""
+    manifest = Path(__file__).resolve().parents[2]/'rust'/'Cargo.toml'
+    with manifest.open('rb') as file:
+        return tomllib.load(file)['package']['metadata']['native-server']['release']
+
+
+def require_embedded_release(process):
+    line = f'Built-in native runtime: Native Server {embedded_release()} (development build).\n'
+    if line not in process.output:
+        raise RuntimeError('ready output does not name the pinned Native release: '+''.join(process.output))
 
 
 def readiness(port, expected_status=200):
@@ -202,6 +217,7 @@ def main():
             before, history_before = read_workflow(binary, root, environment)
         finally:
             stop(process, reader)
+        require_embedded_release(process)
         process, reader, port = start(binary, root, environment)
         try:
             readiness(port)
@@ -227,7 +243,7 @@ def main():
         finally:
             stop(process, reader)
         private_state_refusals(binary, root, environment)
-    print('Built-in native Server: empty PATH, profile, doctor, start/list/describe/history, restart and platform admission PASS')
+    print(f'Built-in native Server {embedded_release()}: empty PATH, profile, doctor, start/list/describe/history, restart and platform admission PASS')
 
 
 if __name__ == '__main__':

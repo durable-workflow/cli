@@ -13,6 +13,8 @@ on:
       - '.github/workflows/rust-release-build.yml'
       - 'rust/**'
       - 'docs/release-notes/**'
+      - 'scripts/ci/check-native-server-pin.sh'
+      - 'scripts/ci/smoke-native-dev.py'
       - 'scripts/ci/release-version.js'
       - 'scripts/ci/rust-dependency-inventory.js'
       - 'scripts/ci/test-release-rust-workflow.py'

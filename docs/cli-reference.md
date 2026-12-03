@@ -468,8 +468,16 @@ dw doctor
 ```
 
 Existing native `DW_*` payload, query and storage limits also apply. The runtime
-reports itself as a development build. Its source is pinned in the CLI
-dependency lock. It is not the separately qualified published Server image.
+is built from the source of one published Native Server release, which the
+startup output names, for example
+`Built-in native runtime: Native Server 3.35.0 (development build).` Its
+source is pinned in the CLI dependency lock to that release's tag. Its
+`/api/ready` and `/api/cluster/info` still report a development build: it is
+not the separately qualified published Server image.
+
+When a newer `dw` embeds a newer Native release, its first start upgrades the
+development database in place and prints the schema versions. An older `dw`
+then refuses that data directory; start it with another `--data-dir`.
 Ctrl+C and SIGTERM shut down HTTP and native maintenance and preserve the data.
 No background dependency services are launched or left running.
 

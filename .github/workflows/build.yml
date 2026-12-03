@@ -314,8 +314,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the pinned Native release tag and report a newer Native release
-        # A Native minor release the pin lags is a warning here and fails
-        # release builds (rust-release-build.yml).
+        # A Native minor release the pin lags is a warning here; the release
+        # preflight (release-rust.yml) refuses it.
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/check-native-server-pin.sh

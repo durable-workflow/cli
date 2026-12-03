@@ -86,21 +86,6 @@ jobs:
             exit 1
           fi
 
-      - name: Require a current embedded Native Server
-        # Once per build: a release may not embed a Native Server a minor
-        # release behind the latest; a dry run reports it as a warning.
-        if: matrix.asset == 'dw-linux-x86_64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          if [ "$MODE" = release ]; then
-            bash scripts/ci/check-native-server-pin.sh --require-current-minor
-          else
-            bash scripts/ci/check-native-server-pin.sh
-          fi
-
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: '3.13'

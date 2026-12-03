@@ -7,9 +7,10 @@
 #   the commit every durable-workflow/server source in Cargo.toml pins.
 #   (tests/native_server_pin.rs checks the manifest and lock offline.)
 # - The pin must not be a minor release behind the latest published Native
-#   release. With --require-current-minor that fails (release builds);
+#   release. With --require-current-minor that fails (releases);
 #   otherwise it is reported as a warning so unrelated pull requests are not
-#   blocked by a new Native release.
+#   blocked by a new Native release. release-rust.yml's preflight runs the
+#   strict form on the release commit's manifest before anything is built.
 #
 # Needs git, and gh with GH_TOKEN for the GitHub releases API. Each network
 # read is retried, so a transient failure does not fail the check.

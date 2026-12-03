@@ -1,7 +1,7 @@
 //! The built dw starts a real native Server without any external executables.
 use serde_json::Value;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,6 +55,28 @@ impl Project {
             .unwrap();
         wait(child, Duration::from_secs(10))
     }
+    fn run_with_stdin(&self, args: &[&str], stdin: &[u8]) -> Output {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        wait(child, Duration::from_secs(10))
+    }
+    /// A token file readable by its owner only.
+    fn token_file(&self, name: &str, contents: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        path
+    }
     fn client(&self, server: &DevServer, command: &[&str]) -> Value {
         let mut args = command.to_vec();
         args.extend([
@@ -99,14 +121,24 @@ struct DevServer {
 }
 impl DevServer {
     fn start(project: &Project, extra: &[&str]) -> Self {
+        Self::start_with_stdin(project, extra, None)
+    }
+    fn start_with_stdin(project: &Project, extra: &[&str], stdin: Option<&[u8]>) -> Self {
         let mut args = vec!["server:start-dev", "--port=0"];
         args.extend(extra);
-        let mut child = project
-            .command(&args)
+        let mut command = project.command(&args);
+        if stdin.is_some() {
+            command.stdin(Stdio::piped());
+        }
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .unwrap();
+        if let Some(bytes) = stdin {
+            // Dropping the handle closes stdin, ending the token input.
+            child.stdin.take().unwrap().write_all(bytes).unwrap();
+        }
         let stdout = child.stdout.take().unwrap();
         let (ready, receiver) = mpsc::channel();
         let text = Arc::new(Mutex::new(String::new()));
@@ -432,6 +464,176 @@ fn custom_token_is_enforced_and_is_not_printed() {
         .lock()
         .unwrap()
         .contains("synthetic-custom-token"));
+}
+
+#[test]
+fn token_file_is_enforced_and_is_not_printed() {
+    let project = Project::new();
+    let path = project.token_file("dev.token", b"synthetic-file-token\n");
+    let flag = format!("--token-file={}", path.to_str().unwrap());
+    let mut server = DevServer::start(&project, &[&flag]);
+    assert_eq!(server.get("/api/cluster/info", Some("dev-token")).0, 401);
+    assert_eq!(
+        server
+            .get("/api/cluster/info", Some("synthetic-file-token"))
+            .0,
+        200
+    );
+    server.stop();
+    let text = server.text.lock().unwrap().clone();
+    assert!(!text.contains("synthetic-file-token"), "{text}");
+    assert!(
+        text.contains("custom bearer token read from --token-file"),
+        "{text}"
+    );
+}
+
+#[test]
+fn token_file_dash_reads_the_token_from_stdin() {
+    let project = Project::new();
+    let mut server = DevServer::start_with_stdin(
+        &project,
+        &["--token-file=-"],
+        Some(b"synthetic-stdin-token\r\n"),
+    );
+    assert_eq!(server.get("/api/cluster/info", Some("dev-token")).0, 401);
+    assert_eq!(
+        server
+            .get("/api/cluster/info", Some("synthetic-stdin-token"))
+            .0,
+        200
+    );
+    server.stop();
+    assert!(!server
+        .text
+        .lock()
+        .unwrap()
+        .contains("synthetic-stdin-token"));
+}
+
+/// Refused token input exits 2 before any runtime data exists, and neither
+/// stream repeats the secret.
+fn assert_token_refused(project: &Project, output: &Output, expected: &str, secret: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(
+        !stdout.contains(secret) && !stderr.contains(secret),
+        "{stdout}{stderr}"
+    );
+    assert!(!project.0.join("config/dev-server").exists());
+}
+
+#[test]
+fn token_and_token_file_together_are_refused() {
+    let project = Project::new();
+    let path = project.token_file("dev.token", b"synthetic-file-secret\n");
+    let output = project.run(&[
+        "server:start-dev",
+        "--port=0",
+        "--token=synthetic-argument-secret",
+        "--token-file",
+        path.to_str().unwrap(),
+    ]);
+    assert_token_refused(
+        &project,
+        &output,
+        "Use either --token or --token-file, not both.",
+        "synthetic-argument-secret",
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-file-secret"));
+}
+
+#[test]
+fn missing_empty_and_malformed_token_input_is_refused() {
+    let project = Project::new();
+    let missing = project.0.join("missing.token");
+    let directory = project.0.join("token-directory");
+    fs::create_dir(&directory).unwrap();
+    let empty = project.token_file("empty.token", b"");
+    let blank = project.token_file("blank.token", b" \n");
+    let lines = project.token_file("lines.token", b"synthetic-secret-a\nsynthetic-secret-b\n");
+    let padded = project.token_file("padded.token", b" synthetic-secret-a\n");
+    let large = project.token_file("large.token", &[b'x'; 4097]);
+    let invalid = project.token_file("invalid.token", b"synthetic-secret-a\xff");
+    let cases: [(&std::path::Path, &str); 7] = [
+        (&missing, "--token-file must be a readable file"),
+        (&directory, "--token-file must be a readable file"),
+        (&empty, "--token-file must not be empty."),
+        (&blank, "--token-file must not be empty."),
+        (&lines, "alone on one line"),
+        (&padded, "alone on one line"),
+        (&large, "at most 4096 bytes"),
+    ];
+    for (path, expected) in cases {
+        let flag = format!("--token-file={}", path.to_str().unwrap());
+        let output = project.run(&["server:start-dev", "--port=0", &flag]);
+        assert_token_refused(&project, &output, expected, "synthetic-secret");
+    }
+    let flag = format!("--token-file={}", invalid.to_str().unwrap());
+    let output = project.run(&["server:start-dev", "--port=0", &flag]);
+    assert_token_refused(&project, &output, "UTF-8", "synthetic-secret");
+    let output = project.run(&["server:start-dev", "--port=0", "--token-file="]);
+    assert_token_refused(
+        &project,
+        &output,
+        "--token-file must not be empty.",
+        "synthetic-secret",
+    );
+    for stdin in [&b""[..], b"\n", b"synthetic-secret-a\nsynthetic-secret-b"] {
+        let output =
+            project.run_with_stdin(&["server:start-dev", "--port=0", "--token-file=-"], stdin);
+        let expected = if stdin.is_empty() || stdin == b"\n" {
+            "--token-file must not be empty."
+        } else {
+            "alone on one line"
+        };
+        assert_token_refused(&project, &output, expected, "synthetic-secret");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_or_unreadable_token_file_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    for mode in [0o640, 0o604, 0o660] {
+        let path = project.token_file("shared.token", b"synthetic-shared-secret\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        let flag = format!("--token-file={}", path.to_str().unwrap());
+        let output = project.run(&["server:start-dev", "--port=0", &flag]);
+        assert_token_refused(
+            &project,
+            &output,
+            "--token-file must be private to its owner",
+            "synthetic-shared-secret",
+        );
+    }
+    let path = project.token_file("unreadable.token", b"synthetic-unreadable-secret\n");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // A privileged test user can still open the file; nothing to observe.
+    if fs::File::open(&path).is_err() {
+        let flag = format!("--token-file={}", path.to_str().unwrap());
+        let output = project.run(&["server:start-dev", "--port=0", &flag]);
+        assert_token_refused(
+            &project,
+            &output,
+            "--token-file must be a readable file",
+            "synthetic-unreadable-secret",
+        );
+    }
+    let fifo = project.0.join("token.fifo");
+    let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let flag = format!("--token-file={}", fifo.to_str().unwrap());
+    let output = project.run(&["server:start-dev", "--port=0", &flag]);
+    assert_token_refused(
+        &project,
+        &output,
+        "--token-file must be a readable file",
+        "synthetic",
+    );
 }
 
 #[cfg(unix)]

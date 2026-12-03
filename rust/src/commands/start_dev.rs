@@ -5,6 +5,7 @@ use crate::cli::Input;
 use crate::error::CliError;
 use crate::{config, formatter};
 use durable_workflow_server::runtime::{router, schema_upgrade, Runtime, RuntimeError};
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,11 +14,30 @@ const DEVELOPMENT_TOKEN: &str = "dev-token";
 // Relative to the held data directory, which `Data::enter` made current.
 const DATABASE: &str = "database.sqlite";
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// A bearer token file is one short line; refuse anything much larger.
+const TOKEN_FILE_LIMIT: u64 = 4096;
+
+/// Where the bearer token came from. Only the development token is ever
+/// printed; a custom token is named by its source alone.
+enum Token {
+    Development,
+    Argument(String),
+    File(String),
+}
+
+impl Token {
+    fn value(&self) -> &str {
+        match self {
+            Self::Development => DEVELOPMENT_TOKEN,
+            Self::Argument(value) | Self::File(value) => value,
+        }
+    }
+}
 
 struct Settings {
     address: SocketAddr,
     directory: PathBuf,
-    token: String,
+    token: Token,
 }
 
 impl Settings {
@@ -52,10 +72,19 @@ impl Settings {
                     .into(),
             ));
         }
-        let token = match input.opt("token").flatten() {
-            Some(value) if !value.trim().is_empty() => value.to_owned(),
-            Some(_) => return Err(CliError::Invalid("--token must not be empty.".into())),
-            None => DEVELOPMENT_TOKEN.into(),
+        let token = match (
+            input.opt("token").flatten(),
+            input.opt("token-file").flatten(),
+        ) {
+            (Some(_), Some(_)) => {
+                return Err(CliError::Invalid(
+                    "Use either --token or --token-file, not both.".into(),
+                ))
+            }
+            (Some(value), None) if !value.trim().is_empty() => Token::Argument(value.to_owned()),
+            (Some(_), None) => return Err(CliError::Invalid("--token must not be empty.".into())),
+            (None, Some(path)) => Token::File(read_token_file(path)?),
+            (None, None) => Token::Development,
         };
         let directory = match input.opt("data-dir").flatten() {
             Some("") => return Err(CliError::Invalid("--data-dir must not be empty.".into())),
@@ -68,6 +97,68 @@ impl Settings {
             token,
         })
     }
+}
+
+/// Read `--token-file`: a private regular file, or stdin for `-`. One
+/// trailing line ending is removed; the rest must be a single non-blank line.
+/// Errors name the path but never the contents.
+fn read_token_file(path: &str) -> Result<String, CliError> {
+    let invalid = CliError::Invalid;
+    if path.is_empty() {
+        return Err(invalid("--token-file must not be empty.".into()));
+    }
+    let shown = formatter::display_text(path);
+    let mut contents = Vec::new();
+    if path == "-" {
+        std::io::stdin()
+            .take(TOKEN_FILE_LIMIT + 1)
+            .read_to_end(&mut contents)
+            .map_err(|_| invalid("--token-file could not read from stdin.".into()))?;
+    } else {
+        let unreadable = || invalid(format!("--token-file must be a readable file: {shown}"));
+        // Check before opening, so a FIFO or device cannot block or be read.
+        if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+            return Err(unreadable());
+        }
+        let file = std::fs::File::open(path).map_err(|_| unreadable())?;
+        let metadata = file.metadata().map_err(|_| unreadable())?;
+        if !metadata.is_file() {
+            return Err(unreadable());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err(invalid(format!(
+                    "--token-file must be private to its owner (for example chmod 600): {shown}"
+                )));
+            }
+        }
+        file.take(TOKEN_FILE_LIMIT + 1)
+            .read_to_end(&mut contents)
+            .map_err(|_| invalid(format!("--token-file could not be read: {shown}")))?;
+    }
+    if contents.len() as u64 > TOKEN_FILE_LIMIT {
+        return Err(invalid(format!(
+            "--token-file must hold at most {TOKEN_FILE_LIMIT} bytes."
+        )));
+    }
+    let line = contents
+        .strip_suffix(b"\r\n")
+        .or_else(|| contents.strip_suffix(b"\n"))
+        .unwrap_or(&contents);
+    let token = std::str::from_utf8(line)
+        .map_err(|_| invalid("--token-file must contain UTF-8 text.".into()))?;
+    if token.trim().is_empty() {
+        return Err(invalid("--token-file must not be empty.".into()));
+    }
+    if token.trim() != token || token.chars().any(char::is_control) {
+        return Err(invalid(
+            "--token-file must hold the token alone on one line, without surrounding spaces."
+                .into(),
+        ));
+    }
+    Ok(token.to_owned())
 }
 
 fn data_error(error: std::io::Error) -> CliError {
@@ -170,7 +261,7 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
         .map_err(|error| CliError::Failure(error.to_string()))?;
     data.prepare_database().map_err(data_error)?;
     let runtime = tokio::select! {
-        result = open(&data, &settings.token) => result?,
+        result = open(&data, settings.token.value()) => result?,
         code = &mut shutdown => return Ok(code),
     };
     if let Err(error) = data.verify() {
@@ -186,9 +277,11 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
         formatter::display_text(&settings.directory.to_string_lossy())
     ));
     formatter::writeln_out("Built-in native runtime (development build).");
-    if settings.token == DEVELOPMENT_TOKEN {
+    if settings.token.value() == DEVELOPMENT_TOKEN {
         formatter::writeln_out("Development token: dev-token");
         formatter::writeln_out(&format!("Connect in another terminal: dw env:set local --server=http://{address} --token=dev-token --make-default"));
+    } else if let Token::File(_) = settings.token {
+        formatter::writeln_out("Authentication: the custom bearer token read from --token-file.");
     } else {
         formatter::writeln_out("Authentication: the custom bearer token supplied with --token.");
     }

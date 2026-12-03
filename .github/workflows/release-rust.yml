@@ -153,6 +153,27 @@ jobs:
           RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: release-control/scripts/ci/verify-release-tag-source.sh
 
+      - name: Refuse an embedded Native Server a minor release behind
+        # Control code only: the release source's Cargo.toml is read as data.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/release-Cargo.toml"
+          for attempt in 1 2 3; do
+            if gh api -H 'Accept: application/vnd.github.raw' \
+                "repos/$GITHUB_REPOSITORY/contents/rust/Cargo.toml?ref=$RELEASE_COMMIT" > "$manifest"; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::Cannot read rust/Cargo.toml at $RELEASE_COMMIT"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+          bash release-control/scripts/ci/check-native-server-pin.sh --require-current-minor --manifest "$manifest"
+
       - name: Refuse a tag that already has a GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

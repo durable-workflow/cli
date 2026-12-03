@@ -11,6 +11,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const DEVELOPMENT_TOKEN: &str = "dev-token";
+/// The Native Server release this runtime is built from
+/// (`[package.metadata.native-server]` in Cargo.toml).
+const NATIVE_SERVER_RELEASE: &str = env!("DW_NATIVE_SERVER_RELEASE");
 // Relative to the held data directory, which `Data::enter` made current.
 const DATABASE: &str = "database.sqlite";
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -311,7 +314,9 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
         "Data: {}",
         formatter::display_text(&settings.directory.to_string_lossy())
     ));
-    formatter::writeln_out("Built-in native runtime (development build).");
+    formatter::writeln_out(&format!(
+        "Built-in native runtime: Native Server {NATIVE_SERVER_RELEASE} (development build)."
+    ));
     if settings.token.value() == DEVELOPMENT_TOKEN {
         formatter::writeln_out("Development token: dev-token");
         formatter::writeln_out(&format!("Connect in another terminal: dw env:set local --server=http://{address} --token=dev-token --make-default"));

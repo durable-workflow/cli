@@ -8,6 +8,14 @@ license = "MIT"
 repository = "https://github.com/durable-workflow/cli"
 publish = false
 
+# The Native Server release `dw server:start-dev` embeds, as its ready output
+# reports it. Its release tag must name the exact commit every
+# durable-workflow/server rev below pins. tests/native_server_pin.rs and
+# scripts/ci/check-native-server-pin.sh enforce that; a release also refuses a
+# pin that is a Native minor release behind.
+[package.metadata.native-server]
+release = "3.35.0"
+
 [[bin]]
 name = "dw"
 path = "src/main.rs"
@@ -15,7 +23,7 @@ path = "src/main.rs"
 [dependencies]
 # Native development Server, built into every standalone dw binary. Keep its
 # dependency patches on this exact source revision as well.
-durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "da655a8500691d6ce8e018d1552801491a696135" }
+durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "c2403cd39d50d05b7c083ebb3afa68610b81702e" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 # Published 4.18.0 carries sdk-rust#279: without its default msrv-1-86
 # feature the SDK composes with the native Server's newer Avro dependency.
@@ -59,9 +67,9 @@ strip = "symbols"
 # Cargo only applies patches from the top-level manifest. These are the
 # reviewed Server dependency sources, including its Avro and SQL adapters.
 [patch.crates-io]
-apache-avro = { git = "https://github.com/durable-workflow/server", rev = "da655a8500691d6ce8e018d1552801491a696135" }
-sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "da655a8500691d6ce8e018d1552801491a696135" }
-sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "da655a8500691d6ce8e018d1552801491a696135" }
+apache-avro = { git = "https://github.com/durable-workflow/server", rev = "c2403cd39d50d05b7c083ebb3afa68610b81702e" }
+sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "c2403cd39d50d05b7c083ebb3afa68610b81702e" }
+sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "c2403cd39d50d05b7c083ebb3afa68610b81702e" }
 
 [profile.dev]
 debug = 0

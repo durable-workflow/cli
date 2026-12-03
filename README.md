@@ -62,7 +62,9 @@ dw doctor
 
 Data persists in `dev-server` under the CLI config directory. Use
 `--data-dir=./workflow-data` to choose a directory or `--port=9000` to choose a
-port. Ctrl+C stops the runtime and preserves its data. When a newer `dw`
+port. For a custom bearer token, use `--token-file` with a private file, or
+`--token-file=-` for stdin. Unlike `--token`, it keeps the token out of the
+process list. Ctrl+C stops the runtime and preserves its data. When a newer `dw`
 finds data written by an earlier one, it upgrades that development database
 in place and prints the schema versions; an older `dw` refuses data written by
 a newer one. Application workers still run your workflow and activity code

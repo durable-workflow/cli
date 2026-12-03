@@ -433,6 +433,7 @@ dw doctor --env=prod --output=json
 # Start the built-in native development Server
 dw server:start-dev
 dw server:start-dev --port=9090 --data-dir=./workflow-data
+dw server:start-dev --port=0 --token-file=./dev.token
 ```
 
 `server:start-dev` runs the native Server and bundled SQLite compiled into
@@ -450,8 +451,16 @@ another directory. Only one development Server can use a directory at a time.
 The development runtime refuses incompatible existing database ownership.
 It does not take over or upgrade an unrelated PHP database.
 
-The default development bearer token is `dev-token`. Pass `--token` to use a
-custom token, which is not printed. Connect from another terminal:
+The default development bearer token is `dev-token`. To use a custom token,
+prefer `--token-file=PATH`: it keeps the token out of the process list, where
+other local users can read `--token` values. On Unix the file must be a regular
+file owned by the user running `dw` that only its owner can access (for
+example mode `0600`). It holds the token on one line, as UTF-8 without a byte
+order mark; one trailing line ending is ignored. `--token-file=-` reads the
+token from piped stdin until end of input and refuses a terminal, which would
+echo the token. `--token` remains supported. Passing
+both options is refused. A custom token is never printed, and errors name the
+token file but not its contents. Connect from another terminal:
 
 ```bash
 dw env:set local --server=http://127.0.0.1:8080 --token=dev-token --make-default

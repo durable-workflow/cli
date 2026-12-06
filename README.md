@@ -7,7 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/durable-workflow/cli" alt="MIT license"></a>
 </p>
 
-`dw` is the command-line interface for Durable Workflow Cloud and self-hosted
+`dw` is the command-line interface for self-hosted
 Durable Workflow Server. Use it to start and inspect workflows, send signals
 and updates, manage schedules and namespaces, diagnose workers and task queues,
 and automate operations with stable JSON output.
@@ -82,14 +82,8 @@ dw env:set local \
   --namespace=default \
   --make-default
 
-# Durable Workflow Cloud namespace
-dw env:set cloud \
-  --server="$DURABLE_WORKFLOW_RUNTIME_URL" \
-  --namespace="$DURABLE_WORKFLOW_NAMESPACE" \
-  --token-env=DURABLE_WORKFLOW_CLIENT_TOKEN
-
 dw doctor --env=local
-dw server:info --env=cloud
+dw server:info --env=local
 ```
 
 An unknown profile fails instead of silently falling back to another runtime.

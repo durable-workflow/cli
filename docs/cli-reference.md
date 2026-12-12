@@ -936,15 +936,26 @@ other Server `dw` refuses with exit 8 before sending the request.
 
 ### Worker Protocol Diagnostics
 
+These commands drive the worker protocol by hand, for smoke tests and
+diagnostics. Production workers should use an SDK.
+
 ```bash
-# Register a diagnostic worker identity
-dw worker:register cli-worker --task-queue=orders --workflow-type=orders.Checkout
+# Register a diagnostic worker identity. --capability=query_tasks lets the
+# Server route workflow queries to it.
+dw worker:register cli-worker --task-queue=orders --workflow-type=orders.Checkout \
+  --activity-type=orders.charge --capability=query_tasks
+
+# Keep the registration token for the task commands
+export DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN=$(dw worker:register cli-worker \
+  --task-queue=orders --workflow-type=orders.Checkout --activity-type=orders.charge \
+  --capability=query_tasks --json | jq -r .registration_token)
 
 # Poll and lease one workflow task
 dw workflow-task:poll cli-worker --task-queue=orders --json
 
-# Complete the leased workflow task with a JSON workflow result
-dw workflow-task:complete TASK_ID ATTEMPT --lease-owner=cli-worker --complete-result='{"ok":true}'
+# Complete the leased workflow task, here by scheduling an activity
+dw workflow-task:complete TASK_ID ATTEMPT --lease-owner=cli-worker \
+  --command='{"type":"schedule_activity","activity_type":"orders.charge","arguments":{"codec":"avro","blob":"BLOB"},"queue":"orders"}'
 
 # Report a worker-side failure on a leased workflow-task attempt (workflow tasks are replayed, not retried against application logic)
 dw workflow-task:fail TASK_ID ATTEMPT --lease-owner=cli-worker --message="replay mismatch"
@@ -952,21 +963,48 @@ dw workflow-task:fail TASK_ID ATTEMPT --lease-owner=cli-worker --message="replay
 # Fetch the next history page for a leased workflow task
 dw workflow-task:history TASK_ID PAGE_TOKEN --lease-owner=cli-worker --attempt=ATTEMPT --json
 
+# Poll an activity task, then finish its attempt with activity:complete or activity:fail
+dw activity-task:poll cli-worker --task-queue=orders --json
+
 # Poll and answer a routed query task
 dw query-task:poll cli-worker --task-queue=orders --json
 dw query-task:complete QUERY_TASK_ID ATTEMPT --lease-owner=cli-worker --result='{"ready":true}'
 dw query-task:fail QUERY_TASK_ID ATTEMPT --lease-owner=cli-worker --message="unknown query"
 ```
 
+Native Server 3.50.0 and later, including the development Server that
+`dw server:start-dev` runs, refuse a lease request without the lease owner's
+current worker registration token. That covers `workflow-task:complete`,
+`workflow-task:fail`, `workflow-task:history`, `activity:complete`,
+`activity:fail`, `query-task:complete` and `query-task:fail`. The token is the
+`registration_token` that `worker:register` returns: human output prints it,
+and `--json` includes it. Pass it with `--registration-token`, or set
+`DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN`; the option wins when both are
+given. `workflow-task:poll` and `activity-task:poll` send it too when it is
+given. `dw` refuses a value that is not 32 lowercase hexadecimal digits before
+any request. Without either, `dw` sends the 2.x request and the Server answers
+`409 lease_credential_mismatch`, which `dw` reports with that next step.
+
+Registering the same worker ID again replaces the token, and the old one stops
+working. The Server stops offering tasks to a registration that has not
+reported for 30 seconds (`stale_worker_registration`, `DW_WORKER_STALE_AFTER_SECONDS`).
+Register again, and use the new token, when a manual session pauses longer than that.
+
+Workflow results, activity arguments and activity results are Avro payloads.
+Send one as a `{"codec":"avro","blob":"..."}` envelope, for example the
+`arguments` envelope of the leased workflow task. The Server refuses a plain
+JSON value (`validation_failed` or `unsupported_payload_codec`). `query-task:complete --result` takes JSON,
+and the Server encodes it.
+
 ### Activities
 
 ```bash
-# Complete an activity externally
-dw activity:complete TASK_ID ATTEMPT_ID --input='{"status":"done"}'
-dw activity:complete TASK_ID ATTEMPT_ID --input-file=result.json
+# Complete an activity externally with an Avro payload envelope
+dw activity:complete TASK_ID ATTEMPT_ID --lease-owner=cli-worker --input='{"codec":"avro","blob":"BLOB"}'
+dw activity:complete TASK_ID ATTEMPT_ID --lease-owner=cli-worker --input-file=result.json
 
 # Fail an activity externally
-dw activity:fail TASK_ID ATTEMPT_ID --message="External service unavailable" --non-retryable
+dw activity:fail TASK_ID ATTEMPT_ID --lease-owner=cli-worker --message="External service unavailable" --non-retryable
 ```
 
 Input-accepting commands use the same payload flags everywhere:

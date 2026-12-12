@@ -421,6 +421,7 @@ pub fn uses_worker_protocol(command: &str) -> bool {
     command.starts_with("worker:")
         || command.starts_with("workflow-task:")
         || command.starts_with("query-task:")
+        || command.starts_with("activity-task:")
         || matches!(command, "activity:complete" | "activity:fail")
 }
 
@@ -455,6 +456,7 @@ mod tests {
         assert!(uses_worker_protocol("worker:list"));
         assert!(uses_worker_protocol("workflow-task:poll"));
         assert!(uses_worker_protocol("activity:fail"));
+        assert!(uses_worker_protocol("activity-task:poll"));
         assert!(!uses_worker_protocol("activity:list"));
         assert!(!uses_worker_protocol("server:info"));
     }

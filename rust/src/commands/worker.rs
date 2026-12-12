@@ -4,12 +4,15 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::activity_task::{valid_registration_token, REGISTRATION_TOKEN_ENV};
+use crate::commands::activity_task::{
+    add_registration_token, valid_registration_token, REGISTRATION_TOKEN_ENV,
+};
 use crate::commands::schedule::{status_cell, text, text_or, truthy, value_name, with_namespace};
 use crate::error::CliError;
 use crate::{formatter, output, php};
 use durable_workflow::RawRequest;
 use serde_json::{json, Map, Value};
+use std::time::Duration;
 
 pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
     context.preflight(true)?;
@@ -434,6 +437,123 @@ pub(crate) fn positive_int_option(input: &Input, option: &str) -> Result<Option<
         )));
     }
     Ok(Some(php::string_to_int(value)))
+}
+
+/// The longest `--interval` the Server records as a worker's cadence.
+const MAX_HEARTBEAT_INTERVAL: i64 = 3600;
+
+/// `worker:heartbeat`: report a registered worker alive, so the Server keeps
+/// offering it tasks. The Server stops offering tasks to a registration that
+/// has not reported within its stale window (30 seconds by default). Native
+/// verifies the registration token here as on a lease request.
+///
+/// With `--interval` the heartbeat repeats every that many seconds until the
+/// command is interrupted or a heartbeat is refused; the interval is sent as
+/// the worker's reported cadence.
+///
+/// A heartbeat reports this host as the worker's process identity. Native
+/// matches a held poll to its registration by that identity when a worker
+/// reports one, and otherwise by the registration's heartbeat time, so
+/// without it every heartbeat would end a poll waiting for a task with
+/// `stale_worker_registration`. The host stays the same across the separate
+/// `dw` processes that drive one diagnostic worker; a process ID would not.
+///
+/// Every heartbeat is one request. Human output shows the first
+/// acknowledgement only, so a heartbeat running in the background of a
+/// terminal stays quiet until one is refused; `--json` prints every
+/// acknowledgement, one JSON document per line.
+pub fn heartbeat(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let worker_id = input.arg("worker-id").unwrap_or_default();
+    let interval = positive_int_option(input, "interval")?;
+    if interval.is_some_and(|seconds| seconds > MAX_HEARTBEAT_INTERVAL) {
+        return Err(CliError::Invalid(format!(
+            "--interval must be at most {MAX_HEARTBEAT_INTERVAL} seconds."
+        )));
+    }
+    let mut body = Map::new();
+    body.insert("worker_id".into(), json!(worker_id));
+    if let Some(seconds) = interval {
+        body.insert("heartbeat_interval_seconds".into(), json!(seconds));
+    }
+    if let Some(host) = host_name() {
+        body.insert("process_metrics".into(), json!({"host": host}));
+    }
+    add_registration_token(&mut body, input)?;
+    context.preflight(true)?;
+    let mut first = true;
+    loop {
+        let result = context.worker_request(
+            RawRequest::post(["worker", "heartbeat"]).json(Value::Object(body.clone())),
+            "/worker/heartbeat",
+        )?;
+        if context.mode.machine_readable() {
+            output::print_json(&result);
+        } else if first {
+            render_heartbeat(&result, worker_id, interval);
+        }
+        let Some(seconds) = interval else {
+            return Ok(0);
+        };
+        first = false;
+        std::thread::sleep(Duration::from_secs(seconds.unsigned_abs()));
+    }
+}
+
+/// This machine's host name, as the Server accepts it (at most 255
+/// characters), when the system reports one.
+fn host_name() -> Option<String> {
+    #[cfg(unix)]
+    let name = {
+        let mut buffer = [0u8; 256];
+        // SAFETY: gethostname writes at most `buffer.len()` bytes into it.
+        let written = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+        written.then(|| {
+            let end = buffer
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(buffer.len());
+            String::from_utf8_lossy(&buffer[..end]).into_owned()
+        })
+    };
+    #[cfg(not(unix))]
+    let name = std::env::var("COMPUTERNAME").ok();
+    name.map(|name| name.trim().chars().take(255).collect::<String>())
+        .filter(|name| !name.is_empty())
+}
+
+fn render_heartbeat(result: &Value, worker_id: &str, interval: Option<i64>) {
+    let seconds = |name: &str| {
+        php::get(result, name)
+            .filter(|value| php::is_int(Some(value)))
+            .map(|value| php::int_cast(Some(value)))
+    };
+    let stale_after = seconds("stale_after_seconds");
+    formatter::writeln_out("<info>Worker heartbeat acknowledged</info>");
+    formatter::writeln_out(&format!(
+        "  Worker ID: {}",
+        match php::get(result, "worker_id").filter(|value| !value.is_null()) {
+            Some(value) => text(Some(value)),
+            None => formatter::display_text(worker_id),
+        }
+    ));
+    let label =
+        |value: Option<i64>| value.map_or_else(|| "-".to_string(), |value| format!("{value}s"));
+    formatter::writeln_out(&format!("  Stale After: {}", label(stale_after)));
+    formatter::writeln_out(&format!(
+        "  Server Heartbeat Interval: {}",
+        label(seconds("heartbeat_interval_seconds"))
+    ));
+    if let Some(interval) = interval {
+        formatter::writeln_out(&format!(
+            "<comment>Sending a heartbeat every {interval}s until interrupted.</comment>"
+        ));
+        if stale_after.is_some_and(|stale_after| interval >= stale_after) {
+            formatter::writeln_out(&format!(
+                "<comment>--interval is not shorter than the {}s stale window, so the worker can go stale between heartbeats.</comment>",
+                stale_after.unwrap_or_default()
+            ));
+        }
+    }
 }
 
 pub fn deregister(context: &Context, input: &Input) -> Result<i32, CliError> {

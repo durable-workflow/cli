@@ -500,7 +500,7 @@ def print_result(case, differences, reason, reference, candidate, verbose):
 
 def rust_only_commands():
     """Catalog commands with no 2.x equivalent (cli#60, Server #577,
-    Server #1131, Server #519, Server #520, Server #522, sdk-go#245), in catalog order."""
+    Server #1131, Server #519, Server #520, Server #522, sdk-go#245, cli#194), in catalog order."""
     with open(os.path.join(CRATE, "src", "catalog.json"), encoding="utf-8") as handle:
         return [command["name"] for command in json.load(handle)["commands"] if command.get("rust_only")]
 
@@ -559,6 +559,8 @@ def strip_rust_only(result, names):
 
 # Native 3.50.0 refuses lease requests without the worker registration
 # token, so these commands take it and worker:register prints it (cli#194).
+# The task commands also describe the Avro payload envelopes dw now encodes
+# from JSON, and activity:fail takes --details.
 REGISTRATION_TOKEN_COMMANDS = {
     "activity:complete", "activity:fail", "query-task:complete", "query-task:fail",
     "worker:register", "workflow-task:complete", "workflow-task:fail",
@@ -566,8 +568,9 @@ REGISTRATION_TOKEN_COMMANDS = {
 }
 REGISTRATION_TOKEN_HELP = {
     "fields": ["stdout_text"],
-    "reason": "Worker-protocol task commands take the worker registration token Native 3.50.0 requires, "
-              "and worker:register prints it and declares capabilities (cli#194).",
+    "reason": "Worker-protocol task commands take the worker registration token Native 3.50.0 requires "
+              "and send JSON payloads as Avro envelopes, and worker:register prints the token and declares "
+              "capabilities (cli#194).",
 }
 
 

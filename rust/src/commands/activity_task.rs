@@ -11,6 +11,11 @@
 //! the `registration_token` that `worker:register` returned; it is sent only
 //! when `--registration-token` or `$DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN`
 //! supplies it.
+//!
+//! Workflow results, activity arguments and results, failure details and
+//! query results are sent as the SDKs send them: Avro payload envelopes,
+//! encoded by the Rust SDK from the JSON the caller gives (`payload::worker_payload`).
+//! An explicit envelope is sent unchanged.
 
 use crate::cli::Input;
 use crate::client::{uses_worker_protocol, Context};
@@ -210,7 +215,10 @@ pub(crate) fn valid_registration_token(token: &str) -> bool {
 /// when it is set and not empty. Nothing is added when neither is given, so
 /// older Servers see the 2.x body. A malformed token is refused before any
 /// request.
-fn add_registration_token(body: &mut Map<String, Value>, input: &Input) -> Result<(), CliError> {
+pub(crate) fn add_registration_token(
+    body: &mut Map<String, Value>,
+    input: &Input,
+) -> Result<(), CliError> {
     let (token, source) = match input.opt("registration-token").flatten() {
         Some(token) => (token.to_owned(), "--registration-token"),
         None => match config::env_string(REGISTRATION_TOKEN_ENV) {
@@ -250,10 +258,11 @@ pub fn activity_complete(context: &Context, input: &Input) -> Result<i32, CliErr
         json!(input.arg("attempt-id").unwrap_or_default()),
     );
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
+    // Without input the activity returns null, as an SDK activity that
+    // returns nothing does.
     let result = payload::parse(input)?;
-    if let Some(result) = &result {
-        body.insert("result".into(), result.value.clone());
-    }
+    let value = result.as_ref().map_or(&Value::Null, |result| &result.value);
+    body.insert("result".into(), payload::worker_payload(value, "--input")?);
     add_registration_token(&mut body, input)?;
     let response = worker_post(
         context,
@@ -293,6 +302,13 @@ pub fn activity_fail(context: &Context, input: &Input) -> Result<i32, CliError> 
     if input.flag("malformed-output") {
         failure.insert("malformed_output".into(), json!(true));
     }
+    let details = payload::parse_json_option(input.opt("details").flatten(), "details")?;
+    if let Some(details) = &details {
+        failure.insert(
+            "details".into(),
+            payload::worker_payload(&details.value, "--details")?,
+        );
+    }
     let mut body = Map::new();
     body.insert(
         "activity_attempt_id".into(),
@@ -306,7 +322,7 @@ pub fn activity_fail(context: &Context, input: &Input) -> Result<i32, CliError> 
         input,
         &["worker", "activity-tasks", task_id, "fail"],
         body,
-        &[],
+        &[details.as_ref()],
     )?;
     activity_outcome(context, &response, "Activity failed")
 }
@@ -474,7 +490,7 @@ pub fn workflow_task_poll(context: &Context, input: &Input) -> Result<i32, CliEr
     Ok(0)
 }
 
-/// `parseJsonOption()` as a request value: JSON `null` is sent as null.
+/// `parseJsonOption()` as a request value: JSON `null` is the value null.
 fn json_option(raw: &str, option: &str) -> Result<Payload, CliError> {
     Ok(payload::parse_json_option(Some(raw), option)?.unwrap_or(Payload::null()))
 }
@@ -489,13 +505,18 @@ pub fn workflow_task_complete(context: &Context, input: &Input) -> Result<i32, C
         .filter(|value| !value.is_empty());
     let mut payloads = Vec::new();
     let commands = if raw_commands.is_empty() {
+        // Without --complete-result the workflow returns null.
         let mut command = Map::new();
         command.insert("type".into(), json!("complete_workflow"));
-        if let Some(raw) = complete_result {
-            let result = json_option(raw, "complete-result")?;
-            command.insert("result".into(), result.value.clone());
-            payloads.push(result);
-        }
+        let result = match complete_result {
+            Some(raw) => json_option(raw, "complete-result")?,
+            None => Payload::null(),
+        };
+        command.insert(
+            "result".into(),
+            payload::worker_payload(&result.value, "--complete-result")?,
+        );
+        payloads.push(result);
         vec![Value::Object(command)]
     } else {
         if complete_result.is_some() {
@@ -510,7 +531,9 @@ pub fn workflow_task_complete(context: &Context, input: &Input) -> Result<i32, C
                 .ok_or_else(|| {
                     CliError::Invalid("--command must decode to a JSON object.".into())
                 })?;
-            commands.push(command.value.clone());
+            let mut encoded = command.value.clone();
+            payload::encode_command_payloads(&mut encoded, "--command")?;
+            commands.push(encoded);
             payloads.push(command);
         }
         commands
@@ -705,10 +728,24 @@ pub fn query_task_complete(context: &Context, input: &Input) -> Result<i32, CliE
         .filter(|raw| !php::trim(raw).is_empty())
         .ok_or_else(|| CliError::Invalid("--result is required.".into()))?;
     let result_payload = json_option(raw, "result")?;
+    // As the SDKs do, the JSON result and its Avro envelope. For an explicit
+    // envelope the result is the value it holds, or null when it cannot be
+    // read, such as a protected payload.
+    let (result, envelope) = match payload::explicit_payload(&result_payload.value) {
+        Some(envelope) => (
+            payload::decoded_payload(&envelope).unwrap_or(Value::Null),
+            envelope,
+        ),
+        None => (
+            result_payload.value.clone(),
+            payload::worker_payload(&result_payload.value, "--result")?,
+        ),
+    };
     let mut body = Map::new();
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("query_task_attempt".into(), json!(attempt));
-    body.insert("result".into(), result_payload.value.clone());
+    body.insert("result".into(), result);
+    body.insert("result_envelope".into(), envelope);
     add_registration_token(&mut body, input)?;
     let result = worker_post(
         context,

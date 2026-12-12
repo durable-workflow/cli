@@ -1,5 +1,5 @@
 //! The built dw starts a real native Server without any external executables.
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -1220,5 +1220,439 @@ fn cli_worker_commands_finish_tasks_with_the_registration_token() {
     assert_eq!(ok(&finish, token)["run_status"], "completed");
     let description = ok(&["workflow:describe", "cli-tasks"], None);
     assert_eq!(description["status"], "completed", "{description}");
+    server.stop();
+}
+
+/// One `dw` example from a bash block of docs/cli-reference.md.
+#[derive(Clone, Debug)]
+struct Example {
+    args: Vec<String>,
+    /// `export NAME=$(dw ... | jq -r .FIELD)`: the variable and the field.
+    export: Option<(String, String)>,
+    /// A trailing `&`.
+    background: bool,
+}
+
+/// Shell words, for the quoting the reference's examples use.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            ' ' | '\t' => {
+                if let Some(word) = word.take() {
+                    words.push(word);
+                }
+            }
+            '\'' => {
+                let word = word.get_or_insert_with(String::new);
+                for character in characters.by_ref() {
+                    if character == '\'' {
+                        break;
+                    }
+                    word.push(character);
+                }
+            }
+            '"' => {
+                let word = word.get_or_insert_with(String::new);
+                while let Some(character) = characters.next() {
+                    match character {
+                        '"' => break,
+                        '\\' => word.extend(characters.next()),
+                        '$' | '`' => panic!("unexpected expansion in {line}"),
+                        other => word.push(other),
+                    }
+                }
+            }
+            '$' | '`' | '|' | ';' | '<' | '>' => panic!("unexpected shell syntax in {line}"),
+            other => word.get_or_insert_with(String::new).push(other),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// The `dw` examples of the first bash block under `heading`.
+fn reference_examples(heading: &str) -> Vec<Example> {
+    let reference = include_str!("../../docs/cli-reference.md");
+    let section = reference
+        .split_once(&format!("\n{heading}\n"))
+        .unwrap_or_else(|| panic!("{heading} is not in the CLI reference"))
+        .1;
+    let block = section
+        .split_once("```bash\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let mut lines = Vec::new();
+    let mut pending = String::new();
+    for line in block.lines() {
+        if let Some(start) = line.strip_suffix('\\') {
+            pending.push_str(start);
+            continue;
+        }
+        pending.push_str(line);
+        lines.push(std::mem::take(&mut pending));
+    }
+    let mut examples = Vec::new();
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(export) = line.strip_prefix("export ") {
+            let (name, command) = export.split_once("=$(").unwrap();
+            let (command, jq) = command
+                .strip_suffix(')')
+                .unwrap()
+                .split_once(" | ")
+                .unwrap();
+            let field = jq.strip_prefix("jq -r .").unwrap();
+            examples.push(Example {
+                args: shell_words(command.strip_prefix("dw ").unwrap()),
+                export: Some((name.to_owned(), field.to_owned())),
+                background: false,
+            });
+            continue;
+        }
+        let (line, background) = match line.strip_suffix(" &") {
+            Some(line) => (line, true),
+            None => (line, false),
+        };
+        examples.push(Example {
+            args: shell_words(line.strip_prefix("dw ").expect("a dw command")),
+            export: None,
+            background,
+        });
+    }
+    examples
+}
+
+/// Every worker-protocol and activity example in docs/cli-reference.md runs
+/// verbatim, with only the placeholders replaced by what the polls return,
+/// against the embedded Server, as one session. JSON results, arguments,
+/// details and query results are sent as Avro payloads, and a background
+/// `worker:heartbeat --interval=10` keeps the worker fresh across a pause
+/// longer than the Server's 30 second stale window, while a worker without
+/// heartbeats goes stale.
+#[test]
+fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
+    let project = Project::new();
+    let mut server = DevServer::start(&project, &[]);
+    let mut examples = reference_examples("### Worker Protocol Diagnostics");
+    examples.extend(reference_examples("### Activities"));
+    assert!(examples.len() >= 18, "{examples:?}");
+    let used = std::cell::RefCell::new(vec![false; examples.len()]);
+    let token = std::cell::RefCell::new(None::<String>);
+
+    let command = |args: &[String]| {
+        let mut command = project.command(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        if let Some(token) = token.borrow().as_deref() {
+            command.env("DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN", token);
+        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+    };
+    let succeed = |args: &[String]| -> String {
+        let output = wait(command(args).spawn().unwrap(), Duration::from_secs(40));
+        assert!(
+            output.status.success(),
+            "{args:?}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let dw = |args: &[&str]| -> Value {
+        let mut args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        args.push("--json".into());
+        serde_json::from_str(&succeed(&args)).unwrap()
+    };
+    // The example for `name` whose text contains `marker`, or with no
+    // options but --lease-owner for "bare", with placeholders replaced; it
+    // counts as run.
+    let example = |name: &str, marker: &str, values: &[(&str, &str)]| -> Example {
+        let index = examples
+            .iter()
+            .position(|example| {
+                example.args[0] == name
+                    && if marker == "bare" {
+                        example.args.len() == 4 && example.args[3].starts_with("--lease-owner=")
+                    } else {
+                        example.args.join(" ").contains(marker)
+                    }
+            })
+            .unwrap_or_else(|| panic!("no {name} example with {marker}"));
+        used.borrow_mut()[index] = true;
+        let mut example = examples[index].clone();
+        for arg in &mut example.args {
+            for word in [
+                "QUERY_TASK_ID",
+                "TASK_ID",
+                "ATTEMPT_ID",
+                "PAGE_TOKEN",
+                "ATTEMPT",
+            ] {
+                if let Some((_, value)) = values.iter().find(|(name, _)| *name == word) {
+                    *arg = arg.replace(word, value);
+                }
+            }
+            assert!(
+                !arg.contains("TASK_ID") && !arg.contains("ATTEMPT"),
+                "{arg}"
+            );
+        }
+        example
+    };
+    let run = |name: &str, marker: &str, values: &[(&str, &str)]| -> String {
+        succeed(&example(name, marker, values).args)
+    };
+    let run_json = |name: &str, marker: &str, values: &[(&str, &str)]| -> Value {
+        serde_json::from_str(&run(name, marker, values)).unwrap()
+    };
+    // A long-poll example, repeated until it leases a task.
+    let lease = |name: &str| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let polled = run_json(name, "", &[]);
+            if polled["task"].is_object() {
+                return polled["task"].clone();
+            }
+            assert!(Instant::now() < deadline, "{name}: no task: {polled}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let workflow_task = |task: &Value| -> (String, String) {
+        (
+            task["task_id"].as_str().unwrap().to_owned(),
+            task["workflow_task_attempt"].to_string(),
+        )
+    };
+    let schedule = |task: &Value| {
+        let (task_id, attempt) = workflow_task(task);
+        let completed = serde_json::from_str::<Value>(&run(
+            "workflow-task:complete",
+            "schedule_activity",
+            &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
+        ));
+        // Human output: the example has no --json.
+        assert!(completed.is_err());
+        lease("activity-task:poll")
+    };
+    let attempt_values = |attempt: &Value| {
+        (
+            attempt["task_id"].as_str().unwrap().to_owned(),
+            attempt["activity_attempt_id"].as_str().unwrap().to_owned(),
+        )
+    };
+    let history = |task: &Value| task["history_events"].to_string();
+
+    succeed(&[
+        "env:set".into(),
+        "local".into(),
+        format!("--server={}", server.url),
+        "--token=dev-token".into(),
+        "--make-default".into(),
+    ]);
+    fs::write(project.0.join("result.json"), "{\"receipt\":\"r-1\"}").unwrap();
+
+    // Register, then register again and keep the new token, as `export` does.
+    assert!(run("worker:register", "--task-queue", &[]).contains("Registration Token: "));
+    let export = example("worker:register", "--json", &[]);
+    let (variable, field) = export.export.clone().unwrap();
+    assert_eq!(variable, "DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN");
+    let registered: Value = serde_json::from_str(&succeed(&export.args)).unwrap();
+    *token.borrow_mut() = Some(registered[field.as_str()].as_str().unwrap().to_owned());
+    // A second worker on the queue that never sends a heartbeat.
+    dw(&[
+        "worker:register",
+        "idle-worker",
+        "--task-queue=orders",
+        "--workflow-type=orders.Checkout",
+    ]);
+
+    let once = run("worker:heartbeat", "cli-worker", &[]);
+    assert!(once.contains("Stale After: 30s"), "{once}");
+    let background = example("worker:heartbeat", "--interval", &[]);
+    assert!(background.background);
+    let mut heartbeat = command(&background.args).spawn().unwrap();
+
+    dw(&[
+        "workflow:start",
+        "--type=orders.Checkout",
+        "--workflow-id=cli-reference",
+        "--task-queue=orders",
+        "--input=[\"order-42\"]",
+    ]);
+    // Past the stale window, only the worker that sends heartbeats is offered
+    // the workflow task.
+    std::thread::sleep(Duration::from_secs(35));
+    let idle = dw(&["workflow-task:poll", "idle-worker", "--task-queue=orders"]);
+    assert_eq!(idle["poll_status"], "stale_worker_registration", "{idle}");
+    let task = lease("workflow-task:poll");
+    let (task_id, attempt) = workflow_task(&task);
+    let page_token = task["next_history_page_token"]
+        .as_str()
+        .unwrap_or("page-1")
+        .to_owned();
+    let page = run_json(
+        "workflow-task:history",
+        "",
+        &[
+            ("TASK_ID", &task_id),
+            ("PAGE_TOKEN", &page_token),
+            ("ATTEMPT", &attempt),
+        ],
+    );
+    assert_eq!(page["task_id"], task_id.as_str(), "{page}");
+    run(
+        "workflow-task:fail",
+        "",
+        &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
+    );
+
+    // The retried task schedules an activity with JSON arguments, which the
+    // activity receives as the Avro list ["order-42"].
+    let attempt = schedule(&lease("workflow-task:poll"));
+    assert_eq!(
+        attempt["arguments"]["blob"], "wwHioz3/VYAiNwwCChBvcmRlci00MgA=",
+        "{attempt}"
+    );
+    let (task_id, attempt_id) = attempt_values(&attempt);
+    run(
+        "activity:complete",
+        "--input=",
+        &[("TASK_ID", &task_id), ("ATTEMPT_ID", &attempt_id)],
+    );
+    let task = lease("workflow-task:poll");
+    assert!(history(&task).contains("ActivityCompleted"), "{task}");
+    let (task_id, attempt_id) = attempt_values(&schedule(&task));
+    run(
+        "activity:complete",
+        "--input-file=result.json",
+        &[("TASK_ID", &task_id), ("ATTEMPT_ID", &attempt_id)],
+    );
+    // A failure with details, and a non-retryable one. Without a retry
+    // policy an activity has one attempt, so each fails the activity.
+    let task = lease("workflow-task:poll");
+    assert!(history(&task).contains("ActivityCompleted"), "{task}");
+    let (task_id, attempt_id) = attempt_values(&schedule(&task));
+    run(
+        "activity:fail",
+        "--details",
+        &[("TASK_ID", &task_id), ("ATTEMPT_ID", &attempt_id)],
+    );
+    let task = lease("workflow-task:poll");
+    assert!(history(&task).contains("ActivityFailed"), "{task}");
+    let (task_id, attempt_id) = attempt_values(&schedule(&task));
+    run(
+        "activity:fail",
+        "--non-retryable",
+        &[("TASK_ID", &task_id), ("ATTEMPT_ID", &attempt_id)],
+    );
+    let task = lease("workflow-task:poll");
+    assert!(history(&task).contains("ActivityFailed"), "{task}");
+
+    // Wait for a signal, and answer one query and refuse another meanwhile.
+    let (task_id, attempt) = workflow_task(&task);
+    dw(&[
+        "workflow-task:complete",
+        &task_id,
+        &attempt,
+        "--lease-owner=cli-worker",
+        "--command={\"type\":\"open_signal_wait\",\"signal_name\":\"approve\"}",
+    ]);
+    let query = |answer: &dyn Fn(&str, &str)| -> Output {
+        let query = command(&[
+            "workflow:query".into(),
+            "cli-reference".into(),
+            "status".into(),
+            "--json".into(),
+        ])
+        .spawn()
+        .unwrap();
+        let task = lease("query-task:poll");
+        answer(
+            task["query_task_id"].as_str().unwrap(),
+            &task["query_task_attempt"].to_string(),
+        );
+        wait(query, Duration::from_secs(40))
+    };
+    let answered = query(&|task_id, attempt| {
+        run(
+            "query-task:complete",
+            "",
+            &[("QUERY_TASK_ID", task_id), ("ATTEMPT", attempt)],
+        );
+    });
+    assert!(answered.status.success(), "{answered:?}");
+    let answered: Value = serde_json::from_slice(&answered.stdout).unwrap();
+    assert_eq!(answered["result"], json!({"ready": true}), "{answered}");
+    let refused = query(&|task_id, attempt| {
+        run(
+            "query-task:fail",
+            "",
+            &[("QUERY_TASK_ID", task_id), ("ATTEMPT", attempt)],
+        );
+    });
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("unknown query"),
+        "{refused:?}"
+    );
+
+    // Signal with JSON input, which the Server encodes, then complete the
+    // workflow with a JSON result.
+    dw(&[
+        "workflow:signal",
+        "cli-reference",
+        "approve",
+        "--input={\"approved\":true}",
+    ]);
+    let (task_id, attempt) = workflow_task(&lease("workflow-task:poll"));
+    run(
+        "workflow-task:complete",
+        "--complete-result",
+        &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
+    );
+    let description = dw(&["workflow:describe", "cli-reference"]);
+    assert_eq!(description["status"], "completed", "{description}");
+    assert_eq!(description["output"], json!({"total": 42}), "{description}");
+
+    // A workflow task completed without a result returns null.
+    dw(&[
+        "workflow:start",
+        "--type=orders.Checkout",
+        "--workflow-id=cli-reference-null",
+        "--task-queue=orders",
+    ]);
+    let (task_id, attempt) = workflow_task(&lease("workflow-task:poll"));
+    run(
+        "workflow-task:complete",
+        "bare",
+        &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
+    );
+    let description = dw(&["workflow:describe", "cli-reference-null"]);
+    assert_eq!(description["status"], "completed", "{description}");
+    assert_eq!(description["output"], Value::Null, "{description}");
+
+    // The background heartbeat kept running without a refusal.
+    assert!(
+        heartbeat.try_wait().unwrap().is_none(),
+        "the heartbeat stopped"
+    );
+    let _ = heartbeat.kill();
+    let stopped = heartbeat.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&stopped.stdout).contains("Sending a heartbeat every 10s"));
+    let unused = examples
+        .iter()
+        .zip(used.borrow().iter())
+        .filter(|(_, used)| !**used)
+        .map(|(example, _)| example.args.join(" "))
+        .collect::<Vec<_>>();
+    assert!(unused.is_empty(), "examples not run: {unused:?}");
     server.stop();
 }

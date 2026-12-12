@@ -960,7 +960,7 @@
      "fields": [
       "stdout_text"
      ],
-     "reason": "workflow-task:complete takes the worker registration token Native 3.50.0 requires (cli#194)."
+     "reason": "workflow-task:complete takes the worker registration token Native 3.50.0 requires and encodes its JSON payloads as Avro envelopes (cli#194)."
     }
    }
   },

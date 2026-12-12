@@ -198,6 +198,21 @@ fn json_error(output: &Output) -> Value {
 
 const PROTOCOL: (&str, &str) = ("X-Durable-Workflow-Protocol-Version", "1.20");
 
+/// The Avro payload envelope the SDKs send for `value`.
+fn avro(value: Value) -> Value {
+    let envelope = durable_workflow::PayloadEnvelope::avro(&value).unwrap();
+    json!({"codec": envelope.codec, "blob": envelope.blob})
+}
+
+/// The JSON value an Avro payload envelope holds.
+fn decoded(envelope: &Value) -> Value {
+    durable_workflow::decode_payload(&serde_json::from_value(envelope.clone()).unwrap()).unwrap()
+}
+
+/// `["order-42"]` as Native Server 3.53.0 itself encodes a workflow's
+/// arguments, so dw's payloads are checked against the Server's codec too.
+const ORDER_42_ARGUMENTS: &str = "wwHioz3/VYAiNwwCChBvcmRlci00MgA=";
+
 /// A successful worker-protocol answer.
 fn worker(mut body: Value) -> Reply {
     body["protocol_version"] = json!("1.20");
@@ -209,13 +224,14 @@ fn worker(mut body: Value) -> Reply {
 }
 
 /// Each worker-protocol mutation, the request line it must send and the
-/// exact body 2.x sends, in 2.x's field order.
+/// exact body, in 2.x's field order. Payloads are the Avro envelopes the
+/// SDKs send.
 fn mutations() -> Vec<(Vec<&'static str>, &'static str, Value)> {
     vec![
         (
             vec!["activity:complete", "act/1", "att-1", "--input={\"ok\":{}}"],
             "POST /prefix/api/worker/activity-tasks/act%2F1/complete HTTP/1.1",
-            json!({"activity_attempt_id": "att-1", "lease_owner": "cli", "result": {"ok": []}}),
+            json!({"activity_attempt_id": "att-1", "lease_owner": "cli", "result": avro(json!({"ok": {}}))}),
         ),
         (
             vec![
@@ -258,7 +274,7 @@ fn mutations() -> Vec<(Vec<&'static str>, &'static str, Value)> {
             json!({
                 "lease_owner": "cli",
                 "workflow_task_attempt": 2,
-                "commands": [{"type": "complete_workflow", "result": null}]
+                "commands": [{"type": "complete_workflow", "result": avro(Value::Null)}]
             }),
         ),
         (
@@ -304,7 +320,12 @@ fn mutations() -> Vec<(Vec<&'static str>, &'static str, Value)> {
         (
             vec!["query-task:complete", "qt-1", "1", "--result= {\"a\":1} "],
             "POST /prefix/api/worker/query-tasks/qt-1/complete HTTP/1.1",
-            json!({"lease_owner": "cli", "query_task_attempt": 1, "result": {"a": 1}}),
+            json!({
+                "lease_owner": "cli",
+                "query_task_attempt": 1,
+                "result": {"a": 1},
+                "result_envelope": avro(json!({"a": 1}))
+            }),
         ),
         (
             vec![
@@ -327,7 +348,7 @@ fn mutations() -> Vec<(Vec<&'static str>, &'static str, Value)> {
 }
 
 #[test]
-fn worker_mutations_send_the_2x_request() {
+fn worker_mutations_send_one_request_with_the_expected_body() {
     let scratch = Scratch::new();
     for (args, line, body) in mutations() {
         let server = Server::new(info(), vec![worker(json!({"outcome": "ok"}))]);
@@ -788,5 +809,354 @@ fn activity_task_poll_prints_the_leased_attempt() {
     let server = Server::new(without, vec![worker(json!({}))]);
     let output = scratch.run(&server.url, &["activity-task:poll", "w-1", "--json"]);
     assert_eq!(output.status.code(), Some(8), "{output:?}");
+    assert!(server.requests().is_empty());
+}
+
+/// The body one command sends to a Server that accepts it.
+fn sent(scratch: &Scratch, args: &[&str]) -> Value {
+    let server = Server::new(info(), vec![worker(json!({"outcome": "completed"}))]);
+    let mut args = args.to_vec();
+    args.push("--json");
+    json_stdout(&scratch.run(&server.url, &args));
+    assert_eq!(server.requests().len(), 1, "{args:?}");
+    server.body(0)
+}
+
+#[test]
+fn workflow_results_and_command_payloads_are_sent_as_avro_envelopes() {
+    let scratch = Scratch::new();
+    let complete = |extra: &[&str]| {
+        let mut args = vec!["workflow-task:complete", "wt-1", "1"];
+        args.extend(extra);
+        sent(&scratch, &args)["commands"].clone()
+    };
+    // A JSON result, and no result at all, which the workflow returns as null.
+    let commands = complete(&["--complete-result={\"total\":42,\"items\":[1.5,\"a\",true,null]}"]);
+    assert_eq!(
+        commands,
+        json!([{"type": "complete_workflow", "result": avro(json!({"total": 42, "items": [1.5, "a", true, null]}))}])
+    );
+    assert_eq!(
+        decoded(&commands[0]["result"]),
+        json!({"items": [1.5, "a", true, null], "total": 42})
+    );
+    assert_eq!(
+        complete(&[]),
+        json!([{"type": "complete_workflow", "result": avro(Value::Null)}])
+    );
+    assert_eq!(
+        complete(&["--complete-result=\"done\""])[0]["result"],
+        avro(json!("done"))
+    );
+    // An explicit envelope is sent unchanged, even one the Server will judge;
+    // a base64 Avro blob string, the 2.x form, is sent as its envelope.
+    assert_eq!(
+        complete(&["--complete-result={\"codec\":\"avro\",\"blob\":\"AA==\"}"])[0]["result"],
+        json!({"codec": "avro", "blob": "AA=="})
+    );
+    assert_eq!(
+        complete(&[&format!("--complete-result=\"{ORDER_42_ARGUMENTS}\"")])[0]["result"],
+        json!({"codec": "avro", "blob": ORDER_42_ARGUMENTS})
+    );
+
+    // Command payload fields; argument lists match Native's own encoding.
+    let schedule = complete(&[
+        "--command={\"type\":\"schedule_activity\",\"activity_type\":\"a\",\"arguments\":[\"order-42\"],\"queue\":\"q\"}",
+        "--command={\"type\":\"schedule_activity\",\"activity_type\":\"a\",\"arguments\":\"order-42\"}",
+        "--command={\"type\":\"schedule_activity\",\"activity_type\":\"a\"}",
+    ]);
+    assert_eq!(
+        schedule[0],
+        json!({"type": "schedule_activity", "activity_type": "a", "arguments": {"codec": "avro", "blob": ORDER_42_ARGUMENTS}, "queue": "q"})
+    );
+    assert_eq!(schedule[1]["arguments"]["blob"], ORDER_42_ARGUMENTS);
+    assert_eq!(schedule[2]["arguments"], avro(json!([])));
+
+    let commands = complete(&[
+        "--command={\"type\":\"complete_update\",\"update_id\":\"u-1\",\"result\":{\"ok\":true}}",
+        "--command={\"type\":\"record_side_effect\",\"result\":7}",
+        "--command={\"type\":\"start_child_workflow\",\"workflow_type\":\"c\",\"arguments\":{\"codec\":\"avro\",\"blob\":\"AA==\"}}",
+        "--command={\"type\":\"start_child_workflow\",\"workflow_type\":\"c\"}",
+        "--command={\"type\":\"continue_as_new\"}",
+        "--command={\"type\":\"continue_as_new\",\"arguments\":{\"n\":2}}",
+        "--command={\"type\":\"upsert_memo\",\"entries\":{\"stage\":\"paid\"}}",
+        "--command={\"type\":\"signal_external_workflow\",\"workflow_id\":\"o\",\"signal_name\":\"s\",\"arguments\":[1]}",
+        "--command={\"type\":\"start_service_operation\",\"request_payload\":{\"q\":1}}",
+        "--command={\"type\":\"complete_update\",\"update_id\":\"u-2\"}",
+        "--command={\"type\":\"fail_workflow\",\"message\":\"boom\"}",
+        "--command={\"type\":\"start_timer\",\"delay_seconds\":5}",
+    ]);
+    assert_eq!(
+        commands,
+        json!([
+            {"type": "complete_update", "update_id": "u-1", "result": avro(json!({"ok": true}))},
+            {"type": "record_side_effect", "result": avro(json!(7))},
+            {"type": "start_child_workflow", "workflow_type": "c", "arguments": {"codec": "avro", "blob": "AA=="}},
+            {"type": "start_child_workflow", "workflow_type": "c", "arguments": avro(json!([]))},
+            {"type": "continue_as_new"},
+            {"type": "continue_as_new", "arguments": avro(json!([{"n": 2}]))},
+            {"type": "upsert_memo", "entries": avro(json!({"stage": "paid"}))},
+            {"type": "signal_external_workflow", "workflow_id": "o", "signal_name": "s", "arguments": avro(json!([1]))},
+            {"type": "start_service_operation", "request_payload": avro(json!({"q": 1}))},
+            {"type": "complete_update", "update_id": "u-2"},
+            {"type": "fail_workflow", "message": "boom"},
+            {"type": "start_timer", "delay_seconds": 5}
+        ])
+    );
+}
+
+#[test]
+fn activity_results_details_and_query_results_are_sent_as_avro_envelopes() {
+    let scratch = Scratch::new();
+    // An activity result from JSON, a file, raw text, and none (null).
+    let result = |extra: &[&str]| {
+        let mut args = vec!["activity:complete", "a", "b"];
+        args.extend(extra);
+        sent(&scratch, &args)["result"].clone()
+    };
+    assert_eq!(
+        result(&["--input={\"charged\":true}"]),
+        avro(json!({"charged": true}))
+    );
+    let file = scratch.0.join("result.json");
+    fs::write(&file, "[\"receipt\", 3]").unwrap();
+    assert_eq!(
+        result(&[&format!("--input-file={}", file.display())]),
+        avro(json!(["receipt", 3]))
+    );
+    assert_eq!(
+        result(&["--input=plain text", "--input-encoding=raw"]),
+        avro(json!("plain text"))
+    );
+    assert_eq!(result(&[]), avro(Value::Null));
+    let explicit = json!({"codec": "avro", "external_payload": {"uri": "s3://b/k"}});
+    assert_eq!(result(&[&format!("--input={explicit}")]), explicit);
+
+    // Failure details.
+    let body = sent(
+        &scratch,
+        &[
+            "activity:fail",
+            "a",
+            "b",
+            "-m",
+            "declined",
+            "--details={\"code\":\"card_declined\"}",
+        ],
+    );
+    assert_eq!(
+        body["failure"]["details"],
+        avro(json!({"code": "card_declined"}))
+    );
+    let body = sent(
+        &scratch,
+        &[
+            "activity:fail",
+            "a",
+            "b",
+            "-m",
+            "x",
+            &format!("--details=\"{ORDER_42_ARGUMENTS}\""),
+        ],
+    );
+    assert_eq!(
+        body["failure"]["details"],
+        json!({"codec": "avro", "blob": ORDER_42_ARGUMENTS})
+    );
+    let body = sent(
+        &scratch,
+        &["activity:fail", "a", "b", "-m", "x", "--details=null"],
+    );
+    assert!(body["failure"].get("details").is_none(), "{body}");
+
+    // A query result is sent as JSON with its envelope. For an explicit
+    // envelope the result is the value it holds, or null when unreadable.
+    let body = sent(
+        &scratch,
+        &["query-task:complete", "q", "1", "--result=[1,2]"],
+    );
+    assert_eq!(body["result"], json!([1, 2]));
+    assert_eq!(body["result_envelope"], avro(json!([1, 2])));
+    let envelope = json!({"codec": "avro", "blob": ORDER_42_ARGUMENTS});
+    let body = sent(
+        &scratch,
+        &[
+            "query-task:complete",
+            "q",
+            "1",
+            &format!("--result={envelope}"),
+        ],
+    );
+    assert_eq!(body["result"], json!(["order-42"]));
+    assert_eq!(body["result_envelope"], envelope);
+    let body = sent(
+        &scratch,
+        &[
+            "query-task:complete",
+            "q",
+            "1",
+            "--result={\"codec\":\"avro\",\"blob\":\"AA==\"}",
+        ],
+    );
+    assert_eq!(body["result"], Value::Null);
+    assert_eq!(
+        body["result_envelope"],
+        json!({"codec": "avro", "blob": "AA=="})
+    );
+}
+
+#[test]
+fn worker_heartbeat_reports_the_worker_alive() {
+    let scratch = Scratch::new();
+    let acknowledged = json!({
+        "worker_id": "w-1",
+        "acknowledged": true,
+        "heartbeat_interval_seconds": 10,
+        "stale_after_seconds": 30
+    });
+    let server = Server::new(info(), vec![worker(acknowledged.clone())]);
+    let output = scratch.run_with_env(
+        &server.url,
+        &["worker:heartbeat", "w-1"],
+        &[(TOKEN_ENV, REGISTRATION_TOKEN)],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Worker heartbeat acknowledged\n  Worker ID: w-1\n  Stale After: 30s\n  Server Heartbeat Interval: 10s\n"
+    );
+    assert_eq!(
+        server.request_lines(),
+        ["POST /prefix/api/worker/heartbeat HTTP/1.1"]
+    );
+    // The host is the worker's process identity.
+    let mut body = server.body(0);
+    let host = body
+        .as_object_mut()
+        .unwrap()
+        .remove("process_metrics")
+        .unwrap();
+    assert!(
+        host["host"].as_str().is_some_and(|host| !host.is_empty()),
+        "{host}"
+    );
+    assert_eq!(
+        body,
+        json!({"worker_id": "w-1", "registration_token": REGISTRATION_TOKEN})
+    );
+    let head = server.requests()[0].to_lowercase();
+    assert!(
+        head.contains("x-durable-workflow-protocol-version: 1.0"),
+        "{head}"
+    );
+
+    // --interval repeats until a heartbeat is refused, reporting the cadence;
+    // JSON prints every acknowledgement on its own line.
+    let refusal = Reply {
+        status: 409,
+        headers: vec![PROTOCOL],
+        body: Some(json!({
+            "reason": "lease_credential_mismatch",
+            "message": "lease_credential_mismatch",
+            "protocol_version": "1.20"
+        })),
+    };
+    let server = Server::new(
+        info(),
+        vec![
+            worker(acknowledged.clone()),
+            worker(acknowledged.clone()),
+            refusal.clone(),
+        ],
+    );
+    let option = format!("--registration-token={REGISTRATION_TOKEN}");
+    let output = scratch.run(
+        &server.url,
+        &["worker:heartbeat", "w-1", "--interval=1", &option, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let lines = lines.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    for line in &lines[..2] {
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap()["acknowledged"],
+            true
+        );
+    }
+    let error: Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(error["reason"], "lease_credential_mismatch");
+    assert_eq!(
+        error["recommendations"][0]["id"],
+        "worker.registration_token"
+    );
+    assert_eq!(server.requests().len(), 3);
+    for index in 0..3 {
+        assert_eq!(
+            server.body(index),
+            json!({
+                "worker_id": "w-1",
+                "heartbeat_interval_seconds": 1,
+                "process_metrics": {"host": host["host"]},
+                "registration_token": REGISTRATION_TOKEN
+            })
+        );
+    }
+
+    // Human output shows the first acknowledgement only, and warns about an
+    // interval that is not shorter than the stale window.
+    let mut short = acknowledged;
+    short["stale_after_seconds"] = json!(1);
+    let server = Server::new(info(), vec![worker(short.clone()), worker(short), refusal]);
+    let output = scratch.run(&server.url, &["worker:heartbeat", "w-1", "--interval=1"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout.matches("Worker heartbeat acknowledged").count(),
+        1,
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Sending a heartbeat every 1s until interrupted."),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("not shorter than the 1s stale window"),
+        "{stdout}"
+    );
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[test]
+fn worker_heartbeat_refuses_an_invalid_interval_before_any_request() {
+    let scratch = Scratch::new();
+    for (interval, message) in [
+        ("--interval=0", "--interval must be a positive integer."),
+        ("--interval=1.5", "--interval must be a positive integer."),
+        (
+            "--interval=3601",
+            "--interval must be at most 3600 seconds.",
+        ),
+    ] {
+        let server = Server::new(info(), vec![worker(json!({}))]);
+        let output = scratch.run(
+            &server.url,
+            &["worker:heartbeat", "w-1", interval, "--json"],
+        );
+        assert_eq!(output.status.code(), Some(2), "{interval}: {output:?}");
+        assert_eq!(json_error(&output)["error"], message, "{interval}");
+        assert!(server.requests().is_empty(), "{interval}");
+    }
+    let server = Server::new(info(), vec![worker(json!({}))]);
+    let output = scratch.run(
+        &server.url,
+        &[
+            "worker:heartbeat",
+            "w-1",
+            "--registration-token=nope",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(server.requests().is_empty());
 }

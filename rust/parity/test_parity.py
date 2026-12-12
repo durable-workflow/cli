@@ -276,6 +276,7 @@ class RustOnlyCommandTest(unittest.TestCase):
                           "namespace:retention-apply", "namespace:retention-plan",
                           "task-queue:activity-dispatch", "task-queue:pause-activities",
                           "task-queue:resume-activities", "task-queue:retire", "task-queue:retirement",
+                          "worker:heartbeat",
                           "workflow:history-archive", "workflow:history-archive-check",
                           "workflow:update-outcome", "workflow:version-usage"],
                          parity.rust_only_commands())

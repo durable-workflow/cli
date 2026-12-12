@@ -1225,3 +1225,61 @@ fn a_lost_retire_response_is_never_resent() {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(server.requests().len(), 1);
 }
+
+#[test]
+fn worker_register_declares_capabilities_and_prints_the_registration_token() {
+    let scratch = Scratch::new();
+    let registered = Reply {
+        status: 200,
+        headers: vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
+        body: Some(json!({
+            "registered": true,
+            "worker_id": "w-1",
+            "registration_token": "0123456789abcdef0123456789abcdef",
+            "protocol_version": "1.20"
+        })),
+    };
+    let server = Server::new(info(), vec![registered]);
+    let output = scratch.run(
+        &server.url,
+        &[
+            "worker:register",
+            "w-1",
+            "--task-queue=orders",
+            "--capability=query_tasks",
+            "--capability= ",
+            "--capability= lease_registration_token ",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Worker registered\n  Worker ID: w-1\n  Task Queue: orders\n  Runtime: external\n  Build ID: (unversioned)\n  Registration Token: 0123456789abcdef0123456789abcdef\nPass it to the task commands with --registration-token or $DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN. Registering again replaces it.\n"
+    );
+    let body = server.body(0);
+    assert_eq!(
+        body["capabilities"],
+        json!(["query_tasks", "lease_registration_token"])
+    );
+    assert_eq!(
+        body.as_object().unwrap().keys().next_back().unwrap(),
+        "capabilities"
+    );
+
+    // No token in the response, as from a Server before Native 3.50.0: the
+    // 2.x lines only. No --capability: no capabilities field.
+    let server = Server::new(
+        info(),
+        vec![Reply {
+            status: 200,
+            headers: vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
+            body: Some(json!({"registered": true, "worker_id": "w-1", "protocol_version": "1.20"})),
+        }],
+    );
+    let output = scratch.run(&server.url, &["worker:register", "w-1"]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Worker registered\n  Worker ID: w-1\n  Task Queue: default\n  Runtime: external\n  Build ID: (unversioned)\n"
+    );
+    assert!(server.body(0).get("capabilities").is_none());
+}

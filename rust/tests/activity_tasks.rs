@@ -33,6 +33,10 @@ impl Scratch {
     }
 
     fn run(&self, url: &str, args: &[&str]) -> Output {
+        self.run_with_env(url, args, &[])
+    }
+
+    fn run_with_env(&self, url: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_dw"))
             .args(args)
             .args([
@@ -44,6 +48,7 @@ impl Scratch {
             .env_clear()
             .env("DW_CONFIG_HOME", &self.0)
             .env("HOME", &self.0)
+            .envs(env.iter().copied())
             .output()
             .unwrap()
     }
@@ -592,4 +597,196 @@ fn server_text_in_human_output_is_not_console_markup() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("<error>FORGED</error>"), "{stderr}");
     assert!(stderr.contains("Namespace: orders"), "{stderr}");
+}
+
+const REGISTRATION_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const TOKEN_ENV: &str = "DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN";
+
+/// The worker-protocol requests that may carry the worker registration
+/// token: every lease mutation, plus the workflow and activity polls.
+fn token_requests() -> Vec<(Vec<&'static str>, &'static str, Value)> {
+    let mut requests = mutations();
+    requests.push((
+        vec!["workflow-task:poll", "w-1", "--task-queue=orders"],
+        "POST /prefix/api/worker/workflow-tasks/poll HTTP/1.1",
+        json!({"worker_id": "w-1", "task_queue": "orders"}),
+    ));
+    requests.push((
+        vec!["activity-task:poll", "w-1"],
+        "POST /prefix/api/worker/activity-tasks/poll HTTP/1.1",
+        json!({"worker_id": "w-1", "task_queue": "default"}),
+    ));
+    requests
+}
+
+#[test]
+fn the_registration_token_is_sent_from_the_option_or_the_environment() {
+    let scratch = Scratch::new();
+    for (args, line, body) in token_requests() {
+        let mut expected = body.clone();
+        expected["registration_token"] = json!(REGISTRATION_TOKEN);
+        // The option, the environment, and the option over the environment.
+        let option = format!("--registration-token={REGISTRATION_TOKEN}");
+        let other = "ffffffffffffffffffffffffffffffff";
+        for (extra, env) in [
+            (Some(option.as_str()), vec![]),
+            (None, vec![(TOKEN_ENV, REGISTRATION_TOKEN)]),
+            (Some(option.as_str()), vec![(TOKEN_ENV, other)]),
+        ] {
+            let server = Server::new(info(), vec![worker(json!({"outcome": "ok", "task": null}))]);
+            let mut args = args.clone();
+            args.extend(extra);
+            args.push("--json");
+            json_stdout(&scratch.run_with_env(&server.url, &args, &env));
+            assert_eq!(server.request_lines(), [line], "{args:?}");
+            assert_eq!(server.body(0), expected, "{args:?} {env:?}");
+        }
+        // Without either, the body is the 2.x body: older Servers see no change.
+        let server = Server::new(info(), vec![worker(json!({"outcome": "ok", "task": null}))]);
+        let mut args = args.clone();
+        args.push("--json");
+        json_stdout(&scratch.run_with_env(&server.url, &args, &[(TOKEN_ENV, "")]));
+        assert_eq!(server.body(0), body, "{args:?}");
+    }
+}
+
+#[test]
+fn query_task_poll_does_not_send_the_registration_token() {
+    let scratch = Scratch::new();
+    let server = Server::new(info(), vec![worker(json!({"task": null}))]);
+    json_stdout(&scratch.run_with_env(
+        &server.url,
+        &["query-task:poll", "w-1", "--json"],
+        &[(TOKEN_ENV, REGISTRATION_TOKEN)],
+    ));
+    assert_eq!(
+        server.body(0),
+        json!({"worker_id": "w-1", "task_queue": "default"})
+    );
+}
+
+#[test]
+fn a_malformed_registration_token_is_refused_before_any_request() {
+    let scratch = Scratch::new();
+    for (args, env, message) in [
+        (
+            vec!["workflow-task:complete", "t", "1", "--registration-token=ABC"],
+            vec![],
+            "--registration-token must be the 32-character lowercase hexadecimal registration_token that dw worker:register returned.",
+        ),
+        (
+            vec!["activity:complete", "a", "b", "--registration-token=0123456789ABCDEF0123456789ABCDEF"],
+            vec![],
+            "--registration-token must be the 32-character lowercase hexadecimal registration_token that dw worker:register returned.",
+        ),
+        (
+            vec!["query-task:fail", "q", "1", "-m", "x"],
+            vec![(TOKEN_ENV, "dev-token")],
+            "$DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN must be the 32-character lowercase hexadecimal registration_token that dw worker:register returned.",
+        ),
+    ] {
+        let server = Server::new(info(), vec![worker(json!({}))]);
+        let mut args = args.clone();
+        args.push("--json");
+        let output = scratch.run_with_env(&server.url, &args, &env);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert_eq!(json_error(&output)["error"], message, "{args:?}");
+        assert!(server.requests().is_empty(), "{args:?}");
+    }
+    // Surrounding whitespace is trimmed, as when it is pasted.
+    let server = Server::new(info(), vec![worker(json!({"outcome": "ok"}))]);
+    json_stdout(&scratch.run_with_env(
+        &server.url,
+        &["workflow-task:fail", "t", "1", "-m", "x", "--json"],
+        &[(TOKEN_ENV, &format!(" {REGISTRATION_TOKEN}\n"))],
+    ));
+    assert_eq!(server.body(0)["registration_token"], REGISTRATION_TOKEN);
+}
+
+#[test]
+fn a_lease_credential_mismatch_names_the_registration_token() {
+    let scratch = Scratch::new();
+    let refusal = Reply {
+        status: 409,
+        headers: vec![PROTOCOL],
+        body: Some(json!({
+            "reason": "lease_credential_mismatch",
+            "message": "lease_credential_mismatch",
+            "protocol_version": "1.20"
+        })),
+    };
+    let server = Server::new(info(), vec![refusal.clone()]);
+    let output = scratch.run(&server.url, &["workflow-task:complete", "t", "1", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = json_error(&output);
+    assert_eq!(error["reason"], "lease_credential_mismatch");
+    assert_eq!(
+        error["recommendations"][0]["id"],
+        "worker.registration_token"
+    );
+    assert_eq!(
+        error["recommendations"][0]["command"],
+        "dw workflow-task:complete --help"
+    );
+    let server = Server::new(info(), vec![refusal]);
+    let output = scratch.run(&server.url, &["activity:complete", "a", "b"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("Pass the registration_token that dw worker:register returned with --registration-token or $DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN."),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn activity_task_poll_prints_the_leased_attempt() {
+    let scratch = Scratch::new();
+    let server = Server::new(
+        info(),
+        vec![worker(json!({
+            "poll_status": "leased",
+            "task": {
+                "task_id": "at-1",
+                "activity_attempt_id": "att-1",
+                "activity_type": "email.send",
+                "attempt_number": 2,
+                "lease_owner": "w-1",
+                "lease_expires_at": "2026-12-12T00:00:00Z"
+            }
+        }))],
+    );
+    let output = scratch.run(
+        &server.url,
+        &[
+            "activity-task:poll",
+            "w-1",
+            "--task-queue=mail",
+            "--build-id=b-1",
+            "--poll-request-id=p-1",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Activity task leased\n  Task ID: at-1\n  Attempt ID: att-1\n  Activity Type: email.send\n  Attempt: 2\n  Lease Owner: w-1\n  Lease Expires: 2026-12-12T00:00:00Z\n"
+    );
+    assert_eq!(
+        server.body(0),
+        json!({"worker_id": "w-1", "task_queue": "mail", "build_id": "b-1", "poll_request_id": "p-1"})
+    );
+    let server = Server::new(
+        info(),
+        vec![worker(json!({"task": null, "poll_status": "empty"}))],
+    );
+    let output = scratch.run(&server.url, &["activity-task:poll", "w-1"]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "No activity task available.\n"
+    );
+    // It speaks the worker protocol, so it needs a Server that offers it.
+    let mut without = info();
+    without.as_object_mut().unwrap().remove("worker_protocol");
+    let server = Server::new(without, vec![worker(json!({}))]);
+    let output = scratch.run(&server.url, &["activity-task:poll", "w-1", "--json"]);
+    assert_eq!(output.status.code(), Some(8), "{output:?}");
+    assert!(server.requests().is_empty());
 }

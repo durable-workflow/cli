@@ -1,14 +1,22 @@
 //! Standalone activities (`activity:*`) and the worker-protocol task
-//! commands (`workflow-task:*`, `query-task:*`).
+//! commands (`workflow-task:*`, `activity-task:poll`, `query-task:*`).
 //!
 //! Every completion and failure is one request: a redirect is refused and a
 //! lost response is reported as a transport failure, never submitted again.
 //! Polls are one long-poll request each.
+//!
+//! Native Server 3.50.0 and later refuse a lease request (complete, fail,
+//! history) that does not carry the lease owner's current worker
+//! registration token, with 409 `lease_credential_mismatch`. The token is
+//! the `registration_token` that `worker:register` returned; it is sent only
+//! when `--registration-token` or `$DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN`
+//! supplies it.
 
 use crate::cli::Input;
 use crate::client::{uses_worker_protocol, Context};
 use crate::commands::schedule::{status_cell, text, text_or, with_namespace, write_namespace_line};
 use crate::commands::worker::positive_int_option;
+use crate::config;
 use crate::error::CliError;
 use crate::payload::{self, Payload};
 use crate::{formatter, output, php};
@@ -186,6 +194,40 @@ fn option_value(input: &Input, name: &str) -> Value {
         .map_or(Value::Null, |value| json!(value))
 }
 
+/// The environment fallback for `--registration-token`.
+pub const REGISTRATION_TOKEN_ENV: &str = "DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN";
+
+/// Whether `token` has the shape the Server issues: 32 lowercase hex digits.
+pub(crate) fn valid_registration_token(token: &str) -> bool {
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Adds the worker registration token to a worker-protocol body:
+/// `--registration-token`, else `$DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN`
+/// when it is set and not empty. Nothing is added when neither is given, so
+/// older Servers see the 2.x body. A malformed token is refused before any
+/// request.
+fn add_registration_token(body: &mut Map<String, Value>, input: &Input) -> Result<(), CliError> {
+    let (token, source) = match input.opt("registration-token").flatten() {
+        Some(token) => (token.to_owned(), "--registration-token"),
+        None => match config::env_string(REGISTRATION_TOKEN_ENV) {
+            Some(token) => (token, "$DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN"),
+            None => return Ok(()),
+        },
+    };
+    let token = php::trim(&token);
+    if !valid_registration_token(token) {
+        return Err(CliError::Invalid(format!(
+            "{source} must be the 32-character lowercase hexadecimal registration_token that dw worker:register returned."
+        )));
+    }
+    body.insert("registration_token".into(), json!(token));
+    Ok(())
+}
+
 /// The preflight and one worker-protocol request with the body PHP sends.
 fn worker_post(
     context: &Context,
@@ -212,6 +254,7 @@ pub fn activity_complete(context: &Context, input: &Input) -> Result<i32, CliErr
     if let Some(result) = &result {
         body.insert("result".into(), result.value.clone());
     }
+    add_registration_token(&mut body, input)?;
     let response = worker_post(
         context,
         input,
@@ -257,6 +300,7 @@ pub fn activity_fail(context: &Context, input: &Input) -> Result<i32, CliError> 
     );
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("failure".into(), Value::Object(failure));
+    add_registration_token(&mut body, input)?;
     let response = worker_post(
         context,
         input,
@@ -397,6 +441,7 @@ pub fn workflow_task_poll(context: &Context, input: &Input) -> Result<i32, CliEr
         "accept_history_encoding",
         Some(option_value(input, "accept-history-encoding")),
     );
+    add_registration_token(&mut body, input)?;
     let result = worker_post(
         context,
         input,
@@ -474,6 +519,7 @@ pub fn workflow_task_complete(context: &Context, input: &Input) -> Result<i32, C
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("workflow_task_attempt".into(), json!(attempt));
     body.insert("commands".into(), Value::Array(commands));
+    add_registration_token(&mut body, input)?;
     if let Some(result) = workflow_task_outcome(
         context,
         input,
@@ -525,6 +571,7 @@ pub fn workflow_task_fail(context: &Context, input: &Input) -> Result<i32, CliEr
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("workflow_task_attempt".into(), json!(attempt));
     body.insert("failure".into(), Value::Object(failure));
+    add_registration_token(&mut body, input)?;
     workflow_task_outcome(
         context,
         input,
@@ -551,6 +598,7 @@ pub fn workflow_task_history(context: &Context, input: &Input) -> Result<i32, Cl
     );
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("workflow_task_attempt".into(), json!(attempt));
+    add_registration_token(&mut body, input)?;
     let result = worker_post(
         context,
         input,
@@ -575,6 +623,47 @@ pub fn workflow_task_history(context: &Context, input: &Input) -> Result<i32, Cl
     {
         formatter::writeln_out(&format!("  Next History Page Token: {}", text(Some(token))));
     }
+    Ok(0)
+}
+
+/// `activity-task:poll`: one long-poll for an activity task, so a leased
+/// attempt can be finished with `activity:complete` or `activity:fail`.
+pub fn activity_task_poll(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let mut body = Map::new();
+    body.insert(
+        "worker_id".into(),
+        json!(input.arg("worker-id").unwrap_or_default()),
+    );
+    body.insert("task_queue".into(), option_value(input, "task-queue"));
+    for (option, field) in [
+        ("build-id", "build_id"),
+        ("poll-request-id", "poll_request_id"),
+    ] {
+        if let Some(value) = input.opt_str(option) {
+            body.insert(field.into(), json!(value));
+        }
+    }
+    add_registration_token(&mut body, input)?;
+    let result = worker_post(
+        context,
+        input,
+        &["worker", "activity-tasks", "poll"],
+        body,
+        &[],
+    )?;
+    render_leased(
+        context,
+        &result,
+        "activity",
+        &[
+            ("Task ID", "task_id"),
+            ("Attempt ID", "activity_attempt_id"),
+            ("Activity Type", "activity_type"),
+            ("Attempt", "attempt_number"),
+            ("Lease Owner", "lease_owner"),
+            ("Lease Expires", "lease_expires_at"),
+        ],
+    );
     Ok(0)
 }
 
@@ -620,6 +709,7 @@ pub fn query_task_complete(context: &Context, input: &Input) -> Result<i32, CliE
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("query_task_attempt".into(), json!(attempt));
     body.insert("result".into(), result_payload.value.clone());
+    add_registration_token(&mut body, input)?;
     let result = worker_post(
         context,
         input,
@@ -638,6 +728,7 @@ pub fn query_task_fail(context: &Context, input: &Input) -> Result<i32, CliError
     body.insert("lease_owner".into(), option_value(input, "lease-owner"));
     body.insert("query_task_attempt".into(), json!(attempt));
     body.insert("failure".into(), Value::Object(failure));
+    add_registration_token(&mut body, input)?;
     let result = worker_post(
         context,
         input,

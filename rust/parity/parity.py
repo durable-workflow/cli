@@ -500,7 +500,7 @@ def print_result(case, differences, reason, reference, candidate, verbose):
 
 def rust_only_commands():
     """Catalog commands with no 2.x equivalent (cli#60, Server #577,
-    Server #1131, Server #519, Server #520, Server #522), in catalog order."""
+    Server #1131, Server #519, Server #520, Server #522, sdk-go#245), in catalog order."""
     with open(os.path.join(CRATE, "src", "catalog.json"), encoding="utf-8") as handle:
         return [command["name"] for command in json.load(handle)["commands"] if command.get("rust_only")]
 
@@ -557,6 +557,20 @@ def strip_rust_only(result, names):
     return stripped
 
 
+# Native 3.50.0 refuses lease requests without the worker registration
+# token, so these commands take it and worker:register prints it (cli#194).
+REGISTRATION_TOKEN_COMMANDS = {
+    "activity:complete", "activity:fail", "query-task:complete", "query-task:fail",
+    "worker:register", "workflow-task:complete", "workflow-task:fail",
+    "workflow-task:history", "workflow-task:poll",
+}
+REGISTRATION_TOKEN_HELP = {
+    "fields": ["stdout_text"],
+    "reason": "Worker-protocol task commands take the worker registration token Native 3.50.0 requires, "
+              "and worker:register prints it and declares capabilities (cli#194).",
+}
+
+
 def help_cases():
     """`--help` for every 2.x command, ported or not, from the catalog.
     Rust-only commands have no 2.x help to compare and are skipped."""
@@ -579,6 +593,8 @@ def help_cases():
                 "fields": ["stdout_text"],
                 "reason": "Human workflow:start help puts its first example and common controls before advanced options (cli#159).",
             }}
+        if case["argv"][0] in REGISTRATION_TOKEN_COMMANDS:
+            case["expected_difference"] = {"*": REGISTRATION_TOKEN_HELP}
         if case["argv"][0] == "workflow:signal":
             # --request-id is PHP main's (cli#61); published 2.3.5 lacks it.
             case["reference"] = "php-main"

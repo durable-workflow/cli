@@ -4,6 +4,7 @@
 
 use crate::cli::Input;
 use crate::client::Context;
+use crate::commands::activity_task::{valid_registration_token, REGISTRATION_TOKEN_ENV};
 use crate::commands::schedule::{status_cell, text, text_or, truthy, value_name, with_namespace};
 use crate::error::CliError;
 use crate::{formatter, output, php};
@@ -365,6 +366,17 @@ pub fn register(context: &Context, input: &Input) -> Result<i32, CliError> {
             body.insert(field.into(), json!(value));
         }
     }
+    // Rust-only: declared worker capabilities, such as query_tasks, which
+    // Native requires before it routes a workflow query to this worker.
+    let capabilities = input
+        .opt_all("capability")
+        .into_iter()
+        .map(php::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    if !capabilities.is_empty() {
+        body.insert("capabilities".into(), json!(capabilities));
+    }
     context.preflight(true)?;
     let result = context.worker_request(
         RawRequest::post(["worker", "register"]).json(Value::Object(body.clone())),
@@ -394,6 +406,16 @@ pub fn register(context: &Context, input: &Input) -> Result<i32, CliError> {
         "  Build ID: {}",
         text_or(body.get("build_id"), "(unversioned)")
     ));
+    // Native 3.50.0 and later refuse lease requests without it.
+    if let Some(token) = php::get(&result, "registration_token")
+        .and_then(Value::as_str)
+        .filter(|token| valid_registration_token(token))
+    {
+        formatter::writeln_out(&format!("  Registration Token: {token}"));
+        formatter::writeln_out(&format!(
+            "<comment>Pass it to the task commands with --registration-token or ${REGISTRATION_TOKEN_ENV}. Registering again replaces it.</comment>"
+        ));
+    }
     Ok(0)
 }
 

@@ -954,7 +954,15 @@
    "argv": [
     "workflow-task:complete",
     "--help"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_text"
+     ],
+     "reason": "workflow-task:complete takes the worker registration token Native 3.50.0 requires (cli#194)."
+    }
+   }
   },
   {
    "name": "help command",

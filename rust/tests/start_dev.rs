@@ -1004,3 +1004,221 @@ fn actual_sdk_worker_completes_a_workflow_after_a_durable_timer() {
     assert!(history.to_string().contains("TimerFired"));
     server.stop();
 }
+
+/// Native 3.50.0 and later refuse a lease request without the lease owner's
+/// current registration token. A worker driven only by dw commands leases
+/// and finishes a workflow task, an activity task and a query task once it
+/// passes the token that worker:register returned.
+#[test]
+fn cli_worker_commands_finish_tasks_with_the_registration_token() {
+    const TOKEN_ENV: &str = "DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN";
+    let project = Project::new();
+    let mut server = DevServer::start(&project, &[]);
+    let connection = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend([
+            "--server",
+            server.url.as_str(),
+            "--token=dev-token",
+            "--output=json",
+        ]);
+        args.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let run = |args: &[&str], token: Option<&str>| -> Output {
+        let args = connection(args);
+        let mut command = project.command(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        if let Some(token) = token {
+            command.env(TOKEN_ENV, token);
+        }
+        let child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        wait(child, Duration::from_secs(40))
+    };
+    let ok = |args: &[&str], token: Option<&str>| -> Value {
+        let output = run(args, token);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = |args: &[&str]| {
+        let output = run(args, None);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            error["reason"], "lease_credential_mismatch",
+            "{args:?}: {error}"
+        );
+        assert_eq!(
+            error["recommendations"][0]["id"],
+            "worker.registration_token"
+        );
+    };
+
+    let registered = ok(
+        &[
+            "worker:register",
+            "cli-worker",
+            "--task-queue=cli-tasks",
+            "--workflow-type=cli.flow",
+            "--activity-type=cli.act",
+            "--capability=query_tasks",
+        ],
+        None,
+    );
+    assert_eq!(
+        registered["server_capabilities"]["lease_registration_token"]["required_for_every_worker"],
+        true,
+        "{registered}"
+    );
+    let registration_token = registered["registration_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let token = Some(registration_token.as_str());
+    ok(
+        &[
+            "workflow:start",
+            "--type=cli.flow",
+            "--workflow-id=cli-tasks",
+            "--task-queue=cli-tasks",
+            "--input=\"hi\"",
+        ],
+        None,
+    );
+
+    // Workflow task: schedule one activity with the workflow's own Avro input.
+    let polled = ok(
+        &["workflow-task:poll", "cli-worker", "--task-queue=cli-tasks"],
+        token,
+    );
+    let task = &polled["task"];
+    let task_id = task["task_id"].as_str().unwrap();
+    let arguments = task["arguments"].to_string();
+    let schedule = format!(
+        "--command={{\"type\":\"schedule_activity\",\"activity_type\":\"cli.act\",\"arguments\":{arguments},\"queue\":\"cli-tasks\"}}"
+    );
+    let complete = [
+        "workflow-task:complete",
+        task_id,
+        "1",
+        "--lease-owner=cli-worker",
+        schedule.as_str(),
+    ];
+    refused(&complete);
+    let history = [
+        "workflow-task:history",
+        task_id,
+        "page-1",
+        "--attempt=1",
+        "--lease-owner=cli-worker",
+    ];
+    refused(&history);
+    let page = ok(&history, token);
+    assert_eq!(page["task_id"], task_id, "{page}");
+    let option = format!("--registration-token={registration_token}");
+    let mut with_option = complete.to_vec();
+    with_option.push(&option);
+    let completed = ok(&with_option, None);
+    assert_eq!(completed["outcome"], "completed", "{completed}");
+
+    // Activity task.
+    let polled = ok(
+        &["activity-task:poll", "cli-worker", "--task-queue=cli-tasks"],
+        token,
+    );
+    let attempt = &polled["task"];
+    assert_eq!(attempt["activity_type"], "cli.act", "{polled}");
+    let input = format!("--input={arguments}");
+    let complete = [
+        "activity:complete",
+        attempt["task_id"].as_str().unwrap(),
+        attempt["activity_attempt_id"].as_str().unwrap(),
+        "--lease-owner=cli-worker",
+        input.as_str(),
+    ];
+    refused(&complete);
+    let completed = ok(&complete, token);
+    assert_eq!(completed["recorded"], true, "{completed}");
+
+    // The next workflow task sees the result and waits for a signal.
+    let polled = ok(
+        &["workflow-task:poll", "cli-worker", "--task-queue=cli-tasks"],
+        token,
+    );
+    let task = &polled["task"];
+    assert!(
+        task["history_events"]
+            .to_string()
+            .contains("ActivityCompleted"),
+        "{polled}"
+    );
+    let signal_wait = [
+        "workflow-task:complete",
+        task["task_id"].as_str().unwrap(),
+        "1",
+        "--lease-owner=cli-worker",
+        "--command={\"type\":\"open_signal_wait\",\"signal_name\":\"go\"}",
+    ];
+    assert_eq!(ok(&signal_wait, token)["outcome"], "completed");
+
+    // Query task: workflow:query waits while the worker answers it.
+    let query_args = connection(&["workflow:query", "cli-tasks", "status"]);
+    let query = project
+        .command(&query_args.iter().map(String::as_str).collect::<Vec<_>>())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let leased = loop {
+        let polled = ok(
+            &["query-task:poll", "cli-worker", "--task-queue=cli-tasks"],
+            token,
+        );
+        if polled["task"].is_object() {
+            break polled["task"].clone();
+        }
+        assert!(Instant::now() < deadline, "no query task: {polled}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let attempt = leased["query_task_attempt"].to_string();
+    let complete = [
+        "query-task:complete",
+        leased["query_task_id"].as_str().unwrap(),
+        attempt.as_str(),
+        "--lease-owner=cli-worker",
+        "--result=\"waiting for go\"",
+    ];
+    refused(&complete);
+    assert_eq!(ok(&complete, token)["outcome"], "completed");
+    let answered = wait(query, Duration::from_secs(40));
+    assert!(answered.status.success(), "{answered:?}");
+    let answered: Value = serde_json::from_slice(&answered.stdout).unwrap();
+    assert_eq!(answered["result"], "waiting for go", "{answered}");
+
+    // Signal, then complete the workflow with an Avro result.
+    ok(&["workflow:signal", "cli-tasks", "go"], None);
+    let polled = ok(
+        &["workflow-task:poll", "cli-worker", "--task-queue=cli-tasks"],
+        token,
+    );
+    let result = format!("--command={{\"type\":\"complete_workflow\",\"result\":{arguments}}}");
+    let finish = [
+        "workflow-task:complete",
+        polled["task"]["task_id"].as_str().unwrap(),
+        "1",
+        "--lease-owner=cli-worker",
+        result.as_str(),
+    ];
+    assert_eq!(ok(&finish, token)["run_status"], "completed");
+    let description = ok(&["workflow:describe", "cli-tasks"], None);
+    assert_eq!(description["status"], "completed", "{description}");
+    server.stop();
+}

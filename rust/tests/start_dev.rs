@@ -1,7 +1,7 @@
 //! The built dw starts a real native Server without any external executables.
 use serde_json::Value;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,17 +101,38 @@ impl Drop for Project {
     }
 }
 
+/// Wait for `child`, draining its piped output meanwhile: output larger than
+/// the pipe buffer, such as `server:info` on Native 3.53.0, would otherwise
+/// block the child until the deadline.
 fn wait(mut child: Child, duration: Duration) -> Output {
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                pipe.read_to_end(&mut bytes).unwrap();
+            }
+            bytes
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + duration;
-    while child.try_wait().unwrap().is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
             panic!("dw exceeded test deadline");
         }
         std::thread::sleep(Duration::from_millis(10));
+    };
+    Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
-    child.wait_with_output().unwrap()
 }
 struct DevServer {
     child: Child,
@@ -363,9 +384,10 @@ fn development_database_from_cli_2_9_0_is_upgraded_in_place_with_its_data() {
     upgraded.stop();
     let text = upgraded.text.lock().unwrap().clone();
     assert_eq!(
-        // Native 3.35.0's SQLite schema is 21 (CLI 2.10.0 through 2.15.0
-        // embedded Native 3.12.0, schema 15).
-        text.matches("Upgraded the development database from schema 14 to 21.")
+        // Native 3.53.0's SQLite schema is 28 (CLI 2.16.x embedded Native
+        // 3.35.x, schema 21; CLI 2.10.0 through 2.15.0 embedded Native
+        // 3.12.0, schema 15).
+        text.matches("Upgraded the development database from schema 14 to 28.")
             .count(),
         1,
         "{text}"

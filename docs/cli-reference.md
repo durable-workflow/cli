@@ -470,7 +470,7 @@ dw doctor
 Existing native `DW_*` payload, query and storage limits also apply. The runtime
 is built from the source of one published Native Server release, which the
 startup output names, for example
-`Built-in native runtime: Native Server 3.57.0 (development build).` Its
+`Built-in native runtime: Native Server 3.58.0 (development build).` Its
 source is pinned in the CLI dependency lock to that release's tag. Its
 `/api/ready` and `/api/cluster/info` still report a development build: it is
 not the separately qualified published Server image.

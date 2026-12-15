@@ -315,7 +315,7 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
         formatter::display_text(&settings.directory.to_string_lossy())
     ));
     formatter::writeln_out(&format!(
-        "Built-in native runtime: Native Server {NATIVE_SERVER_RELEASE} (development build)."
+        "Built-in native runtime: Native Server {NATIVE_SERVER_RELEASE}."
     ));
     if settings.token.value() == DEVELOPMENT_TOKEN {
         formatter::writeln_out("Development token: dev-token");

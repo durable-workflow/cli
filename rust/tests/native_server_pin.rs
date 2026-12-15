@@ -113,3 +113,26 @@ fn manifest_names_the_embedded_native_release() {
     let minor: u32 = parts[1].parse().unwrap();
     assert!(parts[0] != "3" || minor >= 30, "{release}");
 }
+
+/// The embedded Native Server reports DW_SERVER_VERSION as its release in
+/// /api/cluster/info; the repository's Cargo config must set it to the pinned
+/// release, for every crate (cli#202).
+#[test]
+fn cargo_config_builds_native_with_the_pinned_release_version() {
+    let release = env!("DW_NATIVE_SERVER_RELEASE");
+    assert_ne!(release, "0.0.0");
+    let config = read("../.cargo/config.toml");
+    let lines: Vec<_> = config
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "[env]",
+            &format!("DW_SERVER_VERSION = {{ value = \"{release}\", force = true }}") as &str,
+        ],
+        "{config}"
+    );
+}

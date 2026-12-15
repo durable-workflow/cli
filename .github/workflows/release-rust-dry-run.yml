@@ -8,6 +8,7 @@ name: Rust release dry run
 on:
   pull_request:
     paths:
+      - '.cargo/config.toml'
       - '.github/workflows/release-rust.yml'
       - '.github/workflows/release-rust-dry-run.yml'
       - '.github/workflows/rust-release-build.yml'

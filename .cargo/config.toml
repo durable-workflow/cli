@@ -1,0 +1,11 @@
+# Applies to every Cargo command run in this repository, including from rust/
+# and with --manifest-path rust/Cargo.toml from the root.
+
+[env]
+# The release version the embedded Native Server reports in /api/cluster/info
+# (and, through it, which Server-version gates SDKs apply) is compiled in from
+# DW_SERVER_VERSION; without it Native reports its crate version, 0.0.0
+# (durable-workflow/cli#202). [env] reaches the Native dependency, which a
+# build.rs rustc-env cannot. It must equal [package.metadata.native-server]
+# release in rust/Cargo.toml: rust/build.rs refuses to build otherwise.
+DW_SERVER_VERSION = { value = "3.58.0", force = true }

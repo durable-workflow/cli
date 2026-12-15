@@ -470,10 +470,12 @@ dw doctor
 Existing native `DW_*` payload, query and storage limits also apply. The runtime
 is built from the source of one published Native Server release, which the
 startup output names, for example
-`Built-in native runtime: Native Server 3.58.0 (development build).` Its
-source is pinned in the CLI dependency lock to that release's tag. Its
-`/api/ready` and `/api/cluster/info` still report a development build: it is
-not the separately qualified published Server image.
+`Built-in native runtime: Native Server 3.58.0.` Its source is pinned in the
+CLI dependency lock to that release's tag, and it is built with that release's
+version, so `/api/cluster/info` reports it as `version` and SDKs apply the
+same Server-version gates as against that release. `/api/ready` and
+`/api/cluster/info` report `"development": false`, as a release build does.
+It is still a local development Server, not the published Server image.
 
 When the embedded Native Server requires a newer SQLite schema, `dw` upgrades
 the development database in place and prints the schema versions. A `dw`

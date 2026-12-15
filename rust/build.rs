@@ -65,10 +65,20 @@ fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let manifest = crate_dir.join("Cargo.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
-    println!(
-        "cargo:rustc-env=DW_NATIVE_SERVER_RELEASE={}",
-        native_server_release(&manifest)
+    let release = native_server_release(&manifest);
+    // The embedded Native Server reports DW_SERVER_VERSION as its release
+    // version. The repository's .cargo/config.toml sets it for every crate;
+    // a build that does not see it, or sees another release, would report
+    // the wrong version to SDKs (cli#202).
+    println!("cargo:rerun-if-env-changed=DW_SERVER_VERSION");
+    let reported = std::env::var("DW_SERVER_VERSION").unwrap_or_default();
+    assert!(
+        reported == release,
+        "DW_SERVER_VERSION is {reported:?}, but the embedded Native Server is release {release:?}. \
+         Build from inside the repository, whose .cargo/config.toml sets it, and keep its value \
+         equal to [package.metadata.native-server] release in rust/Cargo.toml."
     );
+    println!("cargo:rustc-env=DW_NATIVE_SERVER_RELEASE={release}");
     let root = crate_dir
         .parent()
         .expect("the crate lives in rust/")

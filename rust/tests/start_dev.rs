@@ -257,9 +257,18 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
     assert_eq!(server.get("/api/health", None).0, 200);
     let (status, ready) = server.get("/api/ready", None);
     assert_eq!(status, 200);
-    assert_eq!(ready["development"], true);
+    // Built with the pinned release's DW_SERVER_VERSION, the embedded Native
+    // identifies as that release rather than a source build (cli#202).
+    assert_eq!(ready["development"], false, "{ready}");
+    assert_eq!(ready["qualification"], "release", "{ready}");
     assert_eq!(server.get("/api/cluster/info", None).0, 401);
     let cluster = project.client(&server, &["server:info"]);
+    // SDKs gate Server features on this version, so it must be the pinned
+    // release, never Native's 0.0.0 crate version.
+    let release = env!("DW_NATIVE_SERVER_RELEASE");
+    assert_ne!(release, "0.0.0");
+    assert_eq!(cluster["version"], release, "{cluster}");
+    assert_eq!(cluster["development"], false, "{cluster}");
     assert_eq!(cluster["capabilities"]["workflow_version_usage"], true);
     let usage = project.client(
         &server,
@@ -297,10 +306,9 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
     // The ready output names the embedded Native release from Cargo.toml,
     // whose tag tests/native_server_pin.rs binds to the pinned source.
     let output = server.text.lock().unwrap().clone();
-    let release = env!("DW_NATIVE_SERVER_RELEASE");
     assert!(
         output.contains(&format!(
-            "\nBuilt-in native runtime: Native Server {release} (development build).\n"
+            "\nBuilt-in native runtime: Native Server {release}.\n"
         )),
         "{output}"
     );

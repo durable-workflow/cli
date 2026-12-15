@@ -69,9 +69,17 @@ def embedded_release():
 
 
 def require_embedded_release(process):
-    line = f'Built-in native runtime: Native Server {embedded_release()} (development build).\n'
+    line = f'Built-in native runtime: Native Server {embedded_release()}.\n'
     if line not in process.output:
         raise RuntimeError('ready output does not name the pinned Native release: '+''.join(process.output))
+
+
+def require_reported_release(binary, root, environment):
+    # SDKs gate Server features on this version (cli#202): it must be the
+    # pinned release, never Native's 0.0.0 crate version.
+    reported = cli(binary, root, environment, None, ['server:info']).get('version')
+    if reported != embedded_release() or reported == '0.0.0':
+        raise RuntimeError(f'cluster info reports version {reported!r}, not the pinned Native release')
 
 
 def readiness(port, expected_status=200):
@@ -83,7 +91,10 @@ def readiness(port, expected_status=200):
         response = connection.getresponse()
         body = response.read(65536)
         document = json.loads(body)
-        if response.status != expected_status or document.get('development') is not True:
+        # Built with the pinned release's DW_SERVER_VERSION (cli#202), the
+        # embedded Native identifies as that release, not a source build.
+        if (response.status != expected_status or document.get('development') is not False
+                or document.get('qualification') != 'release'):
             raise RuntimeError('unexpected development Server readiness')
         if expected_status == 503 and b'storage_admission_unavailable' not in body:
             raise RuntimeError('unsupported file admission did not fail closed')
@@ -212,6 +223,7 @@ def main():
                     else:
                         raise RuntimeError('a held development directory could be replaced')
             profile(binary, root, environment, port)
+            require_reported_release(binary, root, environment)
             cli(binary, root, environment, None, ['workflow:start', '--type=cli.asset-smoke',
                 '--workflow-id=cli-asset-smoke', '--input={}'])
             before, history_before = read_workflow(binary, root, environment)

@@ -37,8 +37,7 @@ final class ExternalStorageParityFixtureTest extends TestCase
         self::assertSame($semantic['driver'], $decoded['external_payload_storage']['driver'] ?? null);
         self::assertSame($semantic['enabled'], $decoded['external_payload_storage']['enabled'] ?? null);
         self::assertSame($semantic['threshold_bytes'], $decoded['external_payload_storage']['threshold_bytes'] ?? null);
-        self::assertSame($semantic['disk'], $decoded['external_payload_storage']['config']['disk'] ?? null);
-        self::assertSame($semantic['bucket'], $decoded['external_payload_storage']['config']['bucket'] ?? null);
+        self::assertSame(['uri' => $semantic['uri']], $decoded['external_payload_storage']['config'] ?? null);
     }
 
     public function test_storage_test_matches_polyglot_request_fixture(): void
@@ -63,7 +62,11 @@ final class ExternalStorageParityFixtureTest extends TestCase
         self::assertSame($semantic['status'], $decoded['status'] ?? null);
         self::assertSame($semantic['driver'], $decoded['driver'] ?? null);
         self::assertSame($semantic['small_payload_bytes'], $decoded['small_payload']['bytes'] ?? null);
-        self::assertSame($semantic['large_payload_reference_uri'], $decoded['large_payload']['reference_uri'] ?? null);
+        self::assertSame($semantic['large_payload_bytes'], $decoded['large_payload']['bytes'] ?? null);
+        self::assertSame(
+            $semantic['large_payload_reference_identity_sha256'],
+            $decoded['large_payload']['reference_identity_sha256'] ?? null,
+        );
     }
 
     /**

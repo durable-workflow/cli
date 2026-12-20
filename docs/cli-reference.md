@@ -818,11 +818,22 @@ activates a policy at once, with no plan or confirmation.
 Configure external payload storage for a namespace:
 
 ```bash
-dw namespace:set-storage-driver billing s3 --bucket=dw-payloads --prefix=billing/ --threshold-bytes=2097152
+dw namespace:set-storage-driver billing local --uri=file:///var/lib/durable-workflow/payloads/billing --threshold-bytes=2097152
 dw namespace:set-storage-driver dev local --uri=file:///var/lib/durable-workflow/payloads --json
 dw storage:test --namespace=billing --large-bytes=2097152
-dw storage:test --driver=s3 --json
+dw storage:test --driver=local --json
 ```
+
+The Server stores external payloads only with the `local` driver, in the
+directory that `--uri` names as a `file://` URI. `local` is the only driver
+`namespace:set-storage-driver` and `storage:test --driver` accept. From 2.35.0,
+`dw` refuses `s3`, `gcs` and `azure` with `driver must be one of: local.`, and
+refuses a value for `--disk`, `--bucket`, `--prefix`, `--region`, `--endpoint`
+or `--auth-profile` with `--bucket is not supported: the local driver takes
+only --uri.` (naming each option given). Both exit 1, like the other local
+checks of these commands, and send no request. A blank value for one of those
+options is left out, as before. To change an object-storage policy on a
+retired PHP Server 2.x, use `dw` 2.34.0 or earlier.
 
 ### Schedules
 

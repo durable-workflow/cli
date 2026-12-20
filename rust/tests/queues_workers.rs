@@ -216,7 +216,7 @@ fn names_are_single_encoded_path_segments() {
             "DELETE /prefix/api/search-attributes/Order%2FStatus HTTP/1.1",
         ),
         (
-            vec!["namespace:set-storage-driver", "bill/ing", "s3"],
+            vec!["namespace:set-storage-driver", "bill/ing", "local"],
             "PUT /prefix/api/namespaces/bill%2Fing/external-storage HTTP/1.1",
         ),
     ] {
@@ -241,7 +241,7 @@ fn empty_and_dot_names_are_refused_before_any_request() {
         vec!["worker:describe", ".."],
         vec!["worker:deregister", "."],
         vec!["search-attribute:delete", ".."],
-        vec!["namespace:set-storage-driver", "..", "s3"],
+        vec!["namespace:set-storage-driver", "..", "local"],
     ] {
         let server = Server::new(info(), vec![ok(json!({}))]);
         let mut args = args.clone();
@@ -259,7 +259,7 @@ fn a_lost_mutation_response_is_never_resent() {
         vec!["search-attribute:create", "OrderStatus", "keyword"],
         vec!["search-attribute:delete", "OrderStatus"],
         vec!["storage:test"],
-        vec!["namespace:set-storage-driver", "billing", "s3"],
+        vec!["namespace:set-storage-driver", "billing", "local"],
         vec!["task-queue:drain", "orders", "--build-id=b"],
         vec!["task-queue:promote", "orders", "--unversioned"],
         vec!["task-queue:resume", "orders", "--build-id=b"],
@@ -321,8 +321,35 @@ fn invalid_options_are_refused_before_any_request() {
             vec![
                 "namespace:set-storage-driver",
                 "billing",
-                "s3",
+                "local",
                 "--threshold-bytes=1.5",
+            ],
+            1,
+        ),
+        // Native stores external payloads only with the local driver
+        // (cli#218); these fail like the 2.x driver check: exit 1.
+        (vec!["storage:test", "--driver=s3"], 1),
+        (vec!["storage:test", "--driver=gcs"], 1),
+        (vec!["storage:test", "--driver=azure"], 1),
+        (vec!["namespace:set-storage-driver", "billing", "s3"], 1),
+        (vec!["namespace:set-storage-driver", "billing", "gcs"], 1),
+        (vec!["namespace:set-storage-driver", "billing", "azure"], 1),
+        (
+            vec![
+                "namespace:set-storage-driver",
+                "billing",
+                "local",
+                "--bucket=dw",
+            ],
+            1,
+        ),
+        (
+            vec![
+                "namespace:set-storage-driver",
+                "billing",
+                "local",
+                "--uri=file:///p",
+                "--auth-profile=prod",
             ],
             1,
         ),
@@ -333,6 +360,48 @@ fn invalid_options_are_refused_before_any_request() {
         args.push("--json");
         let output = scratch.run(&server.url, &args);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        assert!(server.requests().is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn object_storage_drivers_and_options_are_refused_with_the_local_driver_named() {
+    let scratch = Scratch::new();
+    for (args, message) in [
+        (
+            vec!["storage:test", "--driver=s3"],
+            "driver must be one of: local.",
+        ),
+        (
+            vec!["namespace:set-storage-driver", "billing", "gcs"],
+            "driver must be one of: local.",
+        ),
+        (
+            vec![
+                "namespace:set-storage-driver",
+                "billing",
+                "local",
+                "--bucket=dw",
+            ],
+            "--bucket is not supported: the local driver takes only --uri.",
+        ),
+        (
+            vec![
+                "namespace:set-storage-driver",
+                "billing",
+                "local",
+                "--auth-profile=prod",
+                "--disk=d",
+                "--endpoint=https://s3.example",
+            ],
+            "--disk, --endpoint and --auth-profile are not supported: the local driver takes only --uri.",
+        ),
+    ] {
+        let server = Server::new(info(), vec![ok(json!({}))]);
+        let output = scratch.run(&server.url, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
         assert!(server.requests().is_empty(), "{args:?}");
     }
 }
@@ -352,7 +421,7 @@ fn mutation_bodies_match_2x() {
         &server.url,
         &[
             "storage:test",
-            "--driver= gcs ",
+            "--driver= local ",
             "--small-bytes=7",
             "--large-bytes=9000",
             "--json",
@@ -360,7 +429,7 @@ fn mutation_bodies_match_2x() {
     ));
     assert_eq!(
         server.body(0),
-        json!({"small_payload_bytes": 7, "large_payload_bytes": 9000, "driver": "gcs"})
+        json!({"small_payload_bytes": 7, "large_payload_bytes": 9000, "driver": "local"})
     );
 
     let server = Server::new(info(), vec![ok(json!({}))]);
@@ -369,18 +438,19 @@ fn mutation_bodies_match_2x() {
         &[
             "namespace:set-storage-driver",
             "billing",
-            " s3 ",
+            " local ",
             "--threshold-bytes=4096",
-            "--bucket= dw ",
-            "--auth-profile=prod",
+            "--uri= file:///var/lib/dw ",
+            // A blank object-storage option is left out, as in 2.x.
             "--region=",
+            "--bucket",
             "--disable",
             "--json",
         ],
     ));
     assert_eq!(
         serde_json::to_string(&server.body(0)).unwrap(),
-        r#"{"driver":"s3","enabled":false,"threshold_bytes":4096,"config":{"bucket":"dw","auth_profile":"prod"}}"#
+        r#"{"driver":"local","enabled":false,"threshold_bytes":4096,"config":{"uri":"file:///var/lib/dw"}}"#
     );
 }
 

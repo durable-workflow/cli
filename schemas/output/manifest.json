@@ -165,7 +165,7 @@
       "schema": "schemas/output/external-storage-policy.schema.json",
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/external-storage-policy.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/external-storage-policy.schema.json",
-      "sha256": "sha256:8f05171742fe8ddf7ad2f22b478f412c12168806b9e0677700d6f597e6ddeb0f"
+      "sha256": "sha256:5a1bdf96596025cb9b7c99f590b24141c33102463fbf558f5b101ca087600972"
     },
     "schedule:backfill": {
       "output": "--json",

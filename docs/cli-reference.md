@@ -413,7 +413,7 @@ compatibility probe and emits at most one warning from protocol/client metadata.
 The first server-talking command in a CLI process uses the same warning source
 and points to `dw doctor` for the full resolved diagnostic payload.
 
-See the [Version Compatibility](https://durable-workflow.github.io/docs/2.0/compatibility) documentation for the full compatibility matrix across all components.
+See the [Version Compatibility](https://durable-workflow.com/docs/compatibility/) documentation for the full compatibility matrix across all components.
 
 ## Commands
 

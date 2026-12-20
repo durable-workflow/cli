@@ -4,7 +4,7 @@ The `dw` CLI participates in the public platform conformance suite
 specified by [`durable-workflow.github.io/static/platform-conformance-contract.json`](https://durable-workflow.github.io/platform-conformance-contract.json),
 schema `durable-workflow.v2.platform-conformance.suite`, version `27`,
 and documented at the public
-[Platform Conformance Suite](https://durable-workflow.github.io/docs/2.0/platform-conformance)
+[Platform Conformance Suite](https://durable-workflow.com/docs/platform-conformance/)
 authority page. This document is the per-repo claim: it lists the
 conformance targets the CLI claims, the fixtures it serves, and the
 release gate that blocks publication when conformance is broken.
@@ -175,7 +175,7 @@ document to the release rather than claiming a harness ran from command tests.
 
 ## Cross-references
 
-- Authority spec: <https://durable-workflow.github.io/docs/2.0/platform-conformance>
+- Authority spec: <https://durable-workflow.com/docs/platform-conformance/>
 - Authority manifest: <https://durable-workflow.github.io/platform-conformance-contract.json>
 - Signal/query runtime scenarios: <https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json>
 - Search-attribute runtime scenarios: <https://durable-workflow.github.io/platform-conformance/search-attribute-runtime-scenarios.json>
@@ -188,4 +188,4 @@ document to the release rather than claiming a harness ran from command tests.
 - Skew-refusal matrix scenarios: <https://durable-workflow.github.io/platform-conformance/skew-refusal-matrix-scenarios.json>
 - Principal attribution scenarios: <https://durable-workflow.github.io/platform-conformance/principal-attribution-scenarios.json>
 - Workflow update runtime scenarios: <https://durable-workflow.github.io/platform-conformance/workflow-update-runtime-scenarios.json>
-- Public docs page: <https://durable-workflow.github.io/docs/2.0/compatibility>
+- Public docs page: <https://durable-workflow.com/docs/compatibility/>

@@ -1895,6 +1895,10 @@
     "workflow:update": {
      "reference": "sha256:a3997a4b623d84b166ea3a124b0a33e5c400acc51694332186813b96aa389eb1",
      "candidate": "sha256:8888b18ff8d8ef7cac35f2aae362192b04617dc28760c25ddccf085880c3e25c"
+    },
+    "namespace:set-storage-driver": {
+     "reference": "sha256:8f05171742fe8ddf7ad2f22b478f412c12168806b9e0677700d6f597e6ddeb0f",
+     "candidate": "sha256:5a1bdf96596025cb9b7c99f590b24141c33102463fbf558f5b101ca087600972"
     }
    }
   },
@@ -16762,7 +16766,7 @@
      "method": "POST",
      "body": {
       "status": "passed",
-      "driver": "s3",
+      "driver": "local",
       "small_payload": {
        "status": "inline",
        "bytes": 128,
@@ -16772,7 +16776,7 @@
        "status": "offloaded",
        "bytes": 2097152,
        "sha256": "def",
-       "reference_uri": "s3://dw/payloads/1"
+       "reference_uri": "file:///var/lib/dw/payloads/1"
       }
      }
     }
@@ -16783,7 +16787,7 @@
    "argv": [
     "storage:test",
     "--server={mock}",
-    "--driver= s3 ",
+    "--driver= local ",
     "--small-bytes=64",
     "--large-bytes=4096",
     "--json"
@@ -16801,7 +16805,7 @@
    "argv": [
     "storage:test",
     "--server={mock}",
-    "--driver=gcs"
+    "--driver=local"
    ],
    "mock": [],
    "mock_routes": {
@@ -16842,7 +16846,15 @@
     "--driver=ftp"
    ],
    "mock": [],
-   "mock_routes": {}
+   "mock_routes": {},
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stderr"
+     ],
+     "reason": "The driver list names only local, the driver the Server stores external payloads with (cli#218)."
+    }
+   }
   },
   {
    "name": "storage test invalid driver JSON",
@@ -16853,17 +16865,24 @@
     "--json"
    ],
    "mock": [],
-   "mock_routes": {}
+   "mock_routes": {},
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "The driver list names only local, the driver the Server stores external payloads with (cli#218)."
+    }
+   }
   },
   {
    "name": "namespace set-storage-driver human",
    "argv": [
     "namespace:set-storage-driver",
     "billing",
-    "s3",
+    "local",
     "--server={mock}",
-    "--disk=x",
-    "--bucket=y",
+    "--uri=file:///var/lib/dw",
     "--threshold-bytes=2097152"
    ],
    "mock": [],
@@ -16873,12 +16892,11 @@
      "body": {
       "name": "billing",
       "external_payload_storage": {
-       "driver": "s3",
+       "driver": "local",
        "enabled": true,
        "threshold_bytes": 2097152,
        "config": {
-        "disk": "x",
-        "bucket": "y"
+        "uri": "file:///var/lib/dw"
        }
       }
      }
@@ -16910,7 +16928,7 @@
    "argv": [
     "namespace:set-storage-driver",
     "billing",
-    "azure",
+    "local",
     "--server={mock}",
     "--disable",
     "--threshold-bytes"
@@ -16920,7 +16938,7 @@
     "/api/namespaces/billing/external-storage": {
      "method": "PUT",
      "body": {
-      "driver": "azure",
+      "driver": "local",
       "enabled": "off"
      }
     }
@@ -16936,19 +16954,143 @@
     "--json"
    ],
    "mock": [],
-   "mock_routes": {}
+   "mock_routes": {},
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "The driver list names only local, the driver the Server stores external payloads with (cli#218)."
+    }
+   }
   },
   {
    "name": "namespace set-storage-driver invalid threshold",
    "argv": [
     "namespace:set-storage-driver",
     "billing",
-    "s3",
+    "local",
     "--server={mock}",
     "--threshold-bytes=-5"
    ],
    "mock": [],
    "mock_routes": {}
+  },
+  {
+   "name": "storage test object-storage driver",
+   "argv": [
+    "storage:test",
+    "--server={mock}",
+    "--driver=s3"
+   ],
+   "mock": [],
+   "mock_routes": {
+    "/api/storage/test": {
+     "method": "POST",
+     "echo_request": true
+    }
+   },
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "exit_code",
+      "stderr_category",
+      "stderr",
+      "stdout_json",
+      "stdout_text"
+     ],
+     "reason": "The Server stores external payloads only with the local driver, so dw refuses s3, gcs and azure and the object-storage options before any request; 2.x sent them (cli#218)."
+    }
+   }
+  },
+  {
+   "name": "storage test object-storage driver JSON",
+   "argv": [
+    "storage:test",
+    "--server={mock}",
+    "--driver=azure",
+    "--json"
+   ],
+   "mock": [],
+   "mock_routes": {
+    "/api/storage/test": {
+     "method": "POST",
+     "echo_request": true
+    }
+   },
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "exit_code",
+      "stderr_category",
+      "stderr",
+      "stdout_json",
+      "stdout_text"
+     ],
+     "reason": "The Server stores external payloads only with the local driver, so dw refuses s3, gcs and azure and the object-storage options before any request; 2.x sent them (cli#218)."
+    }
+   }
+  },
+  {
+   "name": "namespace set-storage-driver object-storage driver",
+   "argv": [
+    "namespace:set-storage-driver",
+    "billing",
+    "s3",
+    "--server={mock}",
+    "--bucket=dw-payloads",
+    "--json"
+   ],
+   "mock": [],
+   "mock_routes": {
+    "/api/namespaces/billing/external-storage": {
+     "method": "PUT",
+     "echo_request": true
+    }
+   },
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "exit_code",
+      "stderr_category",
+      "stderr",
+      "stdout_json",
+      "stdout_text"
+     ],
+     "reason": "The Server stores external payloads only with the local driver, so dw refuses s3, gcs and azure and the object-storage options before any request; 2.x sent them (cli#218)."
+    }
+   }
+  },
+  {
+   "name": "namespace set-storage-driver local with object-storage options",
+   "argv": [
+    "namespace:set-storage-driver",
+    "billing",
+    "local",
+    "--server={mock}",
+    "--uri=file:///var/lib/dw",
+    "--prefix=billing/",
+    "--region=us-east-1"
+   ],
+   "mock": [],
+   "mock_routes": {
+    "/api/namespaces/billing/external-storage": {
+     "method": "PUT",
+     "echo_request": true
+    }
+   },
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "exit_code",
+      "stderr_category",
+      "stderr",
+      "stdout_json",
+      "stdout_text"
+     ],
+     "reason": "The Server stores external payloads only with the local driver, so dw refuses s3, gcs and azure and the object-storage options before any request; 2.x sent them (cli#218)."
+    }
+   }
   },
   {
    "name": "task-queue list human",

@@ -598,6 +598,13 @@ def help_cases():
             }}
         if case["argv"][0] in REGISTRATION_TOKEN_COMMANDS:
             case["expected_difference"] = {"*": REGISTRATION_TOKEN_HELP}
+        if case["argv"][0] in {"namespace:set-storage-driver", "storage:test"}:
+            case["expected_difference"] = {"*": {
+                "fields": ["stdout_text"],
+                "reason": "The help names local as the only storage driver and marks the object-storage "
+                          "options refused, because the Server stores external payloads only with the "
+                          "local driver (cli#218).",
+            }}
         if case["argv"][0] == "workflow:signal":
             # --request-id is PHP main's (cli#61); published 2.3.5 lacks it.
             case["reference"] = "php-main"

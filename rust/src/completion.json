@@ -718,10 +718,7 @@
    },
    "arguments": {
     "driver": [
-     "local",
-     "s3",
-     "gcs",
-     "azure"
+     "local"
     ]
    }
   },
@@ -982,10 +979,7 @@
      "jsonl"
     ],
     "driver": [
-     "local",
-     "s3",
-     "gcs",
-     "azure"
+     "local"
     ]
    }
   },

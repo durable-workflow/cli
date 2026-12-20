@@ -5013,7 +5013,7 @@
    "synopsis": "namespace:set-storage-driver [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--threshold-bytes [THRESHOLD-BYTES]] [--uri [URI]] [--disk [DISK]] [--bucket [BUCKET]] [--prefix [PREFIX]] [--region [REGION]] [--endpoint [ENDPOINT]] [--auth-profile [AUTH-PROFILE]] [--disable] [--json] [--] <name> <driver>",
    "aliases": [],
    "hidden": false,
-   "help": "Configure the external payload storage policy that the server applies\nwhen encoded workflow payloads exceed the namespace threshold.\n\n<comment>Examples:</comment>\n\n  <info>dw namespace:set-storage-driver billing s3 --disk=external-payload-objects --bucket=dw-payloads --prefix=billing/ --threshold-bytes=2097152</info>\n  <info>dw namespace:set-storage-driver dev local --uri=file:///var/lib/durable-workflow/payloads --json</info>",
+   "help": "Configure the external payload storage policy that the server applies\nwhen encoded workflow payloads exceed the namespace threshold. The Server\nstores external payloads only with the local driver, in the directory that\n--uri names as a file:// URI.\n\n<comment>Examples:</comment>\n\n  <info>dw namespace:set-storage-driver billing local --uri=file:///var/lib/durable-workflow/payloads/billing --threshold-bytes=2097152</info>\n  <info>dw namespace:set-storage-driver dev local --uri=file:///var/lib/durable-workflow/payloads --json</info>",
    "definition": {
     "arguments": {
      "name": {
@@ -5027,7 +5027,7 @@
       "name": "driver",
       "is_required": true,
       "is_array": false,
-      "description": "Storage driver (local, s3, gcs, azure)",
+      "description": "Storage driver (local)",
       "default": null
      }
     },
@@ -5101,7 +5101,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Driver URI for local/dev or externally managed storage",
+      "description": "Directory for the local driver, as a file:// URI",
       "default": null
      },
      "disk": {
@@ -5110,7 +5110,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Server-side filesystem disk name backing the s3, gcs, or azure driver",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "bucket": {
@@ -5119,7 +5119,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Object storage bucket or container name",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "prefix": {
@@ -5128,7 +5128,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Object key prefix for this namespace",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "region": {
@@ -5137,7 +5137,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Object storage region",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "endpoint": {
@@ -5146,7 +5146,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Custom object storage endpoint",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "auth-profile": {
@@ -5155,7 +5155,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Server-side credential profile name",
+      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "disable": {
@@ -9360,7 +9360,7 @@
    "synopsis": "storage:test [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--driver [DRIVER]] [--small-bytes [SMALL-BYTES]] [--large-bytes [LARGE-BYTES]] [--json]",
    "aliases": [],
    "hidden": false,
-   "help": "Ask the server to round-trip a small payload and an over-threshold\npayload through the selected namespace's external storage policy.\n\n<comment>Examples:</comment>\n\n  <info>dw storage:test --namespace=billing --large-bytes=2097152</info>\n  <info>dw storage:test --driver=s3 --small-bytes=128 --large-bytes=3145728 --json</info>",
+   "help": "Ask the server to round-trip a small payload and an over-threshold\npayload through the selected namespace's external storage policy.\n\n<comment>Examples:</comment>\n\n  <info>dw storage:test --namespace=billing --large-bytes=2097152</info>\n  <info>dw storage:test --driver=local --small-bytes=128 --large-bytes=3145728 --json</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -9424,7 +9424,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Driver override for this diagnostic",
+      "description": "Driver override for this diagnostic (local)",
       "default": null
      },
      "small-bytes": {

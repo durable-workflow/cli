@@ -33,7 +33,7 @@ command is ported.
 | `schedule:list`, `schedule:describe`, `schedule:history`, `schedule:create`, `schedule:update`, `schedule:delete`, `schedule:pause`, `schedule:resume`, `schedule:trigger`, `schedule:backfill`: JSON and JSONL, `--input`/`--input-file`/`--input-encoding` | Ported |
 | `workflow:cancel` (one run, or a bounded `--all-matching` batch pinned to each selected run), `workflow:terminate`, `workflow:archive`, `workflow:redrive`, `workflow:repair`, `workflow:migrate-v1` | Ported |
 | `workflow:query`, `workflow:start` (`--wait` with JSON wait diagnostics), `workflow:signal`, `workflow:update`: one request each, command keys, update diagnostics | Ported |
-| `search-attribute:list`, `search-attribute:create`, `search-attribute:delete`, `storage:test`, `namespace:set-storage-driver` | Ported |
+| `search-attribute:list`, `search-attribute:create`, `search-attribute:delete`, `storage:test`, `namespace:set-storage-driver` | Ported; the storage commands accept only the `local` driver the Server stores with (cli#218) |
 | `task-queue:list`, `task-queue:describe`, `task-queue:build-ids`, `task-queue:drain`, `task-queue:promote`, `task-queue:resume`: admission, leases, pollers, build-id rollout | Ported |
 | `worker:list`, `worker:describe`, `worker:register`, `worker:deregister`: `worker:register` checks the worker-protocol response version as 2.x does; it also prints the registration token and takes `--capability` (cli#194) | Ported |
 | `activity:list`, `activity:describe`, `activity:complete`, `activity:fail`: standalone activities; complete and fail speak the worker protocol and take `--registration-token` (cli#194). The result and `activity:fail --details` are sent as Avro payload envelopes the Rust SDK encodes from JSON | Ported |

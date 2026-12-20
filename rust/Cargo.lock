@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "apache-avro"
 version = "0.22.0"
-source = "git+https://github.com/durable-workflow/server?rev=92cb409c58f84affc3e3341352d205994dbe3e3c#92cb409c58f84affc3e3341352d205994dbe3e3c"
+source = "git+https://github.com/durable-workflow/server?rev=4912e1beb24a46de24e86cd70d98f511273fe631#4912e1beb24a46de24e86cd70d98f511273fe631"
 dependencies = [
  "bigdecimal",
  "bon",
@@ -565,7 +565,7 @@ dependencies = [
 [[package]]
 name = "durable-workflow-server"
 version = "0.0.0"
-source = "git+https://github.com/durable-workflow/server?rev=92cb409c58f84affc3e3341352d205994dbe3e3c#92cb409c58f84affc3e3341352d205994dbe3e3c"
+source = "git+https://github.com/durable-workflow/server?rev=4912e1beb24a46de24e86cd70d98f511273fe631#4912e1beb24a46de24e86cd70d98f511273fe631"
 dependencies = [
  "apache-avro 0.22.0",
  "axum",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "dw"
-version = "2.33.0"
+version = "2.34.0"
 dependencies = [
  "axum",
  "durable-workflow",
@@ -2178,7 +2178,7 @@ dependencies = [
 [[package]]
 name = "sqlx-mysql"
 version = "0.9.0"
-source = "git+https://github.com/durable-workflow/server?rev=92cb409c58f84affc3e3341352d205994dbe3e3c#92cb409c58f84affc3e3341352d205994dbe3e3c"
+source = "git+https://github.com/durable-workflow/server?rev=4912e1beb24a46de24e86cd70d98f511273fe631#4912e1beb24a46de24e86cd70d98f511273fe631"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -2204,7 +2204,7 @@ dependencies = [
 [[package]]
 name = "sqlx-postgres"
 version = "0.9.0"
-source = "git+https://github.com/durable-workflow/server?rev=92cb409c58f84affc3e3341352d205994dbe3e3c#92cb409c58f84affc3e3341352d205994dbe3e3c"
+source = "git+https://github.com/durable-workflow/server?rev=4912e1beb24a46de24e86cd70d98f511273fe631#4912e1beb24a46de24e86cd70d98f511273fe631"
 dependencies = [
  "atoi",
  "base64 0.22.1",

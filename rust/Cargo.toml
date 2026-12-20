@@ -1,6 +1,6 @@
 [package]
 name = "dw"
-version = "2.33.0"
+version = "2.34.0"
 edition = "2021"
 rust-version = "1.99"
 description = "Command-line interface for Durable Workflow Server and Cloud"
@@ -14,7 +14,7 @@ publish = false
 # scripts/ci/check-native-server-pin.sh enforce that; a release also refuses a
 # pin that is a Native minor release behind.
 [package.metadata.native-server]
-release = "3.69.0"
+release = "3.70.0"
 
 [[bin]]
 name = "dw"
@@ -23,7 +23,7 @@ path = "src/main.rs"
 [dependencies]
 # Native development Server, built into every standalone dw binary. Keep its
 # dependency patches on this exact source revision as well.
-durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "92cb409c58f84affc3e3341352d205994dbe3e3c" }
+durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "4912e1beb24a46de24e86cd70d98f511273fe631" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 # Without its default msrv-1-86 feature (sdk-rust#279) the SDK composes with
 # the native Server's newer Avro dependency. The start-dev tests also run an
@@ -69,9 +69,9 @@ strip = "symbols"
 # Cargo only applies patches from the top-level manifest. These are the
 # reviewed Server dependency sources, including its Avro and SQL adapters.
 [patch.crates-io]
-apache-avro = { git = "https://github.com/durable-workflow/server", rev = "92cb409c58f84affc3e3341352d205994dbe3e3c" }
-sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "92cb409c58f84affc3e3341352d205994dbe3e3c" }
-sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "92cb409c58f84affc3e3341352d205994dbe3e3c" }
+apache-avro = { git = "https://github.com/durable-workflow/server", rev = "4912e1beb24a46de24e86cd70d98f511273fe631" }
+sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "4912e1beb24a46de24e86cd70d98f511273fe631" }
+sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "4912e1beb24a46de24e86cd70d98f511273fe631" }
 
 [profile.dev]
 debug = 0

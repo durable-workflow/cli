@@ -22,8 +22,11 @@ class BuildWorkflowTest(unittest.TestCase):
         versions = self.jobs['test']['strategy']['matrix']['php']
         self.assertCountEqual(['8.2', '8.3', '8.4', '8.5'], versions)
 
-    def test_container_cells_require_accepted_policy_before_execution(self):
-        self.assertIn('action-policy', self.jobs['test']['needs'])
+    def test_policy_runs_from_an_exact_central_commit(self):
+        document = yaml.safe_load((ROOT / '.github/workflows/action-policy.yml').read_text())
+        checkout = document['jobs']['action-policy']['steps'][1]['with']
+        self.assertEqual('durable-workflow/.github', checkout['repository'])
+        self.assertRegex(checkout['ref'], r'^[0-9a-f]{40}$')
 
     def test_required_gate_includes_every_job(self):
         self.assertEqual(set(self.jobs) - {'target-branch-qualification'}, set(self.gate['needs']))

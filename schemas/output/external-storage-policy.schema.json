@@ -11,7 +11,7 @@
       "type": "object",
       "required": ["driver", "enabled"],
       "properties": {
-        "driver": { "type": "string", "enum": ["local"] },
+        "driver": { "type": "string", "enum": ["local", "s3", "gcs", "azure"] },
         "enabled": { "type": "boolean" },
         "threshold_bytes": { "type": ["integer", "null"], "minimum": 1 },
         "config": {

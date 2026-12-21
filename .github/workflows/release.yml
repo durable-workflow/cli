@@ -1,365 +1,130 @@
 name: Release
 
-run-name: >-
-  ${{
-    ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-     github.event_name == 'schedule' ||
-     inputs.operation == 'phpmicro-cache-warm') &&
-    'Warm phpmicro cache' ||
-    format('Release {0}', inputs.tag || github.ref_name)
-  }}
+# Releases the 2.3.x maintenance line (docs/maintaining-2.3.md).
+#
+# - A 2.3.x tag on a commit of the 2.3.x branch builds, attests and publishes
+#   the release. The workflow file and every script come from the tagged tree,
+#   so nothing here depends on the default branch.
+# - A push to 2.3.x, or to a dry-run/2.3.x branch, runs the same build and
+#   assembles the same assets with SHA256SUMS, then stops. It never reaches the
+#   publishing job, which holds the only write and OIDC permissions.
+#
+# There is no workflow_dispatch or schedule trigger: GitHub offers both only
+# for workflow files on the default branch. Re-run the failed jobs of a tag's
+# run to recover a release.
+
+run-name: ${{ format('{0} {1}', github.ref_type == 'tag' && 'Release' || 'Release dry run', github.ref_name) }}
 
 on:
   push:
     branches:
-      - main
+      - '2.3.x'
+      - 'dry-run/2.3.x/**'
     tags:
       - '[0-9]+.[0-9]+.[0-9]+*'
-    paths:
-      - '.github/workflows/release.yml'
-  schedule:
-    - cron: '17 3 * * 1'
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: 'Trusted operation to perform from main'
-        required: true
-        type: choice
-        options:
-          - release
-          - phpmicro-cache-warm
-        default: release
-      tag:
-        description: 'Release tag required for release (e.g. 0.0.1-test or v0.0.1-test)'
-        required: false
-      release_commit:
-        description: 'Exact source commit to release'
-        required: false
 permissions:
   contents: read
 
 concurrency:
-  group: >-
-    ${{
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-       github.event_name == 'schedule' ||
-       inputs.operation == 'phpmicro-cache-warm') &&
-      'phpmicro-cache-warm' ||
-      format('release-{0}', inputs.tag || github.ref_name)
-    }}
-  cancel-in-progress: false
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   resolve-release:
-    name: Resolve release tag
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      github.ref == 'refs/heads/main'
+    name: Resolve release
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       commit: ${{ steps.resolve.outputs.commit }}
-      cache_warm: ${{ steps.resolve.outputs.cache_warm }}
-      control_ref: ${{ steps.resolve.outputs.control_ref }}
-      control_commit: ${{ steps.resolve.outputs.control_commit }}
-      initiator: ${{ steps.resolve.outputs.initiator }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
-      make_latest: ${{ steps.resolve.outputs.make_latest }}
-      recheck_latest: ${{ steps.resolve.outputs.recheck_latest }}
-      implementation: ${{ steps.resolve.outputs.implementation }}
-      observed_latest: ${{ steps.resolve.outputs.observed_latest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
+          fetch-depth: 0
+          persist-credentials: false
           ref: ${{ github.sha }}
       - id: resolve
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          DISPATCH_OPERATION: ${{ inputs.operation }}
-          DISPATCH_TAG: ${{ inputs.tag }}
-          DISPATCH_COMMIT: ${{ inputs.release_commit }}
-          PUSH_COMMIT: ${{ github.sha }}
-          CONTROL_REF: ${{ github.ref }}
-          CONTROL_COMMIT: ${{ github.sha }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          cache_warm=false
-          recheck_latest=false
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] ||
-              { [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$CONTROL_REF" = "refs/heads/main" ]; } ||
-              { [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] &&
-                [ "$DISPATCH_OPERATION" = "phpmicro-cache-warm" ]; }; then
-            if [ "$CONTROL_REF" != "refs/heads/main" ]; then
-              echo "::error::phpmicro cache warming must execute from refs/heads/main"
-              exit 1
-            fi
-            cache_warm=true
-            tag=""
-            commit="$CONTROL_COMMIT"
-            prerelease="false"
-            make_latest="false"
-          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            tag="$DISPATCH_TAG"
-            commit="$DISPATCH_COMMIT"
-            if [ "$CONTROL_REF" != "refs/heads/main" ]; then
-              echo "::error::Protected release dispatch must execute from refs/heads/main"
-              exit 1
-            fi
-          else
-            tag="${GITHUB_REF_NAME}"
-            commit="$PUSH_COMMIT"
-          fi
-
-          if [ "$cache_warm" != "true" ] && [ -z "$tag" ]; then
-            echo "::error::Release tag is required for manual dispatch"
-            exit 1
-          fi
-
-          if [ "$cache_warm" != "true" ]; then
-            raw_tag="$tag"
-            if ! tag="$(node scripts/ci/release-version.js normalize "$raw_tag")"; then
-              echo "::error::Invalid release tag: $raw_tag"
-              exit 1
-            fi
-            # 2.5.0 and later are the Rust implementation, released by
-            # release-rust.yml. This PHP pipeline never builds them.
-            implementation="$(node scripts/ci/release-version.js implementation "$tag")"
-            if [ "$implementation" != "php" ]; then
-              if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-                echo "::notice::$tag is released by release-rust.yml; the PHP pipeline skips it"
-                echo "implementation=$implementation" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              echo "::error::$tag is released by release-rust.yml, not the PHP release pipeline"
-              exit 1
-            fi
-            # Never take GitHub's latest marker from a newer release
-            # (install.sh installs latest by default).
-            latest_known=false
-            if current_latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>/dev/null)" &&
-                latest_metadata="$(node scripts/ci/release-version.js metadata "$current_latest" 2>/dev/null)" &&
-                [ "$latest_metadata" = "false true" ]; then
-              latest_known=true
-            fi
-            release_metadata="$(node scripts/ci/release-version.js metadata "$tag" "$current_latest")"
-            read -r prerelease make_latest <<< "$release_metadata"
-            # Preserve the existing read schedule separately from authority
-            # to move latest; an unknown observation cannot grant authority.
-            recheck_latest="$make_latest"
-            if [ "$latest_known" != "true" ]; then
-              make_latest=false
-              current_latest=""
-            fi
-            if [ "$tag" = "2.0.0" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
-              echo "::error::Stable 2.0.0 publication requires a protected main-branch dispatch"
-              exit 1
-            fi
-          fi
-          if ! printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$'; then
+          if ! printf '%s\n' "$SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::Source commit must be a full lowercase Git commit SHA"
             exit 1
           fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "cache_warm=$cache_warm" >> "$GITHUB_OUTPUT"
-          echo "control_ref=$CONTROL_REF" >> "$GITHUB_OUTPUT"
-          echo "control_commit=$CONTROL_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "initiator=$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "make_latest=$make_latest" >> "$GITHUB_OUTPUT"
-          echo "recheck_latest=$recheck_latest" >> "$GITHUB_OUTPUT"
-          echo "implementation=php" >> "$GITHUB_OUTPUT"
-          echo "observed_latest=${current_latest:-}" >> "$GITHUB_OUTPUT"
-          if [ "$cache_warm" = "true" ]; then
-            echo "Resolved trusted phpmicro cache warm at $commit"
-          else
-            echo "Resolved release tag $tag at immutable commit $commit"
+          dry_run=false
+          case "$SOURCE_REF" in
+            refs/heads/2.3.x|refs/heads/dry-run/2.3.x/*)
+              dry_run=true
+              raw_tag="2.3.0-dry-run.$RUN_NUMBER"
+              ;;
+            refs/tags/*)
+              raw_tag="${SOURCE_REF#refs/tags/}"
+              ;;
+            *)
+              echo "::error::$SOURCE_REF neither releases nor rehearses 2.3.x"
+              exit 1
+              ;;
+          esac
+          if ! tag="$(node scripts/ci/release-version.js normalize "$raw_tag")"; then
+            echo "::error::Invalid release tag: $raw_tag"
+            exit 1
           fi
-
-      - name: Record release control and package authorities
-        if: steps.resolve.outputs.cache_warm != 'true' && steps.resolve.outputs.implementation == 'php'
-        env:
-          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
-          RELEASE_COMMIT: ${{ steps.resolve.outputs.commit }}
-          CONTROL_REF: ${{ steps.resolve.outputs.control_ref }}
-          CONTROL_COMMIT: ${{ steps.resolve.outputs.control_commit }}
-          INITIATOR: ${{ steps.resolve.outputs.initiator }}
-          RELEASE_PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
-        run: |
-          node - <<'NODE'
-          const fs = require('fs');
-
-          fs.writeFileSync('release-control-authority.json', `${JSON.stringify({
-            schema: 'durable-workflow.cli.release-control-authority/v1',
-            initiator: process.env.INITIATOR,
-            control: {ref: process.env.CONTROL_REF, commit: process.env.CONTROL_COMMIT},
-            package: {tag: process.env.RELEASE_TAG, commit: process.env.RELEASE_COMMIT},
-            classification: {
-              prerelease: process.env.RELEASE_PRERELEASE === 'true',
-            },
-          }, null, 2)}\n`);
-          NODE
-
-      - name: Retain release control authority
-        if: steps.resolve.outputs.cache_warm != 'true' && steps.resolve.outputs.implementation == 'php'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
-        with:
-          name: release-control-authority
-          path: release-control-authority.json
-          if-no-files-found: error
+          case "$tag" in
+            2.3.*) ;;
+            *)
+              echo "::error::This branch releases 2.3.x only. Tag $tag on main instead."
+              exit 1
+              ;;
+          esac
+          # A release comes from a reviewed commit of the maintenance branch.
+          if [ "$dry_run" = false ] &&
+              ! git merge-base --is-ancestor "$SOURCE_COMMIT" refs/remotes/origin/2.3.x; then
+            echo "::error::$SOURCE_COMMIT is not on the 2.3.x branch"
+            exit 1
+          fi
+          read -r prerelease _ <<< "$(node scripts/ci/release-version.js metadata "$tag")"
+          {
+            echo "tag=$tag"
+            echo "commit=$SOURCE_COMMIT"
+            echo "dry_run=$dry_run"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved $tag at $SOURCE_COMMIT (dry run: $dry_run)"
 
   release-preflight:
     name: Release preflight
     needs: resolve-release
-    if: >-
-      needs.resolve-release.outputs.cache_warm != 'true' &&
-      needs.resolve-release.outputs.implementation == 'php'
     runs-on: ubuntu-latest
-    outputs:
-      public_assets_present: ${{ steps.public_assets.outputs.present }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
-          ref: ${{ needs.resolve-release.outputs.commit }}
-
-      - name: Checkout qualified release policy authority
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-        with:
-          ref: ${{ needs.resolve-release.outputs.control_commit }}
-          path: release-control
           persist-credentials: false
+          ref: ${{ github.sha }}
 
       - name: Verify expected release source
+        if: needs.resolve-release.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}
-        run: release-control/scripts/ci/verify-release-tag-source.sh
+        run: scripts/ci/verify-release-tag-source.sh
 
-      - name: Inspect existing public release assets
-        id: public_assets
+      - name: Refuse a tag that already has a GitHub Release
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
         run: |
           set -euo pipefail
-          tag="${RELEASE_TAG#v}"
-          release_repo="${DURABLE_WORKFLOW_REPO:-durable-workflow/cli}"
-          evidence="release-preflight-public-assets-evidence.json"
-          present="false"
-          status="missing_or_incomplete"
-          message="No complete public CLI asset set was found for ${tag}."
-
-          if DURABLE_WORKFLOW_RELEASE_ASSET_ATTEMPTS=1 DURABLE_WORKFLOW_RELEASE_ASSET_RETRY_SLEEP=0 \
-              release-control/scripts/verify-public-release-assets.sh "$tag"; then
-            present="true"
-            status="present"
-            message="A complete public CLI asset set is already downloadable for ${tag}."
-          fi
-
-          echo "present=${present}" >> "$GITHUB_OUTPUT"
-
-          checked_at="$(date -u +%FT%TZ)"
-          node - "$evidence" "$tag" "$release_repo" "$status" "$message" "$checked_at" "$present" <<'NODE'
-          const fs = require('fs');
-
-          const [path, tag, repo, status, message, checkedAt, present] = process.argv.slice(2);
-          const assets = [
-            'dw.phar',
-            'dw-linux-x86_64',
-            'dw-linux-aarch64',
-            'dw-macos-aarch64',
-            'dw-windows-x86_64.exe',
-            'dw.rb',
-            'install.sh',
-            'install.ps1',
-            'verify-release.sh',
-            'SHA256SUMS',
-          ];
-
-          const urls = assets.map((asset) => ({
-            name: asset,
-            url: `https://github.com/${repo}/releases/download/${tag}/${asset}`,
-          }));
-
-          fs.writeFileSync(path, `${JSON.stringify({
-            schema: 'durable-workflow.cli.public-release-assets-preflight',
-            tag,
-            repository: repo,
-            checked_at: checkedAt,
-            outcome: status,
-            message,
-            purpose: present === 'true'
-              ? 'existing-public-assets-rerun-gate'
-              : 'pre-upload-public-asset-presence-check',
-            installable_artifacts: {
-              complete_public_asset_set: present === 'true',
-              version: tag,
-            },
-            assets: urls,
-          }, null, 2)}\n`);
-          NODE
-
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            {
-              printf '## Public CLI asset preflight\n\n'
-              printf '%s\n\n' "$message"
-              if [ "$present" = "true" ]; then
-                printf '%s\n' 'The complete public asset set already exists; metadata can be reconciled without rebuilding or replacing assets.'
-              else
-                printf 'The release will build and verify the complete public download surface before publication.\n'
-              fi
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload release preflight evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
-        with:
-          name: release-preflight-evidence
-          path: release-preflight-public-assets-evidence.json
-          if-no-files-found: warn
-
-  reconcile-existing-release-metadata:
-    name: Reconcile existing GitHub Release metadata
-    needs: [resolve-release, release-preflight]
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      needs.resolve-release.outputs.cache_warm != 'true' &&
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      needs.release-preflight.result == 'success' &&
-      needs.release-preflight.outputs.public_assets_present == 'true'
-    runs-on: ubuntu-latest
-    environment: github-release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-        with:
-          ref: ${{ needs.resolve-release.outputs.control_commit }}
-          persist-credentials: false
-
-      - name: Reconcile metadata without replacing the tag or assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
-        run: scripts/ci/reconcile-release-metadata.sh "$RELEASE_TAG"
-
-      - name: Verify reconciled public metadata
-        env:
-          EXPECTED_PRERELEASE: ${{ needs.resolve-release.outputs.prerelease }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
-        run: |
-          observed="$(
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
-              --jq '[.tag_name, (.draft | tostring), (.prerelease | tostring)] | @tsv'
-          )"
-          expected="${RELEASE_TAG}"$'\t'"false"$'\t'"${EXPECTED_PRERELEASE}"
-          if [ "$observed" != "$expected" ]; then
-            echo "::error::Public release metadata does not match ${expected}: ${observed}"
+          # Drafts count too. The listing runs outside any condition so an API
+          # error stops the job.
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name')"
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$tags"; then
+            echo "::error::A GitHub Release for $RELEASE_TAG already exists; assets are never replaced"
             exit 1
           fi
 
@@ -367,14 +132,6 @@ jobs:
     name: Build PHAR
     needs: [resolve-release, release-preflight]
     runs-on: ubuntu-24.04
-    if: >-
-      needs.resolve-release.outputs.cache_warm != 'true' &&
-      (github.event_name != 'workflow_dispatch' ||
-       github.ref == 'refs/heads/main') &&
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      needs.release-preflight.result == 'success' &&
-      needs.release-preflight.outputs.public_assets_present != 'true'
     outputs:
       phar-name: dw.phar
       launcher-vendor-id: ${{ steps.launcher_vendor.outputs.artifact-id }}
@@ -469,13 +226,6 @@ jobs:
   build-binary:
     name: Build ${{ matrix.name }}
     needs: [resolve-release, release-preflight, build-phar]
-    if: >-
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      (needs.resolve-release.outputs.cache_warm == 'true' ||
-       (needs.release-preflight.result == 'success' &&
-        needs.release-preflight.outputs.public_assets_present != 'true' &&
-        needs.build-phar.result == 'success'))
     strategy:
       fail-fast: false
       matrix:
@@ -497,10 +247,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       MUSL_SHA256: a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
       MUSL_VERSION: '1.2.5'
-      NATIVE_PREREQUISITE_CACHE_SCHEMA: 'v1'
       PHP_VERSION: '8.4.27'
-      PHPMICRO_CACHE_SCHEMA: 'v1'
-      PHPMICRO_UNCACHED_BASELINE_SECONDS: '480'
       SPC_DOWNLOAD_OUTER_ATTEMPTS: '4'
       SPC_DOWNLOAD_RETRY: '5'
       SPC_EXTENSIONS: curl,mbstring,openssl,phar,tokenizer,ctype,filter,fileinfo,iconv,sockets,pcntl,posix
@@ -520,7 +267,6 @@ jobs:
           path: release-toolchain-control
           persist-credentials: false
           sparse-checkout: |
-            .github/workflows/release.yml
             scripts/ci/establish-native-prerequisites.sh
             scripts/ci/probe-standalone-runtime.php
             scripts/ci/verify-standalone-runtime.js
@@ -529,16 +275,10 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download PHAR artifact
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
           name: dw-phar
           path: build/
-
-      - name: Start phpmicro toolchain timing
-        id: phpmicro-timing-start
-        shell: bash
-        run: echo "started_at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Download and verify pinned spc
         shell: bash
@@ -582,25 +322,6 @@ jobs:
               exit 1
               ;;
           esac
-
-      - name: Restore trusted native prerequisite cache
-        id: native-prerequisite-cache
-        if: >-
-          runner.os == 'Linux' &&
-          github.repository == 'durable-workflow/cli' &&
-          github.event_name != 'pull_request' &&
-          ((needs.resolve-release.outputs.cache_warm == 'true' &&
-            github.ref == 'refs/heads/main' &&
-            (github.event_name == 'push' ||
-             github.event_name == 'schedule' ||
-             github.event_name == 'workflow_dispatch')) ||
-           (needs.resolve-release.outputs.cache_warm != 'true' &&
-            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
-             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: build/.tools/native-prerequisite-cache/musl-${{ env.MUSL_VERSION }}.tar.gz
-          key: native-prerequisite-${{ env.NATIVE_PREREQUISITE_CACHE_SCHEMA }}-musl-${{ env.MUSL_VERSION }}-${{ env.MUSL_SHA256 }}
 
       - name: Establish and verify native build prerequisites
         id: native-prerequisites
@@ -669,165 +390,16 @@ jobs:
           )"
           echo "toolchain_id=$native_toolchain_id" >> "$GITHUB_OUTPUT"
 
-      - name: Save verified native prerequisites for trusted cache warm
-        if: >-
-          runner.os == 'Linux' &&
-          github.repository == 'durable-workflow/cli' &&
-          needs.resolve-release.outputs.cache_warm == 'true' &&
-          github.ref == 'refs/heads/main' &&
-          needs.resolve-release.outputs.commit == github.sha &&
-          needs.resolve-release.outputs.control_commit == github.sha &&
-          (github.event_name == 'push' ||
-           github.event_name == 'schedule' ||
-           github.event_name == 'workflow_dispatch') &&
-          steps.native-prerequisite-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: build/.tools/native-prerequisite-cache/musl-${{ env.MUSL_VERSION }}.tar.gz
-          key: native-prerequisite-${{ env.NATIVE_PREREQUISITE_CACHE_SCHEMA }}-musl-${{ env.MUSL_VERSION }}-${{ env.MUSL_SHA256 }}
-
-      - name: Resolve exact phpmicro cache identity
-        id: phpmicro-toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha256_file() {
-            local file="$1"
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$file" | awk '{print $1}'
-            else
-              shasum -a 256 "$file" | awk '{print $1}'
-            fi
-          }
-          sha256_stdin() {
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum | awk '{print $1}'
-            else
-              shasum -a 256 | awk '{print $1}'
-            fi
-          }
-
-          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ]; then
-            echo "::error::GitHub-hosted runner image identity is unavailable"
-            exit 1
-          fi
-
-          workflow_sha="$(sha256_file release-toolchain-control/.github/workflows/release.yml)"
-          native_prerequisite_script_sha="$(
-            sha256_file release-toolchain-control/scripts/ci/establish-native-prerequisites.sh
-          )"
-          extensions_sha="$(printf '%s' "$SPC_EXTENSIONS" | sha256_stdin)"
-          dependency_identity="$(node release-toolchain-control/scripts/ci/verify-standalone-dependencies.js identity)"
-          printf '%s\n' "$dependency_identity" > build/.tools/dependency-policy.json
-          runner_image="${ImageOS}-${ImageVersion}"
-          toolchain_id="$(
-            printf '%s\n' \
-              "schema=$PHPMICRO_CACHE_SCHEMA" \
-              "spc_version=$SPC_VERSION" \
-              "spc_revision=$SPC_REVISION" \
-              "php_version=$PHP_VERSION" \
-              "extensions=$SPC_EXTENSIONS" \
-              "dependency_policy=$dependency_identity" \
-              "native_toolchain_id=${{ steps.native-prerequisites.outputs.toolchain_id }}" \
-              "native_prerequisite_identity=${{ steps.native-prerequisites.outputs.identity }}" \
-              "native_prerequisite_script_sha256=$native_prerequisite_script_sha" \
-              "workflow_sha256=$workflow_sha" \
-              "runner_label=${{ matrix.runner }}" \
-              "runner_os=${{ runner.os }}" \
-              "runner_arch=${{ runner.arch }}" \
-              "runner_image=$runner_image" |
-              sha256_stdin
-          )"
-
-          echo "workflow_sha=$workflow_sha" >> "$GITHUB_OUTPUT"
-          echo "extensions_sha=$extensions_sha" >> "$GITHUB_OUTPUT"
-          echo "native_prerequisite_script_sha=$native_prerequisite_script_sha" >> "$GITHUB_OUTPUT"
-          echo "runner_image=$runner_image" >> "$GITHUB_OUTPUT"
-          echo "toolchain_id=$toolchain_id" >> "$GITHUB_OUTPUT"
-
-      - name: Restore trusted phpmicro cache
-        id: phpmicro-cache
-        if: >-
-          github.repository == 'durable-workflow/cli' &&
-          github.event_name != 'pull_request' &&
-          ((needs.resolve-release.outputs.cache_warm == 'true' &&
-            github.ref == 'refs/heads/main' &&
-            (github.event_name == 'push' ||
-             github.event_name == 'schedule' ||
-             github.event_name == 'workflow_dispatch')) ||
-           (needs.resolve-release.outputs.cache_warm != 'true' &&
-            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
-             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: |
-            build/.tools/buildroot/bin/micro.sfx
-            build/.tools/phpmicro-cache.manifest
-          key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-
-      - name: Validate restored phpmicro provenance
-        id: verify-phpmicro-cache
-        working-directory: build/.tools
-        shell: bash
-        env:
-          CACHE_HIT: ${{ steps.phpmicro-cache.outputs.cache-hit }}
-          TOOLCHAIN_ID: ${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-        run: |
-          set -euo pipefail
-          micro="buildroot/bin/micro.sfx"
-          manifest="phpmicro-cache.manifest"
-          echo "cache_valid=false" >> "$GITHUB_OUTPUT"
-
-          if [ "$CACHE_HIT" != "true" ]; then
-            rm -rf buildroot
-            rm -f "$manifest"
-            exit 0
-          fi
-
-          valid=true
-          if [ ! -s "$micro" ] || [ ! -s "$manifest" ]; then
-            valid=false
-          else
-            expected_manifest="$(
-              printf '%s\n' \
-                "schema=durable-workflow.phpmicro-cache/v1" \
-                "toolchain_id=$TOOLCHAIN_ID" \
-                "sha256=$(sed -n 's/^sha256=//p' "$manifest")"
-            )"
-            if [ "$(cat "$manifest")" != "$expected_manifest" ]; then
-              valid=false
-            else
-              expected_sha256="$(sed -n 's/^sha256=//p' "$manifest")"
-              if command -v sha256sum >/dev/null 2>&1; then
-                actual_sha256="$(sha256sum "$micro" | awk '{print $1}')"
-              else
-                actual_sha256="$(shasum -a 256 "$micro" | awk '{print $1}')"
-              fi
-              if [ "$actual_sha256" != "$expected_sha256" ]; then
-                valid=false
-              fi
-            fi
-          fi
-
-          if [ "$valid" != "true" ]; then
-            echo "::warning::Discarding untrusted or invalid phpmicro cache; rebuilding cleanly"
-            rm -rf buildroot
-            rm -f "$manifest"
-            exit 0
-          fi
-
-          echo "cache_valid=true" >> "$GITHUB_OUTPUT"
-
-      - name: Fetch PHP sources & extension deps on cold build
-        if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'
+      - name: Fetch PHP sources & extension deps
         working-directory: build/.tools
         shell: bash
         run: |
           set -euo pipefail
           # Keep the SHA-256-verified musl archive and lock established above.
-          # This remains the trusted input to spc download on a cold build.
+          # They are the trusted input to spc download.
           rm -rf source buildroot
           dependency_policy="$GITHUB_WORKSPACE/release-toolchain-control/scripts/ci/verify-standalone-dependencies.js"
+          node "$dependency_policy" identity > dependency-policy.json
           openssl_url="$(node "$dependency_policy" url)"
           case "$SPC_DOWNLOAD_OUTER_ATTEMPTS" in
             ''|*[!0-9]*)
@@ -862,26 +434,13 @@ jobs:
           echo "::error::spc dependency download failed after ${SPC_DOWNLOAD_OUTER_ATTEMPTS} attempts"
           exit 1
 
-      - name: Build and bind phpmicro on cold build
-        if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'
+      - name: Build phpmicro
         working-directory: build/.tools
         shell: bash
-        env:
-          TOOLCHAIN_ID: ${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
         run: |
           set -euo pipefail
           ./spc build "$SPC_EXTENSIONS" --build-micro
           test -s buildroot/bin/micro.sfx
-          if command -v sha256sum >/dev/null 2>&1; then
-            micro_sha256="$(sha256sum buildroot/bin/micro.sfx | awk '{print $1}')"
-          else
-            micro_sha256="$(shasum -a 256 buildroot/bin/micro.sfx | awk '{print $1}')"
-          fi
-          printf '%s\n' \
-            "schema=durable-workflow.phpmicro-cache/v1" \
-            "toolchain_id=$TOOLCHAIN_ID" \
-            "sha256=$micro_sha256" \
-            > phpmicro-cache.manifest
 
       - name: Verify produced standalone PHP runtime
         id: runtime-policy
@@ -900,116 +459,6 @@ jobs:
           cat standalone-runtime-verification.json
           rm standalone-runtime-probe
 
-      - name: Save verified phpmicro for trusted cache warm
-        if: >-
-          github.repository == 'durable-workflow/cli' &&
-          needs.resolve-release.outputs.cache_warm == 'true' &&
-          github.ref == 'refs/heads/main' &&
-          needs.resolve-release.outputs.commit == github.sha &&
-          needs.resolve-release.outputs.control_commit == github.sha &&
-          (github.event_name == 'push' ||
-           github.event_name == 'schedule' ||
-           github.event_name == 'workflow_dispatch') &&
-          steps.phpmicro-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: |
-            build/.tools/buildroot/bin/micro.sfx
-            build/.tools/phpmicro-cache.manifest
-          key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-
-      - name: Record phpmicro toolchain timing
-        if: always()
-        working-directory: build/.tools
-        shell: bash
-        env:
-          CACHE_HIT: ${{ steps.phpmicro-cache.outputs.cache-hit }}
-          CACHE_VALID: ${{ steps.verify-phpmicro-cache.outputs.cache_valid }}
-          CACHE_KEY: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-          CACHE_SCOPE: ${{ needs.resolve-release.outputs.cache_warm == 'true' && 'default-branch' || (startsWith(github.ref, 'refs/tags/') && 'release-tag' || 'default-branch-release') }}
-          GIT_REF: ${{ github.ref }}
-          PLATFORM: ${{ matrix.name }}
-          RUN_PURPOSE: ${{ needs.resolve-release.outputs.cache_warm == 'true' && 'cache-warm' || 'release' }}
-          STARTED_AT: ${{ steps.phpmicro-timing-start.outputs.started_at }}
-          NATIVE_PREREQUISITE_IDENTITY: ${{ steps.native-prerequisites.outputs.identity }}
-          NATIVE_PREREQUISITE_MODE: ${{ steps.native-prerequisites.outputs.mode }}
-          NATIVE_PREREQUISITE_SOURCE: ${{ steps.native-prerequisites.outputs.source }}
-          RUNTIME_POLICY_OUTCOME: ${{ steps.runtime-policy.outcome }}
-        run: |
-          set -euo pipefail
-          finished_at="$(date +%s)"
-          elapsed_seconds=$((finished_at - STARTED_AT))
-          cache_mode="cold"
-          if [ "$CACHE_VALID" = "true" ]; then
-            cache_mode="warm"
-          elif [ "$CACHE_HIT" = "true" ]; then
-            cache_mode="cold-fallback"
-          fi
-          outcome="failure"
-          if [ "$RUNTIME_POLICY_OUTCOME" = "success" ] &&
-              [ -s buildroot/bin/micro.sfx ] && [ -s phpmicro-cache.manifest ]; then
-            outcome="success"
-          fi
-
-          node - \
-            "$cache_mode" \
-            "$outcome" \
-            "$elapsed_seconds" \
-            "$PHPMICRO_UNCACHED_BASELINE_SECONDS" \
-            "$CACHE_KEY" \
-            "$CACHE_SCOPE" \
-            "$GIT_REF" \
-            "$PLATFORM" \
-            "$RUN_PURPOSE" \
-            "$NATIVE_PREREQUISITE_IDENTITY" \
-            "$NATIVE_PREREQUISITE_MODE" \
-            "$NATIVE_PREREQUISITE_SOURCE" <<'NODE'
-          const fs = require('fs');
-          const [
-            cacheMode,
-            outcome,
-            elapsedSeconds,
-            baselineSeconds,
-            cacheKey,
-            cacheScope,
-            gitRef,
-            platform,
-            runPurpose,
-            nativePrerequisiteIdentity,
-            nativePrerequisiteMode,
-            nativePrerequisiteSource,
-          ] = process.argv.slice(2);
-          fs.writeFileSync('phpmicro-timing.json', `${JSON.stringify({
-            schema: 'durable-workflow.cli.phpmicro-toolchain-timing/v2',
-            cache_mode: cacheMode,
-            cache_key: cacheKey,
-            cache_scope: cacheScope,
-            git_ref: gitRef,
-            outcome,
-            platform,
-            run_purpose: runPurpose,
-            native_prerequisite: {
-              identity: nativePrerequisiteIdentity,
-              cache_mode: nativePrerequisiteMode,
-              source: nativePrerequisiteSource,
-            },
-            elapsed_seconds: Number(elapsedSeconds),
-            previous_uncached_baseline_seconds: Number(baselineSeconds),
-          }, null, 2)}\n`);
-          NODE
-
-          {
-            printf '## phpmicro toolchain timing (%s)\n\n' '${{ matrix.name }}'
-            printf '| Measurement | Seconds |\n'
-            printf '| --- | ---: |\n'
-            printf '| Previous uncached baseline | %s |\n' "$PHPMICRO_UNCACHED_BASELINE_SECONDS"
-            printf '| This run (%s) | %s |\n\n' "$cache_mode" "$elapsed_seconds"
-            printf 'Native prerequisite: `%s` (%s from `%s`).\n\n' \
-              "$NATIVE_PREREQUISITE_IDENTITY" \
-              "$NATIVE_PREREQUISITE_MODE" \
-              "$NATIVE_PREREQUISITE_SOURCE"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload spc build logs (always)
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
@@ -1018,7 +467,6 @@ jobs:
           path: |
             build/.tools/log/
             build/.tools/native-prerequisite-evidence.json
-            build/.tools/phpmicro-timing.json
             build/.tools/standalone-runtime.json
             build/.tools/standalone-runtime-verification.json
             build/.tools/dependency-policy.json
@@ -1026,14 +474,13 @@ jobs:
           if-no-files-found: warn
 
       - name: Combine PHAR into standalone binary
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         working-directory: build/.tools
         run: |
           ./spc micro:combine ../../build/dw.phar \
             --output=../../build/dw-${{ matrix.name }}
 
       - name: Install macOS qualification tools
-        if: needs.resolve-release.outputs.cache_warm != 'true' && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         timeout-minutes: 10
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -1044,7 +491,7 @@ jobs:
           printf '%s/bin\n' "$qualification_php_prefix" >> "$GITHUB_PATH"
 
       - name: Verify macOS qualification tools
-        if: needs.resolve-release.outputs.cache_warm != 'true' && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         timeout-minutes: 2
         run: |
           command -v php
@@ -1057,16 +504,23 @@ jobs:
           '
 
       - name: Smoke test binary
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         run: |
           chmod +x build/dw-${{ matrix.name }}
           ./build/dw-${{ matrix.name }} --version
           ./build/dw-${{ matrix.name }} runtime:check
           ./build/dw-${{ matrix.name }} list
-          ./build/dw-${{ matrix.name }} upgrade --dry-run --output=json
+          # GitHub limits unauthenticated API calls per runner address. That
+          # answer still proves the binary's TLS and lookup; verify-release
+          # runs the full upgrade after publication.
+          if ! result="$(./build/dw-${{ matrix.name }} upgrade --dry-run --output=json)"; then
+            printf '%s\n' "$result"
+            [[ "$result" == *'HTTP/1.1 403 rate limit exceeded'*'api.github.com'* ]] || exit 1
+            echo "::warning::GitHub rate-limited the upgrade lookup on this runner"
+          else
+            printf '%s\n' "$result"
+          fi
 
       - name: Restore locked launcher qualification dependencies
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
           artifact-ids: ${{ needs.build-phar.outputs.launcher-vendor-id }}
@@ -1074,7 +528,6 @@ jobs:
           digest-mismatch: error
 
       - name: Qualify direct signals in the packaged POSIX launcher
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         timeout-minutes: 5
         run: |
           binary="$GITHUB_WORKSPACE/build/dw-${{ matrix.name }}"
@@ -1085,11 +538,9 @@ jobs:
           fi
 
       - name: Retain the verified standalone dependency inventory
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         run: cp build/.tools/standalone-runtime-verification.json build/dw-${{ matrix.name }}.dependencies.json
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         with:
           name: dw-${{ matrix.name }}
           path: |
@@ -1100,19 +551,10 @@ jobs:
   build-binary-windows:
     name: Build windows-x86_64
     needs: [resolve-release, release-preflight, build-phar]
-    if: >-
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      (needs.resolve-release.outputs.cache_warm == 'true' ||
-       (needs.release-preflight.result == 'success' &&
-        needs.release-preflight.outputs.public_assets_present != 'true' &&
-        needs.build-phar.result == 'success'))
     runs-on: windows-2022
     env:
       GITHUB_TOKEN: ${{ github.token }}
       PHP_VERSION_WINDOWS: '8.4.27'
-      PHPMICRO_CACHE_SCHEMA: 'v1'
-      PHPMICRO_UNCACHED_BASELINE_SECONDS: '480'
       SPC_DOWNLOAD_OUTER_ATTEMPTS: '4'
       SPC_DOWNLOAD_RETRY: '5'
       SPC_REVISION: 4318ef8fa32a02460ec1554746674a7bc42b49fa
@@ -1135,7 +577,6 @@ jobs:
           path: release-toolchain-control
           persist-credentials: false
           sparse-checkout: |
-            .github/workflows/release.yml
             scripts/ci/probe-standalone-runtime.php
             scripts/ci/verify-standalone-runtime.js
             scripts/ci/verify-standalone-dependencies.js
@@ -1143,17 +584,10 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download PHAR artifact
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
           name: dw-phar
           path: build/
-
-      - name: Start phpmicro toolchain timing
-        id: phpmicro-timing-start
-        shell: pwsh
-        run: |
-          "started_at=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_OUTPUT
 
       - name: Download and verify pinned spc
         shell: pwsh
@@ -1257,121 +691,17 @@ jobs:
           ).ToLowerInvariant()
           "toolchain_id=$nativeToolchainId" >> $env:GITHUB_OUTPUT
 
-      - name: Resolve exact phpmicro cache identity
-        id: phpmicro-toolchain
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:ImageOS) -or [string]::IsNullOrWhiteSpace($env:ImageVersion)) {
-            Write-Error "GitHub-hosted runner image identity is unavailable"
-            exit 1
-          }
-
-          $workflowSha = (
-            Get-FileHash -Algorithm SHA256 release-toolchain-control\.github\workflows\release.yml
-          ).Hash.ToLowerInvariant()
-          $extensionsBytes = [Text.Encoding]::UTF8.GetBytes($env:SPC_EXTENSIONS_WINDOWS)
-          $extensionsSha = [Convert]::ToHexString(
-            [Security.Cryptography.SHA256]::HashData($extensionsBytes)
-          ).ToLowerInvariant()
-          $dependencyPolicy = Join-Path $env:GITHUB_WORKSPACE "release-toolchain-control\scripts\ci\verify-standalone-dependencies.js"
-          $dependencyIdentity = & node $dependencyPolicy identity
-          if ($LASTEXITCODE -ne 0) {
-            throw "Could not resolve the pinned standalone dependency policy"
-          }
-          $dependencyIdentity | Set-Content -Path build\.tools\dependency-policy.json -Encoding utf8
-          $runnerImage = "$env:ImageOS-$env:ImageVersion"
-          $identity = @(
-            "schema=$env:PHPMICRO_CACHE_SCHEMA"
-            "spc_version=$env:SPC_VERSION"
-            "spc_revision=$env:SPC_REVISION"
-            "php_version=$env:PHP_VERSION_WINDOWS"
-            "extensions=$env:SPC_EXTENSIONS_WINDOWS"
-            "dependency_policy=$dependencyIdentity"
-            "native_toolchain_id=${{ steps.native-prerequisites.outputs.toolchain_id }}"
-            "workflow_sha256=$workflowSha"
-            "runner_label=windows-2022"
-            "runner_os=${{ runner.os }}"
-            "runner_arch=${{ runner.arch }}"
-            "runner_image=$runnerImage"
-          ) -join "`n"
-          $identityBytes = [Text.Encoding]::UTF8.GetBytes("$identity`n")
-          $toolchainId = [Convert]::ToHexString(
-            [Security.Cryptography.SHA256]::HashData($identityBytes)
-          ).ToLowerInvariant()
-
-          "workflow_sha=$workflowSha" >> $env:GITHUB_OUTPUT
-          "extensions_sha=$extensionsSha" >> $env:GITHUB_OUTPUT
-          "runner_image=$runnerImage" >> $env:GITHUB_OUTPUT
-          "toolchain_id=$toolchainId" >> $env:GITHUB_OUTPUT
-
-      - name: Restore trusted phpmicro cache
-        id: phpmicro-cache
-        if: >-
-          github.repository == 'durable-workflow/cli' &&
-          github.event_name != 'pull_request' &&
-          ((needs.resolve-release.outputs.cache_warm == 'true' &&
-            github.ref == 'refs/heads/main' &&
-            (github.event_name == 'push' ||
-             github.event_name == 'schedule' ||
-             github.event_name == 'workflow_dispatch')) ||
-           (needs.resolve-release.outputs.cache_warm != 'true' &&
-            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
-             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: |
-            build/.tools/buildroot/bin/micro.sfx
-            build/.tools/phpmicro-cache.manifest
-          key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-
-      - name: Validate restored phpmicro provenance
-        id: verify-phpmicro-cache
-        shell: pwsh
-        working-directory: build\.tools
-        env:
-          CACHE_HIT: ${{ steps.phpmicro-cache.outputs.cache-hit }}
-          TOOLCHAIN_ID: ${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-        run: |
-          $micro = "buildroot\bin\micro.sfx"
-          $manifest = "phpmicro-cache.manifest"
-          "cache_valid=false" >> $env:GITHUB_OUTPUT
-          $valid = $env:CACHE_HIT -eq "true"
-
-          if ($valid -and (Test-Path $micro -PathType Leaf) -and (Test-Path $manifest -PathType Leaf)) {
-            $actual = @(Get-Content $manifest)
-            $valid = $actual.Count -eq 3
-            if ($valid) {
-              $valid = $actual[0] -eq "schema=durable-workflow.phpmicro-cache/v1" `
-                -and $actual[1] -eq "toolchain_id=$env:TOOLCHAIN_ID" `
-                -and $actual[2] -match '^sha256=[0-9a-f]{64}$'
-            }
-            if ($valid) {
-              $expectedSha256 = $actual[2].Substring("sha256=".Length)
-              $actualSha256 = (Get-FileHash -Algorithm SHA256 $micro).Hash.ToLowerInvariant()
-              $valid = $actualSha256 -eq $expectedSha256
-            }
-          } else {
-            $valid = $false
-          }
-
-          if (-not $valid) {
-            if ($env:CACHE_HIT -eq "true") {
-              Write-Warning "Discarding untrusted or invalid phpmicro cache; rebuilding cleanly"
-            }
-            Remove-Item -Recurse -Force buildroot -ErrorAction SilentlyContinue
-            Remove-Item -Force $manifest -ErrorAction SilentlyContinue
-            exit 0
-          }
-
-          "cache_valid=true" >> $env:GITHUB_OUTPUT
-
-      - name: Fetch PHP sources & extension deps on cold build
-        if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'
+      - name: Fetch PHP sources & extension deps
         shell: pwsh
         working-directory: build\.tools
         run: |
           Remove-Item -Recurse -Force downloads,source,buildroot -ErrorAction SilentlyContinue
           $dependencyPolicy = Join-Path $env:GITHUB_WORKSPACE "release-toolchain-control\scripts\ci\verify-standalone-dependencies.js"
+          $dependencyIdentity = & node $dependencyPolicy identity
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not resolve the pinned standalone dependency policy"
+          }
+          $dependencyIdentity | Set-Content -Path dependency-policy.json -Encoding utf8
           $opensslUrl = & node $dependencyPolicy url
           if ($LASTEXITCODE -ne 0) {
             throw "Could not resolve the pinned OpenSSL source"
@@ -1415,7 +745,6 @@ jobs:
           }
 
       - name: Patch PHP OpenSSL 3 compatibility
-        if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'
         shell: pwsh
         working-directory: build\.tools
         run: |
@@ -1454,24 +783,15 @@ jobs:
           python patch-php-openssl.py
           Remove-Item -Recurse -Force buildroot -ErrorAction SilentlyContinue
 
-      - name: Build and bind phpmicro on cold build
-        if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'
+      - name: Build phpmicro
         shell: pwsh
         working-directory: build\.tools
-        env:
-          TOOLCHAIN_ID: ${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
         run: |
           .\spc.exe build "$env:SPC_EXTENSIONS_WINDOWS" --build-micro --debug
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path buildroot\bin\micro.sfx -PathType Leaf)) {
             Write-Error "phpmicro build did not produce micro.sfx"
             exit 1
           }
-          $microSha256 = (Get-FileHash -Algorithm SHA256 buildroot\bin\micro.sfx).Hash.ToLowerInvariant()
-          @(
-            "schema=durable-workflow.phpmicro-cache/v1"
-            "toolchain_id=$env:TOOLCHAIN_ID"
-            "sha256=$microSha256"
-          ) | Set-Content -Path phpmicro-cache.manifest -Encoding ascii
 
       - name: Verify produced standalone PHP runtime
         id: runtime-policy
@@ -1501,76 +821,6 @@ jobs:
           Get-Content -Raw standalone-runtime-verification.json
           Remove-Item -Force $runtimeProbe
 
-      - name: Save verified phpmicro for trusted cache warm
-        if: >-
-          github.repository == 'durable-workflow/cli' &&
-          needs.resolve-release.outputs.cache_warm == 'true' &&
-          github.ref == 'refs/heads/main' &&
-          needs.resolve-release.outputs.commit == github.sha &&
-          needs.resolve-release.outputs.control_commit == github.sha &&
-          (github.event_name == 'push' ||
-           github.event_name == 'schedule' ||
-           github.event_name == 'workflow_dispatch') &&
-          steps.phpmicro-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: |
-            build/.tools/buildroot/bin/micro.sfx
-            build/.tools/phpmicro-cache.manifest
-          key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-
-      - name: Record phpmicro toolchain timing
-        if: always()
-        shell: pwsh
-        working-directory: build\.tools
-        env:
-          CACHE_HIT: ${{ steps.phpmicro-cache.outputs.cache-hit }}
-          CACHE_VALID: ${{ steps.verify-phpmicro-cache.outputs.cache_valid }}
-          CACHE_KEY: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}
-          CACHE_SCOPE: ${{ needs.resolve-release.outputs.cache_warm == 'true' && 'default-branch' || (startsWith(github.ref, 'refs/tags/') && 'release-tag' || 'default-branch-release') }}
-          GIT_REF: ${{ github.ref }}
-          PLATFORM: windows-x86_64
-          RUN_PURPOSE: ${{ needs.resolve-release.outputs.cache_warm == 'true' && 'cache-warm' || 'release' }}
-          STARTED_AT: ${{ steps.phpmicro-timing-start.outputs.started_at }}
-          RUNTIME_POLICY_OUTCOME: ${{ steps.runtime-policy.outcome }}
-        run: |
-          $finishedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-          $elapsedSeconds = $finishedAt - [long]$env:STARTED_AT
-          $cacheMode = "cold"
-          if ($env:CACHE_VALID -eq "true") {
-            $cacheMode = "warm"
-          } elseif ($env:CACHE_HIT -eq "true") {
-            $cacheMode = "cold-fallback"
-          }
-          $outcome = if (
-            $env:RUNTIME_POLICY_OUTCOME -eq "success" `
-              -and (Test-Path buildroot\bin\micro.sfx -PathType Leaf) `
-              -and (Test-Path phpmicro-cache.manifest -PathType Leaf)
-          ) { "success" } else { "failure" }
-
-          [ordered]@{
-            schema = "durable-workflow.cli.phpmicro-toolchain-timing/v2"
-            cache_mode = $cacheMode
-            cache_key = $env:CACHE_KEY
-            cache_scope = $env:CACHE_SCOPE
-            git_ref = $env:GIT_REF
-            outcome = $outcome
-            platform = $env:PLATFORM
-            run_purpose = $env:RUN_PURPOSE
-            elapsed_seconds = $elapsedSeconds
-            previous_uncached_baseline_seconds = [int]$env:PHPMICRO_UNCACHED_BASELINE_SECONDS
-          } | ConvertTo-Json | Set-Content -Path phpmicro-timing.json -Encoding utf8
-
-          @(
-            "## phpmicro toolchain timing (windows-x86_64)"
-            ""
-            "| Measurement | Seconds |"
-            "| --- | ---: |"
-            "| Previous uncached baseline | $env:PHPMICRO_UNCACHED_BASELINE_SECONDS |"
-            "| This run ($cacheMode) | $elapsedSeconds |"
-            ""
-          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-
       - name: Upload spc build logs (always)
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
@@ -1578,7 +828,6 @@ jobs:
           name: windows-spc-logs
           path: |
             build/.tools/log/
-            build/.tools/phpmicro-timing.json
             build/.tools/standalone-runtime.json
             build/.tools/standalone-runtime-verification.json
             build/.tools/dependency-policy.json
@@ -1586,7 +835,6 @@ jobs:
           if-no-files-found: warn
 
       - name: Combine PHAR into standalone binary
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         shell: pwsh
         working-directory: build\.tools
         run: |
@@ -1594,21 +842,26 @@ jobs:
             --output=..\..\build\dw-windows-x86_64.exe
 
       - name: Smoke test binary
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         shell: pwsh
         run: |
           .\build\dw-windows-x86_64.exe --version
           .\build\dw-windows-x86_64.exe runtime:check
           .\build\dw-windows-x86_64.exe list
-          .\build\dw-windows-x86_64.exe upgrade --dry-run --output=json
+          # See the Unix smoke test: only GitHub's API rate limit is excused.
+          $result = (.\build\dw-windows-x86_64.exe upgrade --dry-run --output=json) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Output $result
+          if ($code -ne 0) {
+            if ($result -notmatch 'HTTP/1\.1 403 rate limit exceeded.*api\.github\.com') { exit 1 }
+            Write-Output "::warning::GitHub rate-limited the upgrade lookup on this runner"
+          }
+          exit 0
 
       - name: Retain the verified standalone dependency inventory
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         shell: pwsh
         run: Copy-Item build\.tools\standalone-runtime-verification.json build\dw-windows-x86_64.dependencies.json
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
-        if: needs.resolve-release.outputs.cache_warm != 'true'
         with:
           name: dw-windows-x86_64
           path: |
@@ -1617,19 +870,8 @@ jobs:
           if-no-files-found: error
 
   bundle-release:
-    name: Bind exact release artifacts for publication
+    name: Assemble release assets
     needs: [resolve-release, release-preflight, build-phar, build-binary, build-binary-windows]
-    if: >-
-      needs.resolve-release.outputs.cache_warm != 'true' &&
-      (github.event_name != 'workflow_dispatch' ||
-       github.ref == 'refs/heads/main') &&
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      needs.release-preflight.result == 'success' &&
-      needs.release-preflight.outputs.public_assets_present != 'true' &&
-      needs.build-phar.result == 'success' &&
-      needs.build-binary.result == 'success' &&
-      needs.build-binary-windows.result == 'success'
     runs-on: ubuntu-latest
     outputs:
       artifact-digest: ${{ steps.privileged-handoff.outputs.artifact-digest }}
@@ -1637,15 +879,78 @@ jobs:
       source-run-attempt: ${{ github.run_attempt }}
       source-run-id: ${{ github.run_id }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
       - name: Restore the complete release artifact set
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
         with:
-          path: release-assets
+          path: dist
           pattern: dw-*
           merge-multiple: true
 
+      - name: Add installer scripts
+        run: |
+          cp scripts/install.sh dist/install.sh
+          cp scripts/install.ps1 dist/install.ps1
+          cp scripts/verify-release.sh dist/verify-release.sh
+
+      - name: Validate release artifacts
+        run: |
+          set -euo pipefail
+          required=(
+            dw.phar
+            dw-linux-x86_64
+            dw-linux-aarch64
+            dw-macos-aarch64
+            dw-windows-x86_64.exe
+            dw-linux-x86_64.dependencies.json
+            dw-linux-aarch64.dependencies.json
+            dw-macos-aarch64.dependencies.json
+            dw-windows-x86_64.dependencies.json
+            install.sh
+            install.ps1
+            verify-release.sh
+          )
+          for artifact in "${required[@]}"; do
+            if [ ! -s "dist/$artifact" ]; then
+              echo "::error::Missing required release artifact: $artifact"
+              exit 1
+            fi
+          done
+
+          sh -n dist/install.sh
+          sh -n dist/verify-release.sh
+          pwsh -NoProfile -Command '$null = [scriptblock]::Create((Get-Content -Raw dist/install.ps1))'
+
+      - name: Generate Homebrew formula
+        run: scripts/generate-homebrew-formula.sh dist "${{ needs.resolve-release.outputs.tag }}"
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS
+
+      - name: Verify the assembled release
+        env:
+          RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          chmod +x dist/dw-linux-x86_64
+          version="$(dist/dw-linux-x86_64 --version)"
+          printf '%s\n' "$version"
+          grep -Fq -- "$RELEASE_TAG" <<< "$version"
+          sh scripts/verify-release.sh dist
+          {
+            echo "## Release assets for $RELEASE_TAG"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Package the privileged release handoff as one immutable file
-        run: tar -cf cli-release-handoff.tar -C release-assets .
+        run: tar -cf cli-release-handoff.tar -C dist .
 
       - name: Bind the privileged release handoff identity and digest
         id: privileged-handoff
@@ -1657,9 +962,7 @@ jobs:
 
   release:
     name: Publish Release
-    # Every supported standalone platform must publish before the release
-    # asset list, SHA256SUMS, installers, and public download endpoints are
-    # considered complete.
+    # The only job with write and OIDC permissions. It runs for tags only.
     needs:
       - resolve-release
       - release-preflight
@@ -1675,17 +978,8 @@ jobs:
       contents: write
       id-token: write
     if: >-
-      needs.resolve-release.outputs.cache_warm != 'true' &&
-      (github.event_name != 'workflow_dispatch' ||
-       github.ref == 'refs/heads/main') &&
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      needs.release-preflight.result == 'success' &&
-      needs.release-preflight.outputs.public_assets_present != 'true' &&
-      needs.build-phar.result == 'success' &&
-      needs.build-binary.result == 'success' &&
-      needs.build-binary-windows.result == 'success' &&
-      needs.bundle-release.result == 'success'
+      github.ref_type == 'tag' &&
+      needs.resolve-release.outputs.dry_run == 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -1751,13 +1045,6 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-release.outputs.commit }}
 
-      - name: Checkout qualified release policy authority
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-        with:
-          ref: ${{ needs.resolve-release.outputs.control_commit }}
-          path: release-control
-          persist-credentials: false
-
       - name: Resolve exact source identity
         env:
           EXPECTED_COMMIT: ${{ needs.resolve-release.outputs.commit }}
@@ -1775,53 +1062,12 @@ jobs:
           mkdir dist
           tar -xf isolated-cli-release/cli-release-handoff.tar -C dist
 
-      - name: Add installer scripts
-        run: |
-          cp scripts/install.sh dist/install.sh
-          cp scripts/install.ps1 dist/install.ps1
-          cp scripts/verify-release.sh dist/verify-release.sh
-
-      - name: Validate release artifacts
-        run: |
-          set -euo pipefail
-          required=(
-            dw.phar
-            dw-linux-x86_64
-            dw-linux-aarch64
-            dw-macos-aarch64
-            dw-windows-x86_64.exe
-            dw-linux-x86_64.dependencies.json
-            dw-linux-aarch64.dependencies.json
-            dw-macos-aarch64.dependencies.json
-            dw-windows-x86_64.dependencies.json
-            install.sh
-            install.ps1
-            verify-release.sh
-          )
-          for artifact in "${required[@]}"; do
-            if [ ! -s "dist/$artifact" ]; then
-              echo "::error::Missing required release artifact: $artifact"
-              exit 1
-            fi
-          done
-
-          sh -n dist/install.sh
-          sh -n dist/verify-release.sh
-          pwsh -NoProfile -Command '$null = [scriptblock]::Create((Get-Content -Raw dist/install.ps1))'
-
-      - name: Generate Homebrew formula
-        run: scripts/generate-homebrew-formula.sh dist "${{ needs.resolve-release.outputs.tag }}"
-
-      - name: Generate checksums
-        working-directory: dist
-        run: sha256sum -- * > SHA256SUMS
-
       - name: Verify immutable release tag at publication boundary
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}
-        run: release-control/scripts/ci/verify-release-tag-source.sh
+        run: scripts/ci/verify-release-tag-source.sh
 
       - name: Attest release artifacts
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373  # v4
@@ -1853,25 +1099,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve-release.outputs.tag }}
           PRERELEASE: ${{ needs.resolve-release.outputs.prerelease }}
-          MAKE_LATEST: ${{ needs.resolve-release.outputs.make_latest }}
-          RECHECK_LATEST: ${{ needs.resolve-release.outputs.recheck_latest }}
-          OBSERVED_LATEST: ${{ needs.resolve-release.outputs.observed_latest }}
         run: |
           set -euo pipefail
-          # Keep the latest marker where it is if another release became
-          # latest after this run decided.
-          if [ "$RECHECK_LATEST" = "true" ]; then
-            if ! latest_now="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>/dev/null)" ||
-                ! latest_metadata="$(node release-control/scripts/ci/release-version.js metadata "$latest_now" 2>/dev/null)" ||
-                [ "$latest_metadata" != "false true" ]; then
-              echo "::warning::Latest release could not be verified; publishing without the latest marker"
-              MAKE_LATEST=false
-            elif [ "$latest_now" != "$OBSERVED_LATEST" ]; then
-              echo "::warning::Latest release changed from '${OBSERVED_LATEST}' to '${latest_now}' during this run; publishing without the latest marker"
-              MAKE_LATEST=false
-            fi
-          fi
-          flags=(--verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md --generate-notes "--latest=$MAKE_LATEST")
+          # GitHub's latest marker decides what the installers and dw upgrade
+          # download. It belongs to the releases built from main.
+          flags=(--verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md --generate-notes --latest=false)
           if [ "$PRERELEASE" = "true" ]; then
             flags+=(--prerelease)
           fi
@@ -1884,10 +1116,6 @@ jobs:
     # or OIDC permission, so nothing it runs can change the repository or
     # mint attestation tokens (#75).
     needs: [resolve-release, release]
-    if: >-
-      always() &&
-      needs.resolve-release.result == 'success' &&
-      needs.release.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1904,9 +1132,9 @@ jobs:
       - name: Verify public release downloads
         env:
           VERIFIED_SOURCE_SHA: ${{ needs.resolve-release.outputs.commit }}
-          RELEASE_CONTROL_REF: ${{ needs.resolve-release.outputs.control_ref }}
-          RELEASE_CONTROL_COMMIT: ${{ needs.resolve-release.outputs.control_commit }}
-          RELEASE_INITIATOR: ${{ needs.resolve-release.outputs.initiator }}
+          RELEASE_CONTROL_REF: ${{ github.ref }}
+          RELEASE_CONTROL_COMMIT: ${{ github.sha }}
+          RELEASE_INITIATOR: ${{ github.event_name }}
         run: |
           set -euo pipefail
           tag="${{ needs.resolve-release.outputs.tag }}"
@@ -2024,6 +1252,13 @@ jobs:
           node scripts/ci/verify-cli-release-channel.js --release-tag "$tag" \
             | tee "$channel_evidence"
           channel_version="$(jq -r '.channel_version' "$channel_evidence")"
+          case "$channel_version" in
+            2.3.*)
+              echo "::error::A 2.3.x release holds the latest marker: ${channel_version}"
+              exit 1
+              ;;
+            *) ;;
+          esac
 
           DURABLE_WORKFLOW_INSTALL_DIR="$default_install_dir" \
             DURABLE_WORKFLOW_RELEASE_BASE_URL="https://github.com/${release_repo}/releases" \

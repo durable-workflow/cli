@@ -8,12 +8,12 @@
     "body": {
       "small_payload_bytes": 128,
       "large_payload_bytes": 3145728,
-      "driver": "local"
+      "driver": "s3"
     }
   },
   "cli": {
     "argv": {
-      "--driver": "local",
+      "--driver": "s3",
       "--small-bytes": "128",
       "--large-bytes": "3145728",
       "--json": true
@@ -22,7 +22,7 @@
   "sdk_python": {
     "method": "test_external_storage",
     "args": {
-      "driver": "local",
+      "driver": "s3",
       "small_payload_bytes": 128,
       "large_payload_bytes": 3145728
     }
@@ -30,26 +30,25 @@
   "response_body": {
     "status": "passed",
     "namespace": "billing",
-    "driver": "local",
+    "driver": "s3",
     "small_payload": {
       "status": "passed",
       "bytes": 128,
-      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "reference_identity_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     "large_payload": {
       "status": "passed",
       "bytes": 3145728,
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "reference_identity_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      "reference_uri": "s3://dw-payloads/billing/storage-test-large"
     }
   },
   "semantic_body": {
     "status": "passed",
     "namespace": "billing",
-    "driver": "local",
+    "driver": "s3",
     "small_payload_bytes": 128,
     "large_payload_bytes": 3145728,
-    "large_payload_reference_identity_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    "large_payload_reference_uri": "s3://dw-payloads/billing/storage-test-large"
   }
 }

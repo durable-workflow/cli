@@ -176,32 +176,14 @@ SH;
     {
         $releaseWorkflow = self::readRepoFile('.github/workflows/release.yml');
 
-        self::assertStringContainsString('Resolve release tag', $releaseWorkflow);
-        self::assertStringContainsString('DISPATCH_TAG: ${{ inputs.tag }}', $releaseWorkflow);
-        self::assertStringContainsString('0.0.1-test or v0.0.1-test', $releaseWorkflow);
-        self::assertStringContainsString('raw_tag="$tag"', $releaseWorkflow);
         self::assertStringContainsString('node scripts/ci/release-version.js normalize "$raw_tag"', $releaseWorkflow);
         self::assertStringContainsString('node scripts/ci/release-version.js metadata "$tag"', $releaseWorkflow);
         self::assertStringContainsString('PRERELEASE: ${{ needs.resolve-release.outputs.prerelease }}', $releaseWorkflow);
-        self::assertStringContainsString('MAKE_LATEST: ${{ needs.resolve-release.outputs.make_latest }}', $releaseWorkflow);
-        self::assertStringContainsString('Reconcile metadata without replacing the tag or assets', $releaseWorkflow);
-        self::assertStringContainsString('scripts/ci/reconcile-release-metadata.sh "$RELEASE_TAG"', $releaseWorkflow);
-        self::assertStringContainsString('Stable 2.0.0 publication requires a protected main-branch dispatch', $releaseWorkflow);
-        self::assertStringNotContainsString('stable_authorization', $releaseWorkflow);
-        self::assertStringNotContainsString('verify-stable-release-authorization.js', $releaseWorkflow);
         self::assertStringContainsString('ref: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
         self::assertStringContainsString('DW_CLI_VERSION: ${{ needs.resolve-release.outputs.tag }}', $releaseWorkflow);
         self::assertStringContainsString('DW_CLI_COMMIT="$(git rev-parse HEAD)"', $releaseWorkflow);
         self::assertStringContainsString('release-preflight:', $releaseWorkflow);
-        self::assertStringContainsString('public_assets_present: ${{ steps.public_assets.outputs.present }}', $releaseWorkflow);
-        self::assertStringContainsString('echo "present=${present}" >> "$GITHUB_OUTPUT"', $releaseWorkflow);
-        self::assertStringContainsString('existing-public-assets-rerun-gate', $releaseWorkflow);
-        self::assertStringContainsString('pre-upload-public-asset-presence-check', $releaseWorkflow);
-        self::assertStringContainsString('complete_public_asset_set: present === \'true\'', $releaseWorkflow);
-        self::assertStringContainsString('release-preflight-public-assets-evidence.json', $releaseWorkflow);
         self::assertStringContainsString('needs: [resolve-release, release-preflight]', $releaseWorkflow);
-        self::assertStringContainsString("needs.release-preflight.result == 'success'", $releaseWorkflow);
-        self::assertStringContainsString("needs.release-preflight.outputs.public_assets_present != 'true'", $releaseWorkflow);
         self::assertStringContainsString('cp scripts/install.sh dist/install.sh', $releaseWorkflow);
         self::assertStringContainsString('cp scripts/install.ps1 dist/install.ps1', $releaseWorkflow);
         self::assertStringContainsString('cp scripts/verify-release.sh dist/verify-release.sh', $releaseWorkflow);
@@ -215,7 +197,6 @@ SH;
         self::assertStringContainsString('gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*', $releaseWorkflow);
         self::assertStringContainsString('Missing required release artifact: $artifact', $releaseWorkflow);
         self::assertStringContainsString('Public release asset is not downloadable: $url', $releaseWorkflow);
-        self::assertStringContainsString("needs.build-binary-windows.result == 'success'", $releaseWorkflow);
         self::assertStringContainsString('dw-windows-x86_64.exe', $releaseWorkflow);
         self::assertStringContainsString('.\\build\\dw-windows-x86_64.exe runtime:check', $releaseWorkflow);
         self::assertStringContainsString('release-public-download-evidence.json', $releaseWorkflow);
@@ -285,65 +266,15 @@ SH;
         self::assertStringNotContainsString('/nightly/', $releaseWorkflow);
         self::assertStringNotContainsString('git clone', $releaseWorkflow);
 
-        self::assertSame(6, substr_count($releaseWorkflow, "github.repository == 'durable-workflow/cli'"));
-        self::assertSame(3, substr_count($releaseWorkflow, "github.event_name != 'pull_request'"));
-        self::assertSame(3, substr_count(
-            $releaseWorkflow,
-            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
-        ));
-        self::assertSame(4, substr_count(
-            $releaseWorkflow,
-            'key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}',
-        ));
-        self::assertStringNotContainsString('restore-keys:', $releaseWorkflow);
+        self::assertStringNotContainsString('actions/cache', $releaseWorkflow);
         self::assertStringContainsString(
             'MUSL_SHA256: a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4',
             $releaseWorkflow,
         );
-        self::assertStringContainsString(
-            'key: native-prerequisite-${{ env.NATIVE_PREREQUISITE_CACHE_SCHEMA }}-musl-'.
-            '${{ env.MUSL_VERSION }}-${{ env.MUSL_SHA256 }}',
-            $releaseWorkflow,
-        );
-        self::assertStringContainsString('native_prerequisite_identity=', $releaseWorkflow);
-        self::assertStringContainsString('native_prerequisite_script_sha256=', $releaseWorkflow);
-
-        foreach ([
-            'spc_revision=',
-            'php_version=',
-            'extensions=',
-            'workflow_sha256=',
-            'runner_label=',
-            'runner_os=',
-            'runner_arch=',
-            'runner_image=',
-        ] as $cacheInput) {
-            self::assertGreaterThanOrEqual(2, substr_count($releaseWorkflow, $cacheInput), $cacheInput);
-        }
-        self::assertSame(4, substr_count($releaseWorkflow, 'build/.tools/buildroot/bin/micro.sfx'));
         self::assertSame(2, substr_count(
             $releaseWorkflow,
             'Checkout qualified phpmicro toolchain policy',
         ));
-        self::assertSame(3, substr_count(
-            $releaseWorkflow,
-            'ref: ${{ needs.resolve-release.outputs.control_commit }}',
-        ));
-        self::assertStringContainsString(
-            'release-toolchain-control/.github/workflows/release.yml',
-            $releaseWorkflow,
-        );
-        self::assertStringContainsString(
-            'release-toolchain-control\.github\workflows\release.yml',
-            $releaseWorkflow,
-        );
-        self::assertSame(4, substr_count($releaseWorkflow, 'schema=durable-workflow.phpmicro-cache/v1'));
-        self::assertSame(2, substr_count($releaseWorkflow, 'cache_valid=true'));
-        self::assertSame(5, substr_count(
-            $releaseWorkflow,
-            "if: steps.verify-phpmicro-cache.outputs.cache_valid != 'true'",
-        ));
-        self::assertStringContainsString('Discarding untrusted or invalid phpmicro cache', $releaseWorkflow);
         self::assertStringContainsString('rm -rf source buildroot', $releaseWorkflow);
         self::assertStringNotContainsString('rm -rf downloads source buildroot', $releaseWorkflow);
         self::assertStringContainsString(
@@ -377,19 +308,6 @@ SH;
             'Test-Path source\php-src\main\php_version.h -PathType Leaf',
             $releaseWorkflow,
         );
-        self::assertSame(2, substr_count(
-            $releaseWorkflow,
-            'native_toolchain_id=${{ steps.native-prerequisites.outputs.toolchain_id }}',
-        ));
-        self::assertStringContainsString('runner_label=windows-2022', $releaseWorkflow);
-
-        self::assertSame(2, substr_count($releaseWorkflow, "PHPMICRO_UNCACHED_BASELINE_SECONDS: '480'"));
-        self::assertSame(2, substr_count(
-            $releaseWorkflow,
-            'durable-workflow.cli.phpmicro-toolchain-timing/v2',
-        ));
-        self::assertSame(2, substr_count($releaseWorkflow, 'build/.tools/phpmicro-timing.json'));
-        self::assertStringContainsString('previous_uncached_baseline_seconds', $releaseWorkflow);
     }
 
     public function test_release_checks_the_produced_runtime_before_combining_the_application(): void
@@ -421,83 +339,6 @@ SH;
         }
     }
 
-    public function test_release_phpmicro_cache_has_a_non_publishing_default_branch_warm_path(): void
-    {
-        $releaseWorkflow = self::readRepoFile('.github/workflows/release.yml');
-
-        self::assertStringContainsString(
-            "push:\n    branches:\n      - main\n    tags:",
-            $releaseWorkflow,
-        );
-        self::assertStringContainsString("schedule:\n    - cron:", $releaseWorkflow);
-        self::assertStringContainsString('phpmicro-cache-warm', $releaseWorkflow);
-        self::assertMatchesRegularExpression(
-            '/tag:\n\s+description: \'Release tag required for release.*\n\s+required: false/',
-            $releaseWorkflow,
-        );
-        self::assertMatchesRegularExpression(
-            '/release_commit:\n\s+description: \'Exact source commit.*\n\s+required: false/',
-            $releaseWorkflow,
-        );
-        self::assertStringContainsString('DISPATCH_OPERATION: ${{ inputs.operation }}', $releaseWorkflow);
-        self::assertStringContainsString('[ "$CONTROL_REF" = "refs/heads/main" ]', $releaseWorkflow);
-        self::assertStringContainsString('cache_warm=true', $releaseWorkflow);
-        self::assertStringContainsString('tag=""', $releaseWorkflow);
-        self::assertStringContainsString('commit="$CONTROL_COMMIT"', $releaseWorkflow);
-        self::assertStringContainsString('cache_warm: ${{ steps.resolve.outputs.cache_warm }}', $releaseWorkflow);
-
-        self::assertSame(3, substr_count(
-            $releaseWorkflow,
-            "needs.resolve-release.outputs.cache_warm == 'true' &&\n".
-            "            github.ref == 'refs/heads/main'",
-        ));
-        self::assertSame(3, substr_count(
-            $releaseWorkflow,
-            "needs.resolve-release.outputs.cache_warm != 'true' &&\n".
-            "            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))",
-        ));
-        self::assertSame(4, substr_count(
-            $releaseWorkflow,
-            'key: phpmicro-${{ env.PHPMICRO_CACHE_SCHEMA }}-${{ steps.phpmicro-toolchain.outputs.toolchain_id }}',
-        ));
-        self::assertGreaterThanOrEqual(10, substr_count(
-            $releaseWorkflow,
-            "needs.resolve-release.outputs.cache_warm != 'true'",
-        ));
-
-        foreach ([
-            'CACHE_KEY:',
-            'CACHE_SCOPE:',
-            'GIT_REF:',
-            'PLATFORM:',
-            'RUN_PURPOSE:',
-            'cache_key',
-            'cache_scope',
-            'git_ref',
-            'platform',
-            'run_purpose',
-        ] as $timingField) {
-            self::assertGreaterThanOrEqual(2, substr_count($releaseWorkflow, $timingField), $timingField);
-        }
-        self::assertSame(2, substr_count(
-            $releaseWorkflow,
-            'durable-workflow.cli.phpmicro-toolchain-timing/v2',
-        ));
-
-        $preflight = self::workflowJob($releaseWorkflow, 'release-preflight', 'build-phar');
-        $buildPhar = self::workflowJob($releaseWorkflow, 'build-phar', 'build-binary');
-        $bundle = self::workflowJob($releaseWorkflow, 'bundle-release', 'release');
-        $publish = self::workflowJob($releaseWorkflow, 'release', null);
-        foreach ([$preflight, $buildPhar, $bundle, $publish] as $releaseOnlyJob) {
-            self::assertStringContainsString(
-                "needs.resolve-release.outputs.cache_warm != 'true'",
-                $releaseOnlyJob,
-            );
-        }
-        self::assertStringContainsString('Create GitHub Release', $publish);
-        self::assertStringNotContainsString('Create GitHub Release', $bundle);
-    }
-
     public function test_build_validates_installer_scripts(): void
     {
         $buildWorkflow = self::readRepoFile('.github/workflows/build.yml');
@@ -508,8 +349,6 @@ SH;
         self::assertStringContainsString('bash -n scripts/verify-public-release-assets.sh', $buildWorkflow);
         self::assertStringContainsString('node --check scripts/ci/release-version.js', $buildWorkflow);
         self::assertStringContainsString('node --check scripts/ci/verify-cli-release-channel.js', $buildWorkflow);
-        self::assertStringNotContainsString('verify-stable-release-authorization.js', $buildWorkflow);
-        self::assertStringContainsString('bash -n scripts/ci/reconcile-release-metadata.sh', $buildWorkflow);
         self::assertStringContainsString('bash -n scripts/ci/verify-release-tag-source.sh', $buildWorkflow);
         self::assertStringContainsString('scripts/install.ps1', $buildWorkflow);
     }
@@ -518,28 +357,14 @@ SH;
     {
         $releaseWorkflow = self::readRepoFile('.github/workflows/release.yml');
 
-        self::assertStringContainsString('release_commit:', $releaseWorkflow);
         self::assertStringContainsString('commit: ${{ steps.resolve.outputs.commit }}', $releaseWorkflow);
-        self::assertStringContainsString('DISPATCH_COMMIT: ${{ inputs.release_commit }}', $releaseWorkflow);
-        self::assertStringContainsString('PUSH_COMMIT: ${{ github.sha }}', $releaseWorkflow);
-        self::assertStringContainsString('ref: ${{ github.sha }}', $releaseWorkflow);
-        self::assertStringContainsString('control_ref: ${{ steps.resolve.outputs.control_ref }}', $releaseWorkflow);
-        self::assertStringContainsString('control_commit: ${{ steps.resolve.outputs.control_commit }}', $releaseWorkflow);
-        self::assertStringContainsString('initiator: ${{ steps.resolve.outputs.initiator }}', $releaseWorkflow);
-        self::assertSame(2, substr_count($releaseWorkflow, 'Checkout qualified release policy authority'));
-        self::assertSame(2, substr_count($releaseWorkflow, 'release-control/scripts/ci/verify-release-tag-source.sh'));
-        self::assertStringContainsString('release-control/scripts/verify-public-release-assets.sh', $releaseWorkflow);
-        self::assertStringContainsString('durable-workflow.cli.release-control-authority/v1', $releaseWorkflow);
+        self::assertStringContainsString('SOURCE_COMMIT: ${{ github.sha }}', $releaseWorkflow);
+        self::assertStringContainsString('merge-base --is-ancestor "$SOURCE_COMMIT" refs/remotes/origin/2.3.x', $releaseWorkflow);
+        self::assertSame(2, substr_count($releaseWorkflow, 'run: scripts/ci/verify-release-tag-source.sh'));
         self::assertStringContainsString('"control": {"ref": "%s", "commit": "%s"}', $releaseWorkflow);
-        self::assertSame(2, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
-        self::assertStringContainsString('RELEASE_SOURCE_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
         self::assertStringContainsString('prepare-php-release-source.sh "$RELEASE_SOURCE_COMMIT"', $releaseWorkflow);
-        self::assertStringNotContainsString('|| github.ref }}', $releaseWorkflow);
         self::assertStringContainsString('EXPECTED_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
         self::assertSame(2, substr_count($releaseWorkflow, 'RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}'));
-        self::assertStringContainsString("tags:\n      - '[0-9]+.[0-9]+.[0-9]+*'", $releaseWorkflow);
-        self::assertStringContainsString("workflow_dispatch:\n    inputs:", $releaseWorkflow);
-        self::assertStringNotContainsString('release_plan:', $releaseWorkflow);
 
         $sourceCheck = strpos($releaseWorkflow, 'Resolve exact source identity');
         $boundaryCheck = strpos($releaseWorkflow, 'Verify immutable release tag at publication boundary');
@@ -556,7 +381,6 @@ SH;
 
     public function test_release_rejects_tag_movement_before_publication(): void
     {
-        $releaseWorkflow = self::readRepoFile('.github/workflows/release.yml');
         $plannedCommit = str_repeat('a', 40);
         $movedCommit = str_repeat('b', 40);
         $temporary = sys_get_temp_dir().'/cli-release-tag-'.bin2hex(random_bytes(4));
@@ -568,12 +392,6 @@ set -eu
 printf 'commit %s\n' "$FAKE_TAG_SHA"
 SH);
         self::assertTrue(chmod($fakeGh, 0755));
-
-        self::assertStringContainsString('PUSH_COMMIT: ${{ github.sha }}', $releaseWorkflow);
-        self::assertSame(2, substr_count($releaseWorkflow, 'ref: ${{ needs.resolve-release.outputs.commit }}'));
-        self::assertStringContainsString('RELEASE_SOURCE_COMMIT: ${{ needs.resolve-release.outputs.commit }}', $releaseWorkflow);
-        self::assertStringContainsString('prepare-php-release-source.sh "$RELEASE_SOURCE_COMMIT"', $releaseWorkflow);
-        self::assertSame(2, substr_count($releaseWorkflow, 'RELEASE_COMMIT: ${{ needs.resolve-release.outputs.commit }}'));
 
         $environment = [
             'GH_CLI' => $fakeGh,
@@ -745,7 +563,7 @@ SH);
         self::assertStringContainsString('run: bash "$GITHUB_WORKSPACE/scripts/ci/setup-php-repro-container.sh"', $buildWorkflow);
         self::assertStringContainsString('run: scripts/ci/verify-php-reproducible-build.sh', $buildWorkflow);
         $reproducibleJob = substr($buildWorkflow, (int) strpos($buildWorkflow, '  reproducible-build:'));
-        $reproducibleJob = substr($reproducibleJob, 0, (int) strpos($reproducibleJob, "\n  rust:"));
+        $reproducibleJob = substr($reproducibleJob, 0, (int) strpos($reproducibleJob, "\n  container-controls:"));
         self::assertStringNotContainsString('shivammathur/setup-php', $reproducibleJob);
     }
 
@@ -775,19 +593,5 @@ SH);
             }
         }
         rmdir($path);
-    }
-
-    private static function workflowJob(string $workflow, string $job, ?string $nextJob): string
-    {
-        $start = strpos($workflow, "\n  {$job}:\n");
-        self::assertIsInt($start, "{$job} job must exist.");
-        if ($nextJob === null) {
-            return substr($workflow, $start);
-        }
-
-        $end = strpos($workflow, "\n  {$nextJob}:\n", $start + 1);
-        self::assertIsInt($end, "{$nextJob} job must follow {$job}.");
-
-        return substr($workflow, $start, $end - $start);
     }
 }

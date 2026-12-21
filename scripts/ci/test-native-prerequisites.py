@@ -223,31 +223,16 @@ esac
         self.assertEqual("unsupported_platform", self.evidence()["outcome"])
         self.assertFalse((self.root / "curl-calls").exists())
 
-    def test_release_cache_is_exact_and_excludes_untrusted_pull_requests(self) -> None:
+    def test_release_keeps_the_verified_archive_and_prefers_the_mirror(self) -> None:
         workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
         helper = SCRIPT.read_text(encoding="utf-8")
-        cache_step = workflow.partition(
-            "      - name: Restore trusted native prerequisite cache\n"
-        )[2].partition(
-            "      - name: Establish and verify native build prerequisites\n"
-        )[0]
-        identity_step = workflow.partition(
-            "      - name: Resolve exact phpmicro cache identity\n"
-        )[2].partition("      - name: Restore trusted phpmicro cache\n")[0]
-        cold_download_step = workflow.partition(
-            "      - name: Fetch PHP sources & extension deps on cold build\n"
-        )[2].partition(
-            "      - name: Build and bind phpmicro on cold build\n"
-        )[0]
+        download_step = workflow.partition(
+            "      - name: Fetch PHP sources & extension deps\n"
+        )[2].partition("      - name: Build phpmicro\n")[0]
 
-        self.assertIn("github.event_name != 'pull_request'", cache_step)
-        self.assertIn("github.repository == 'durable-workflow/cli'", cache_step)
-        self.assertIn("${{ env.MUSL_VERSION }}-${{ env.MUSL_SHA256 }}", cache_step)
-        self.assertNotIn("restore-keys:", cache_step)
-        self.assertIn("native_prerequisite_identity=", identity_step)
-        self.assertIn("native_prerequisite_script_sha256=", identity_step)
-        self.assertNotIn("rm -rf downloads", cold_download_step)
-        self.assertIn("rm -rf source buildroot", cold_download_step)
+        self.assertNotIn("actions/cache", workflow)
+        self.assertNotIn("rm -rf downloads", download_step)
+        self.assertIn("rm -rf source buildroot", download_step)
         self.assertLess(
             helper.index("https://distfiles.alpinelinux.org/distfiles/v3.21/"),
             helper.index("https://musl.libc.org/releases/"),

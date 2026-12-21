@@ -79,7 +79,7 @@ test('source policy and verifier digests bind the cache identity to the selected
   assert.notEqual(resolve().verifier_sha256, changed.verifier_sha256);
 });
 
-test('both native build paths verify the exact OpenSSL source before compilation and bind its cache policy', () => {
+test('both native build paths verify the exact OpenSSL source before compilation', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/release.yml'), 'utf8');
   const unix = workflow.split('\n  build-binary:')[1].split('\n  build-binary-windows:')[0];
   const windows = workflow.split('\n  build-binary-windows:')[1].split('\n  bundle-release:')[0];
@@ -87,8 +87,8 @@ test('both native build paths verify the exact OpenSSL source before compilation
     assert.match(job, /scripts\/ci\/standalone-dependencies\.json/);
     assert.match(job, /--custom-url="openssl:/);
     assert.match(job, /verify-download downloads > openssl-source-verification\.json/);
-    assert.ok(job.indexOf('verify-download downloads') < job.indexOf('Build and bind phpmicro on cold build'));
-    assert.match(job, /dependency_policy=\$/);
+    assert.ok(job.indexOf('verify-download downloads') < job.indexOf('- name: Build phpmicro'));
+    assert.match(job, /identity/);
     assert.match(job, /standalone-runtime-verification\.json/);
     assert.match(job, /\.dependencies\.json/);
   }
@@ -96,9 +96,9 @@ test('both native build paths verify the exact OpenSSL source before compilation
 
 test('all four public dependency inventories use the ordinary required-asset and attestation path', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/release.yml'), 'utf8');
-  const publication = workflow.split('\n  release:')[1];
+  const [assembly, publication] = workflow.split('\n  bundle-release:')[1].split('\n  release:');
   for (const target of ['linux-x86_64', 'linux-aarch64', 'macos-aarch64', 'windows-x86_64']) {
-    assert.ok(publication.includes(`dw-${target}.dependencies.json`), target);
+    assert.ok(assembly.includes(`dw-${target}.dependencies.json`), target);
   }
   assert.match(publication, /subject-path: dist\/\*/);
 });

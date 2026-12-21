@@ -1,0 +1,73 @@
+name: CLI 2.3.x Actions policy
+
+on:
+  push:
+    branches: ['2.3.x']
+  pull_request:
+    branches: ['2.3.x']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-2.3.x-action-policy-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  action-policy:
+    name: Central action policy preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check out central action policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: durable-workflow/.github
+          ref: 6dd945b01840525fbd1f05ce8cdf45a5e13b3c79
+          path: .central-action-policy
+          persist-credentials: false
+      - name: Verify the central policy checkout
+        env:
+          POLICY_CENTRAL_SHA: 6dd945b01840525fbd1f05ce8cdf45a5e13b3c79
+        run: |
+          set -euo pipefail
+          test "$(git -C .central-action-policy rev-parse HEAD)" = "$POLICY_CENTRAL_SHA"
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13.18"
+      - name: Bootstrap patched pip trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@75587fc33ff40c34f32ef777293dad56bb6f48c7 # clean-trust
+        with:
+          clients: pip,python
+      - name: Install the reviewed policy parser
+        run: >-
+          python -I -m pip --disable-pip-version-check install --require-hashes --no-deps
+          --only-binary=:all: -r .central-action-policy/qualification/requirements.lock
+      - name: Verify the policy runtime
+        run: >-
+          python -I -c 'import sys, yaml; assert sys.version_info[:3] == (3, 13, 18);
+          assert yaml.__version__ == "6.0.2"; print(sys.version.split()[0], yaml.__version__)'
+      - name: Validate the 2.3.x workflow policy
+        run: >-
+          python -I .central-action-policy/scripts/qualification_policy.py validate
+          --policy .central-action-policy/qualification/policy.json
+          --target cli-2.3.x
+          --workflow-directory .github/workflows
+
+  qualification:
+    name: CLI 2.3.x Actions policy
+    if: ${{ always() }}
+    needs: [action-policy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a successful policy validation
+        env:
+          ACTION_POLICY_RESULT: ${{ needs.action-policy.result }}
+        run: test "$ACTION_POLICY_RESULT" = success

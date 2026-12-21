@@ -174,13 +174,15 @@ the patch-stable response envelopes.
 
 ## Development
 
-`dw` is written in Rust. The crate is in [`rust/`](rust/README.md):
+`dw` is written in Rust:
 
 ```bash
-cd rust
 cargo build
 cargo test
 ```
+
+The [development guide](docs/development.md) covers the layout and how
+compatibility with 2.x scripts is tested.
 
 For security fixes to the earlier 2.3.x line, see
 [Maintaining 2.3.x](docs/maintaining-2.3.md).

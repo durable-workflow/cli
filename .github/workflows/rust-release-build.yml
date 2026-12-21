@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       version:
-        description: 'Release version; must equal rust/Cargo.toml'
+        description: 'Release version; must equal Cargo.toml'
         required: true
         type: string
       commit:
@@ -80,9 +80,9 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)"
+          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           if [ "$crate" != "$VERSION" ]; then
-            echo "::error::rust/Cargo.toml version $crate does not equal release version $VERSION"
+            echo "::error::Cargo.toml version $crate does not equal release version $VERSION"
             exit 1
           fi
 
@@ -140,7 +140,7 @@ jobs:
             flags="$flags -C target-feature=+crt-static"
           fi
           export RUSTFLAGS="$flags"
-          cargo build --release --locked --manifest-path rust/Cargo.toml --target "$TARGET"
+          cargo build --release --locked --target "$TARGET"
 
       - name: Stage and smoke test the binary
         env:
@@ -151,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          binary="rust/target/$TARGET/release/dw"
+          binary="target/$TARGET/release/dw"
           if [ "$RUNNER_OS" = "Windows" ]; then
             binary="$binary.exe"
           fi
@@ -212,10 +212,10 @@ jobs:
           set -euo pipefail
           inventory="dist/${ASSET%.exe}.dependencies.json"
           cargo metadata --format-version 1 --locked --filter-platform "$TARGET" \
-            --manifest-path rust/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
+            --manifest-path Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           node scripts/ci/rust-dependency-inventory.js \
             --metadata "$RUNNER_TEMP/cargo-metadata.json" \
-            --lock rust/Cargo.lock \
+            --lock Cargo.lock \
             --asset "$ASSET" \
             --target "$TARGET" \
             --version "$VERSION" \
@@ -249,13 +249,13 @@ jobs:
           path: candidate
 
       - name: Fetch the pinned 2.x reference CLI
-        run: rust/parity/fetch-reference.sh
+        run: parity/fetch-reference.sh
 
       - name: Compare the release binary with the 2.x CLI
         run: |
           set -euo pipefail
           chmod +x candidate/dw-linux-x86_64
-          python3 -I rust/parity/parity.py --candidate candidate/dw-linux-x86_64 --verbose
+          python3 -I parity/parity.py --candidate candidate/dw-linux-x86_64 --verbose
 
   assemble:
     name: Assemble release assets

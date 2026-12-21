@@ -10,8 +10,8 @@ on:
     paths:
       - '.github/workflows/published-command-keys.yml'
       - 'scripts/acceptance/command-keys/published_cohort.py'
-      - 'rust/src/error.rs'
-      - 'rust/src/commands/workflow_message.rs'
+      - 'src/error.rs'
+      - 'src/commands/workflow_message.rs'
   workflow_dispatch:
 
 permissions:
@@ -80,7 +80,6 @@ jobs:
           toolchain: 1.99.0
       - name: Build this checkout's CLI
         if: matrix.cli == 'source'
-        working-directory: rust
         run: |
           cargo build --locked
           cp target/debug/dw "$INPUTS/dw"

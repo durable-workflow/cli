@@ -1064,7 +1064,7 @@ echo $?  # 3 (NETWORK)
 ```
 
 Exit codes are defined in the `exit` module of
-[`rust/src/error.rs`](../rust/src/error.rs).
+[`src/error.rs`](../src/error.rs).
 
 ## JSON Output
 

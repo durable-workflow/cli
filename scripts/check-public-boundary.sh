@@ -75,7 +75,7 @@ dockerhub_ci_image='(^|[^A-Za-z0-9._/])((docker|index\.docker|registry-1\.docker
 dockerhub_ci_scope=(
   .github
   scripts
-  rust/parity
+  parity
   ':(glob)**/*compose*.yml'
   ':(glob)**/*compose*.yaml'
   ':(glob)**/Dockerfile*'

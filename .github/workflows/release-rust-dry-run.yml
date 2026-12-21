@@ -12,7 +12,13 @@ on:
       - '.github/workflows/release-rust.yml'
       - '.github/workflows/release-rust-dry-run.yml'
       - '.github/workflows/rust-release-build.yml'
-      - 'rust/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'build.rs'
+      - 'parity/**'
+      - 'schemas/**'
+      - 'src/**'
+      - 'tests/**'
       - 'docs/release-notes/**'
       - 'scripts/ci/check-native-server-pin.sh'
       - 'scripts/ci/smoke-native-dev.py'
@@ -45,7 +51,7 @@ jobs:
       - id: resolve
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Dry run of the Rust release build at $version"
 

@@ -167,7 +167,7 @@ fn info() -> Value {
 
 fn body() -> Value {
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/control-plane/workflow-list-parity.json"
+        "fixtures/control-plane/workflow-list-parity.json"
     ))
     .unwrap();
     let mut body = fixture["response_body"].clone();

@@ -4,10 +4,10 @@
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn read(path: &str) -> Value {
@@ -193,7 +193,7 @@ fn external_task_fixtures_are_the_ones_the_compatibility_checks_use() {
             "external-task-input-workflow-task.v1.json",
         ),
     ] {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/compat/fixtures");
+        let directory = root().join("src/compat/fixtures");
         assert_eq!(
             fs::read(
                 root()

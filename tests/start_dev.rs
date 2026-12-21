@@ -1283,7 +1283,7 @@ fn shell_words(line: &str) -> Vec<String> {
 
 /// The `dw` examples of the first bash block under `heading`.
 fn reference_examples(heading: &str) -> Vec<Example> {
-    let reference = include_str!("../../docs/cli-reference.md");
+    let reference = include_str!("../docs/cli-reference.md");
     let section = reference
         .split_once(&format!("\n{heading}\n"))
         .unwrap_or_else(|| panic!("{heading} is not in the CLI reference"))

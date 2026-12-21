@@ -12,10 +12,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 
-const FIXTURES: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../tests/fixtures/control-plane"
-);
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/control-plane");
 
 /// The JSON a worker-protocol command sends is also carried as an Avro
 /// envelope (cli#194). These fields hold it; the fixtures predate it.

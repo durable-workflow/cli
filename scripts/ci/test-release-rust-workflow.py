@@ -95,7 +95,7 @@ PROJECT_CODE = re.compile(
     r"(?:^|[\s;&|(`$])(?:"
     r"(?:python[0-9.]*|pip[0-9.]*|node|npm|npx|php|composer|cargo|rustc|rustup|make|"
     r"bash|sh|pwsh|ruby|perl|go|java|deno|bun|source|\.)(?=\s|$)"
-    r"|\./|\.\./|scripts/|rust/|release-control/"
+    r"|\./|\.\./|scripts/|parity/|release-control/"
     r")",
     re.MULTILINE,
 )
@@ -632,7 +632,7 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
                 self.assertIn(claim, notes, path.name)
 
     def test_the_crate_version_has_its_notes(self):
-        crate = re.search(r'^version = "([^"]+)"', (ROOT / "rust/Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
+        crate = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
         core = crate.split("-")[0]
         if crate != core and not crate.endswith("-dev"):
             self.assertTrue((ROOT / f"docs/release-notes/{crate}.md").is_file(), crate)

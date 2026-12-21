@@ -6,6 +6,8 @@
 
 const {execFileSync} = require('node:child_process');
 
+const byText = (left, right) => left.localeCompare(right);
+
 const BRANCH = '2.3.x';
 const TITLE = `Vulnerable Composer dependencies on ${BRANCH}`;
 
@@ -14,13 +16,13 @@ function lockedPackages(lock) {
   if (packages.length === 0) {
     throw new Error('composer.lock names no packages');
   }
-  return packages.map(({name, version}) => `${name}@${version.replace(/^v/, '')}`).sort();
+  return packages.map(({name, version}) => `${name}@${version.replace(/^v/, '')}`).sort(byText);
 }
 
 function report(advisories, commit) {
   const lines = advisories
     .map(({ghsa_id: id, severity, summary, html_url: url}) => `- [${id}](${url}) (${severity}): ${summary}`)
-    .sort();
+    .sort(byText);
   return [
     `GitHub's advisory database lists these for the versions in \`composer.lock\` on [\`${BRANCH}\`](https://github.com/durable-workflow/cli/tree/${BRANCH}) at ${commit}:`,
     '',
@@ -56,18 +58,18 @@ function check(gh, repository) {
     .find(issue => issue.title === TITLE);
   if (!open) {
     const created = api('--method', 'POST', `repos/${repository}/issues`, '-f', `title=${TITLE}`, '-f', `body=${body}`);
-    return {packages: packages.length, advisories: [...advisories.keys()].sort(), issue: created.number};
+    return {packages: packages.length, advisories: [...advisories.keys()].sort(byText), issue: created.number};
   }
   if (open.body !== body) {
     api('--method', 'PATCH', `repos/${repository}/issues/${open.number}`, '-f', `body=${body}`);
   }
-  return {packages: packages.length, advisories: [...advisories.keys()].sort(), issue: open.number};
+  return {packages: packages.length, advisories: [...advisories.keys()].sort(byText), issue: open.number};
 }
 
 module.exports = {check, lockedPackages, TITLE};
 
 if (require.main === module) {
-  const gh = args => execFileSync('gh', args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+  const gh = args => execFileSync('/usr/bin/gh', args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
   const result = check(gh, process.env.GITHUB_REPOSITORY);
   if (result.advisories.length === 0) {
     console.log(`No advisories for the ${result.packages} packages locked on ${BRANCH}.`);

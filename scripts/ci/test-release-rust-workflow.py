@@ -9,7 +9,7 @@
   built or run, and it is read-only.
 - release-rust-dry-run.yml runs that build for pull requests with no secrets,
   environment or write permission.
-- release.yml and release-rust.yml split versions at the same gate.
+- Versions before 2.5.0 are refused; the 2.3.x branch releases them.
 """
 
 from pathlib import Path
@@ -29,7 +29,6 @@ RUST = ROOT / ".github/workflows/release-rust.yml"
 BUILD = ROOT / ".github/workflows/rust-release-build.yml"
 DRY_RUN = ROOT / ".github/workflows/release-rust-dry-run.yml"
 LOCAL_BUILD = "./.github/workflows/rust-release-build.yml"
-PHP = ROOT / ".github/workflows/release.yml"
 VERSION_SCRIPT = ROOT / "scripts/ci/release-version.js"
 
 PINNED = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
@@ -37,6 +36,8 @@ CHECKOUT = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"
 ATTEST = "actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373"
 VALIDATOR_STEP = "Validate the exact producer artifact before use"
+# The validator script the organization cleared for privileged handoffs.
+CLEARED_VALIDATOR_SHA256 = "ce06e15b0e2592c8deb55ae4f410e020afb89a6d675d140b0c5b9b4280bf9eaa"
 INSTALLERS = [ROOT / "scripts/install.sh", ROOT / "scripts/install.ps1", ROOT / "scripts/verify-release.sh"]
 # The exact signer identity, anchored at both ends, for durable-workflow/cli.
 SIGNER_REGEX = (
@@ -236,10 +237,8 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         self.assertTrue(download["with"]["path"].startswith("isolated-"))
 
     def test_publish_validator_matches_the_cleared_release_validator(self):
-        php = yaml.safe_load(PHP.read_text(encoding="utf-8"))
-        [cleared] = [s for s in php["jobs"]["release"]["steps"] if s.get("name") == VALIDATOR_STEP]
         [validator] = [s for s in self.steps("publish") if s.get("name") == VALIDATOR_STEP]
-        self.assertEqual(cleared["run"], validator["run"])
+        self.assertEqual(CLEARED_VALIDATOR_SHA256, hashlib.sha256(validator["run"].encode()).hexdigest())
         self.assertEqual(2, [s.get("name") for s in self.steps("publish")].index(VALIDATOR_STEP))
 
     def test_publish_runs_no_repository_code(self):
@@ -396,26 +395,22 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         self.assertEqual(["false", "true"], metadata("v2.5.0", "2.5.0"))
         self.assertEqual(["false", "true"], metadata("2.5.0", "v2.5.0"))
         for path, needle in (
-            (PHP, 'metadata "$tag" "$current_latest"'),
             (RUST, 'metadata "$tag" "$current_latest"'),
-            (ROOT / "scripts/ci/reconcile-release-metadata.sh", 'metadata "$tag" "$current_latest"'),
         ):
             text = path.read_text(encoding="utf-8")
             self.assertIn(needle, text, path.name)
             self.assertIn("releases/latest", text, path.name)
 
-    def test_php_release_attaches_every_asset_at_creation(self):
+    def test_the_release_attaches_every_asset_at_creation(self):
         # Immutable releases refuse uploads after publication; gh drafts the
         # release while uploading, then publishes it.
-        text = PHP.read_text(encoding="utf-8")
-        php = yaml.safe_load(text)
-        self.assertNotIn("softprops/action-gh-release", text)
-        [create] = [s for s in php["jobs"]["release"]["steps"] if s.get("name") == "Create GitHub Release"]
+        self.assertNotIn("softprops/action-gh-release", RUST.read_text(encoding="utf-8"))
+        [create] = [s for s in self.steps("publish") if s.get("name") == "Create GitHub Release"]
         self.assertNotIn("uses", create)
-        self.assertIn('gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*', create["run"])
+        self.assertIn('gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" release/assets/*', create["run"])
         self.assertIn("--verify-tag", create["run"])
         self.assertNotIn("--draft", create["run"])
-        for document in (php, self.workflow, self.build, self.dry_run):
+        for document in (self.workflow, self.build, self.dry_run):
             for job in document["jobs"].values():
                 for step in job.get("steps", []):
                     self.assertNotRegex(json_text(step), ASSET_MUTATION, step.get("name"))
@@ -496,38 +491,30 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
     def test_latest_recheck_never_takes_the_marker_on_doubt(self):
         self.assert_latest_recheck(None)
 
-    def test_php_latest_recheck_never_takes_the_marker_on_doubt(self):
-        php = yaml.safe_load(PHP.read_text(encoding="utf-8"))
-        self.assert_latest_recheck(php["jobs"]["release"]["steps"])
-
     def test_latest_marker_is_rechecked_at_publication(self):
-        php = yaml.safe_load(PHP.read_text(encoding="utf-8"))
-        [php_create] = [s for s in php["jobs"]["release"]["steps"] if s.get("name") == "Create GitHub Release"]
-        [rust_create] = [s for s in self.steps("publish") if s.get("name") == "Create GitHub Release"]
-        for step, outputs in ((php_create, "resolve-release"), (rust_create, "resolve")):
-            self.assertEqual(f"${{{{ needs.{outputs}.outputs.observed_latest }}}}", step["env"]["OBSERVED_LATEST"])
-            self.assertEqual(f"${{{{ needs.{outputs}.outputs.recheck_latest }}}}", step["env"]["RECHECK_LATEST"])
-            self.assertIn('elif [ "$latest_now" != "$OBSERVED_LATEST" ]; then', step["run"])
-            self.assertIn("MAKE_LATEST=false", step["run"])
+        [create] = [s for s in self.steps("publish") if s.get("name") == "Create GitHub Release"]
+        self.assertEqual("${{ needs.resolve.outputs.observed_latest }}", create["env"]["OBSERVED_LATEST"])
+        self.assertEqual("${{ needs.resolve.outputs.recheck_latest }}", create["env"]["RECHECK_LATEST"])
+        self.assertIn('elif [ "$latest_now" != "$OBSERVED_LATEST" ]; then', create["run"])
+        self.assertIn("MAKE_LATEST=false", create["run"])
         self.assertIn('echo "observed_latest=$current_latest"', self.steps("resolve")[1]["run"])
-        self.assertIn('echo "observed_latest=${current_latest:-}" >> "$GITHUB_OUTPUT"', php["jobs"]["resolve-release"]["steps"][1]["run"])
 
     # Version gates.
 
-    def test_rust_workflow_refuses_php_versions(self):
-        resolve = self.steps("resolve")[1]["run"]
-        self.assertIn('implementation="$(node scripts/ci/release-version.js implementation "$tag")"', resolve)
-        self.assertIn('if [ "$implementation" != "rust" ]; then', resolve)
-
-    def test_php_workflow_refuses_rust_versions(self):
-        php = yaml.safe_load(PHP.read_text(encoding="utf-8"))
-        resolve = php["jobs"]["resolve-release"]["steps"][1]["run"]
-        self.assertIn('implementation="$(node scripts/ci/release-version.js implementation "$tag")"', resolve)
-        self.assertIn('if [ "$implementation" != "php" ]; then', resolve)
-        self.assertIn(
-            "needs.resolve-release.outputs.implementation == 'php'",
-            compact(php["jobs"]["release-preflight"]["if"]),
-        )
+    def test_versions_before_2_5_0_are_refused(self):
+        # A 2.3.x tag on main must fail loudly: only the 2.3.x branch can
+        # build it, and no other workflow here would pick it up.
+        run = self.steps("resolve")[1]["run"]
+        for event, tag in (("push", "2.3.10"), ("push", "v2.4.0-rc.1"), ("workflow_dispatch", "2.3.10")):
+            with tempfile.TemporaryDirectory(prefix="cli-resolve-") as directory:
+                output = Path(directory) / "output"
+                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF_NAME=tag, DISPATCH_TAG=tag,
+                           DISPATCH_COMMIT="a" * 40, EVENT_SHA="b" * 40, CONTROL_REF="refs/heads/main",
+                           GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(output))
+                result = subprocess.run(["bash", "-c", run], cwd=ROOT, env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(1, result.returncode, (event, tag))
+                self.assertIn("2.3.x branch", result.stdout)
+                self.assertFalse(output.exists(), (event, tag))
 
     def test_gate_splits_at_2_5_0(self):
         cases = {
@@ -578,11 +565,10 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         self.assertEqual(rust, assembled)  # it also writes SHA256SUMS
         self.assertEqual({a for a in rust if a.startswith("dw-") and not a.endswith(".json")}, built)
 
-        # The PHP release's set, as release.yml and the public-asset checker use it.
-        php = js("REQUIRED_ASSETS")
+        # The public-asset checker's default list.
         checker = (ROOT / "scripts/verify-public-release-assets.sh").read_text(encoding="utf-8")
-        defaults = checker[checker.index('if [ "$#" -eq 0 ]; then'):checker.index("fi", checker.index('if [ "$#" -eq 0 ]; then'))]
-        self.assertEqual(php, names(defaults) | ({"dw.phar"} if "dw.phar" in defaults else set()))
+        start = checker.index('if [ "$#" -eq 0 ]; then')
+        self.assertEqual(rust, names(checker[start:checker.index("\nfi", start)]))
 
     def test_every_asset_list_names_the_same_platforms(self):
         platforms = {"dw-linux-x86_64", "dw-linux-aarch64", "dw-macos-aarch64", "dw-macos-x86_64", "dw-windows-x86_64.exe"}

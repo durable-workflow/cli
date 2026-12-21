@@ -289,80 +289,16 @@ mandatory for every download.
 There is no background update poll. The CLI never upgrades itself
 without an explicit `dw upgrade` invocation.
 
-## Reproducible release builds
+## Release builds
 
-This section describes the 2.3.x PHAR line. The 2.5.0+ native binaries are
-built by `release-rust.yml` from the tagged source with `cargo build
---release --locked`, path prefixes remapped, and every asset attested; each
+`release-rust.yml` builds the binaries from the tagged source with `cargo build
+--release --locked` and remapped path prefixes, and attests every asset. Each
 binary's `.dependencies.json` lists the exact Rust packages it links.
 
-**Decision: in scope. The build is bit-reproducible from the same source
-tree, and a verifier ships in the repo so anyone can confirm it.**
-
-### Contract
-
-> Given the same git tag, the same toolchain versions pinned in
-> `.github/workflows/release.yml`, and the same `SOURCE_DATE_EPOCH`
-> recorded in the release notes, the published `dw.phar` is bit-identical
-> to a locally rebuilt `dw.phar` from the same source.
-
-The native binaries (`dw-linux-*`, `dw-macos-aarch64`,
-`dw-windows-x86_64.exe`) embed the PHAR into a `static-php-cli`-built
-`phpmicro` SAPI. The PHAR layer is reproducible by the contract above;
-the SAPI layer reproduces given the same `static-php-cli` snapshot and
-host toolchain, but pinning every host compiler to a deterministic point
-is platform-specific work and is not required for the PHAR-level proof.
-
-### How it works
-
-- `scripts/generate-build-info.php` derives `BUILD_DATE` from
-  `SOURCE_DATE_EPOCH` when set, and from `DW_CLI_BUILD_DATE` first when
-  the caller wants an explicit override.
-- `scripts/build.sh` defaults `SOURCE_DATE_EPOCH` to the timestamp of the
-  `HEAD` commit when the caller does not export one. It also normalizes
-  the mtime on every input that ends up inside the PHAR so the archive
-  entry headers do not vary across builds.
-- Box reads `SOURCE_DATE_EPOCH` directly when stamping the gzip layer,
-  so both the entry table and the compression frame are deterministic.
-
-The build script binds Box 4.6.6 to its reviewed release-asset size and
-SHA256 before using either a downloaded or cached copy. Acquisition follows
-only HTTPS redirects within the GitHub release-asset host set. An unknown
-`BOX_VERSION` or changed cache fails the build; updating the tool requires
-reviewing its new artifact identity. This check does not replace qualification
-of the PHP runtime used to execute Box.
-
-### How to verify locally
-
-```bash
-git checkout <tag>
-make phar                              # one-shot baseline build
-scripts/verify-reproducible-build.sh   # builds twice, asserts SHA256 match
-```
-
-`scripts/verify-reproducible-build.sh` runs `scripts/build.sh phar`
-twice from a clean state and fails if the resulting `dw.phar` is not
-byte-identical between runs. CI runs the same check on every push so any
-toolchain regression that breaks reproducibility is caught before it
-reaches a tag.
-
-### Cross-checking against a published release
-
-```bash
-# 1. Fetch the published artifact and its checksum manifest.
-gh release download <tag> --repo durable-workflow/cli --dir release/ --pattern 'dw.phar' --pattern 'SHA256SUMS'
-
-# 2. Build locally from the matching tag with the recorded epoch.
-git checkout <tag>
-SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) make phar
-
-# 3. Compare bytes.
-sha256sum release/dw.phar build/dw.phar
-diff <(sort release/SHA256SUMS) <(cd build && sha256sum dw.phar | sort)
-```
-
-If the local sha256 does not match the published one, that is a
-reproducibility regression — please open a release-blocking issue.
+`dw.phar` is published only by the 2.3.x line. Its build is bit-reproducible
+from the tagged source; see the
+[2.3.x distribution guide](https://github.com/durable-workflow/cli/blob/2.3.x/docs/distribution.md#reproducible-release-builds)
+to verify one.
 
 ## Homebrew install path
 
@@ -450,4 +386,4 @@ Before promoting `dw` into a production runbook:
   train and retained the established distribution and verification policy.
 - 0.1.x — Initial distribution policy. Signing/notarization out of scope,
   telemetry permanently out of scope, reproducible-build contract
-  established with `verify-reproducible-build.sh`.
+  established for `dw.phar`.

@@ -8,11 +8,11 @@ const test = require('node:test');
 
 const repository = path.resolve(__dirname, '../..');
 const resolver = path.join(__dirname, 'release-version.js');
-const workflowPath = path.join(repository, '.github/workflows/release.yml');
+const workflowPath = path.join(repository, '.github/workflows/release-rust.yml');
 const {releaseImplementation, releaseMetadata} = require('./release-version');
 
-function workflowShell(marker, sourcePath = workflowPath) {
-  const source = fs.readFileSync(sourcePath, 'utf8').split(marker)[1];
+function workflowShell(marker) {
+  const source = fs.readFileSync(workflowPath, 'utf8').split(marker)[1];
   const lines = source.split('\n        run: |\n')[1].split('\n');
   const shell = [];
   for (const line of lines) {
@@ -41,16 +41,12 @@ const latestCases = [
   ['invalid build metadata', [0, '2.3.6'], [0, '2.3.6+build..1'], true, false, 2],
 ];
 
-for (const pipeline of [
-  {name: 'PHP', file: 'release.yml', tag: '2.3.7', previous: '2.3.6', newer: '2.5.0'},
-  {name: 'Rust', file: 'release-rust.yml', tag: '2.5.0', previous: '2.4.9', newer: '2.6.0'},
-]) {
+const pipeline = {tag: '2.5.0', previous: '2.4.9', newer: '2.6.0'};
 for (const [label, firstVector, secondVector, initial, final, count] of latestCases) {
   const mapTag = tag => tag.replaceAll('2.3.6', pipeline.previous).replaceAll('2.5.0', pipeline.newer);
   const first = [firstVector[0], mapTag(firstVector[1])];
   const second = [secondVector[0], mapTag(secondVector[1])];
-  const sourcePath = path.join(repository, '.github/workflows', pipeline.file);
-  test(`latest observations fail closed: ${pipeline.name} ${label}`, () => {
+  test(`latest observations fail closed: ${label}`, () => {
     const os = require('node:os');
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-latest-observations-'));
     try {
@@ -58,12 +54,8 @@ for (const [label, firstVector, secondVector, initial, final, count] of latestCa
       const calls = path.join(directory, 'calls');
       const counter = path.join(directory, 'counter');
       fs.writeFileSync(counter, '0\n');
-      for (const prefix of ['scripts/ci', 'release-control/scripts/ci']) {
-        fs.mkdirSync(path.join(directory, prefix), {recursive: true});
-        fs.copyFileSync(resolver, path.join(directory, prefix, 'release-version.js'));
-      }
-      fs.mkdirSync(path.join(directory, 'dist'));
-      fs.writeFileSync(path.join(directory, 'dist/synthetic'), 'fixture only\n');
+      fs.mkdirSync(path.join(directory, 'scripts/ci'), {recursive: true});
+      fs.copyFileSync(resolver, path.join(directory, 'scripts/ci/release-version.js'));
       fs.symlinkSync(process.execPath, path.join(directory, 'node'));
       fs.writeFileSync(path.join(directory, 'gh'), `#!/bin/sh
 set -eu
@@ -83,11 +75,11 @@ else exit 99; fi
         FIRST_STATUS: String(first[0]), FIRST_TAG: first[1],
         SECOND_STATUS: String(second[0]), SECOND_TAG: second[1],
         GITHUB_REPOSITORY: 'durable-workflow/cli', GITHUB_OUTPUT: output,
-        GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_OPERATION: 'release',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
         DISPATCH_TAG: pipeline.tag, DISPATCH_COMMIT: 'a'.repeat(40), EVENT_SHA: 'b'.repeat(40),
-        CONTROL_REF: 'refs/heads/main', CONTROL_COMMIT: 'b'.repeat(40),
+        CONTROL_REF: 'refs/heads/main',
       };
-      execFileSync('/bin/bash', ['-c', workflowShell('- id: resolve\n', sourcePath)], {
+      execFileSync('/bin/bash', ['-c', workflowShell('- id: resolve\n')], {
         cwd: directory, env, timeout: 10000, stdio: 'pipe',
       });
       const entries = fs.readFileSync(output, 'utf8').trim().split('\n').map(line => {
@@ -102,11 +94,9 @@ else exit 99; fi
       const verified = first[0] === 0 && ['2.3.6', '2.5.0', 'v2.3.6+build.01'].includes(firstVector[1]);
       assert.equal(resolved.observed_latest, verified ? first[1] : '');
 
-      // The privileged step must use the workflow's policy authority, never
-      // the package checkout's helper (the two authorities can differ).
-      fs.writeFileSync(path.join(directory, 'scripts/ci/release-version.js'), 'process.exit(99);\n');
-      if (pipeline.name === 'Rust') fs.rmSync(path.join(directory, 'release-control'), {recursive: true});
-      execFileSync('/bin/bash', ['-c', workflowShell('- name: Create GitHub Release\n', sourcePath)], {
+      // The privileged step runs no repository code, not even the resolver.
+      fs.rmSync(path.join(directory, 'scripts'), {recursive: true});
+      execFileSync('/bin/bash', ['-c', workflowShell('- name: Create GitHub Release\n')], {
         cwd: directory,
         env: {...env, RELEASE_TAG: resolved.tag, PRERELEASE: resolved.prerelease,
           MAKE_LATEST: resolved.make_latest, RECHECK_LATEST: resolved.recheck_latest || resolved.make_latest,
@@ -122,9 +112,8 @@ else exit 99; fi
     }
   });
 }
-}
 
-test('the maintenance release stays on PHP while the Rust version boundary is preserved', () => {
+test('2.3.x and 2.4.x stay with the maintenance branch; 2.5.0 and later release here', () => {
   for (const [version, implementation] of [
     ['2.3.7', 'php'], ['2.4.99', 'php'], ['2.5.0-rc.1', 'rust'],
     ['2.5.0', 'rust'], ['2.10.0', 'rust'], ['3.0.0', 'rust'],
@@ -139,68 +128,6 @@ test('maintenance metadata preserves a newer latest release and prerelease state
   assert.deepEqual(releaseMetadata('2.3.7', '2.3.6'), {prerelease: false, makeLatest: true});
   assert.deepEqual(releaseMetadata('2.3.7-rc.1', '2.3.6'), {prerelease: true, makeLatest: false});
   assert.deepEqual(releaseMetadata('2.10.0', '2.9.0'), {prerelease: false, makeLatest: true});
-});
-
-test('the actual publication step drops latest when the observed channel changes', () => {
-  const os = require('node:os');
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const step = workflow.slice(workflow.indexOf('- name: Create GitHub Release'));
-  const lines = step.split('\n        run: |\n')[1].split('\n');
-  const shell = [];
-  for (const line of lines) {
-    if (line.trim() && !line.startsWith('          ')) break;
-    shell.push(line.slice(10));
-  }
-  assert.ok(shell.some(line => line.includes('gh release create')));
-  for (const [latest, observed, status, expected] of [
-    ['2.3.6', '2.3.6', '0', 'true'], ['2.5.0', '2.3.6', '0', 'false'],
-    ['2.3.6', '2.3.6', '1', 'false'], ['', '', '1', 'false'],
-    ['null', 'null', '0', 'false'], ['', '', '0', 'false'],
-  ]) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-maintenance-control-'));
-    try {
-      const calls = path.join(directory, 'calls');
-      fs.mkdirSync(path.join(directory, 'dist'));
-      fs.writeFileSync(path.join(directory, 'dist', 'synthetic'), 'fixture only\n');
-      fs.mkdirSync(path.join(directory, 'release-control/scripts/ci'), {recursive: true});
-      fs.copyFileSync(resolver, path.join(directory, 'release-control/scripts/ci/release-version.js'));
-      fs.symlinkSync(process.execPath, path.join(directory, 'node'));
-      fs.writeFileSync(path.join(directory, 'gh'), `#!/bin/sh
-set -eu
-if [ "$1" = api ]; then printf '%s\\n' "$FAKE_LATEST"; exit "$FAKE_STATUS";
-elif [ "$1" = release ] && [ "$2" = create ]; then printf '%s\\n' "$@" > "$FAKE_CALLS";
-else exit 99; fi
-`, {mode: 0o700});
-      execFileSync('/bin/bash', ['-c', shell.join('\n')], {
-        cwd: directory,
-        env: {
-          PATH: `${directory}:/usr/bin:/bin`,
-          FAKE_LATEST: latest, FAKE_STATUS: status, FAKE_CALLS: calls,
-          GITHUB_REPOSITORY: 'durable-workflow/cli',
-          RELEASE_TAG: '2.3.7', PRERELEASE: 'false', MAKE_LATEST: 'true', RECHECK_LATEST: 'true', OBSERVED_LATEST: observed,
-        },
-        timeout: 10000,
-        stdio: 'pipe',
-      });
-      assert.ok(fs.readFileSync(calls, 'utf8').split('\n').includes(`--latest=${expected}`));
-    } finally {
-      fs.rmSync(directory, {force: true, recursive: true});
-    }
-  }
-});
-
-test('native launcher qualification reuses the guarded PHAR dependency artifact', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const phar = workflow.slice(workflow.indexOf('\n  build-phar:'), workflow.indexOf('\n  build-binary:'));
-  const native = workflow.split('\n  build-binary:')[1].split(/\n {2}(?=\S)/)[0];
-
-  assert.match(phar, /launcher-vendor-id: \$\{\{ steps\.launcher_vendor\.outputs\.artifact-id \}\}/);
-  assert.match(phar, /ref: \$\{\{ github\.sha \}\}\n\s+persist-credentials: false/);
-  assert.match(phar, /id: package\n\s+env:\n\s+RELEASE_SOURCE_COMMIT: \$\{\{ needs\.resolve-release\.outputs\.commit \}\}/);
-  assert.match(phar, /id: launcher_vendor[\s\S]*?name: launcher-vendor\n\s+path: \$\{\{ steps\.package\.outputs\.directory \}\}\/vendor\//);
-  assert.match(workflow, /artifact-ids: \$\{\{ needs\.build-phar\.outputs\.launcher-vendor-id \}\}\n\s+path: vendor\n\s+digest-mismatch: error/);
-  assert.match(native, /needs: \[resolve-release, release-preflight, build-phar\]/);
-  assert.doesNotMatch(native, /composer install/);
 });
 
 function resolveMetadata(tag) {
@@ -232,125 +159,4 @@ test('a stable tag remains eligible for the normal stable release state', () => 
     prerelease: 'false',
     makeLatest: 'true',
   });
-});
-
-test('the release action consumes metadata from the resolved tag', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-
-  assert.match(workflow, /prerelease: \$\{\{ steps\.resolve\.outputs\.prerelease \}\}/);
-  assert.match(workflow, /make_latest: \$\{\{ steps\.resolve\.outputs\.make_latest \}\}/);
-  assert.match(
-    workflow,
-    /release_metadata="\$\(node scripts\/ci\/release-version\.js metadata "\$tag" "\$current_latest"\)"/,
-  );
-  assert.match(workflow, /read -r prerelease make_latest <<< "\$release_metadata"/);
-  assert.match(workflow, /echo "prerelease=\$prerelease" >> "\$GITHUB_OUTPUT"/);
-  assert.match(workflow, /echo "make_latest=\$make_latest" >> "\$GITHUB_OUTPUT"/);
-
-  const releaseAction = workflow.slice(
-    workflow.indexOf('- name: Create GitHub Release'),
-    workflow.indexOf('- name: Verify public release downloads'),
-  );
-  assert.match(releaseAction, /PRERELEASE: \$\{\{ needs\.resolve-release\.outputs\.prerelease \}\}/);
-  assert.match(releaseAction, /MAKE_LATEST: \$\{\{ needs\.resolve-release\.outputs\.make_latest \}\}/);
-  assert.match(releaseAction, /--notes-file release-notes\.md --generate-notes "--latest=\$MAKE_LATEST"/);
-  assert.match(releaseAction, /flags\+=\(--prerelease\)/);
-  assert.match(releaseAction, /gh release create "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY" "\$\{flags\[@\]\}" dist\/\*/);
-  assert.doesNotMatch(workflow, /softprops\/action-gh-release/);
-});
-
-test('metadata reconciliation can only write from the main branch', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const jobStart = workflow.indexOf('  reconcile-existing-release-metadata:');
-  const jobEnd = workflow.indexOf('\n  build-phar:', jobStart);
-
-  assert.notEqual(jobStart, -1);
-  assert.notEqual(jobEnd, -1);
-
-  const reconciliationJob = workflow.slice(jobStart, jobEnd);
-  assert.match(
-    reconciliationJob,
-    /if: >-\n\s+github\.ref == 'refs\/heads\/main' &&/,
-  );
-  assert.match(reconciliationJob, /permissions:\n\s+contents: write/);
-});
-
-test('upgrade channel verification uses the executable installed from the public release', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const verificationStart = workflow.indexOf('- name: Verify public release downloads');
-  const verificationEnd = workflow.indexOf(
-    '- name: Upload release evidence',
-    verificationStart,
-  );
-
-  assert.notEqual(verificationStart, -1);
-  assert.notEqual(verificationEnd, -1);
-
-  const verification = workflow.slice(verificationStart, verificationEnd);
-  assert.match(
-    verification,
-    /export PATH="\$install_dir:\$default_install_dir:\$PATH"/,
-  );
-  assert.match(
-    verification,
-    /DURABLE_WORKFLOW_INSTALL_DIR="\$default_install_dir" \\\n+\s+DURABLE_WORKFLOW_RELEASE_BASE_URL=.* \\\n+\s+DURABLE_WORKFLOW_BIN_NAME=dw-channel-check sh scripts\/install\.sh/,
-  );
-  assert.match(
-    verification,
-    /upgrade_dry_run_evidence="\$\("\$install_dir\/dw-release-check" upgrade --dry-run --output=json\)"/,
-  );
-  assert.match(
-    verification,
-    /upgrade_apply_evidence="\$\("\$install_dir\/dw-release-check" upgrade --output=json\)"/,
-  );
-  assert.match(
-    verification,
-    /verify-cli-upgrade-result\.js \\\n+\s+--mode dry-run --release-version "\$tag" --channel-version "\$channel_version"/,
-  );
-  assert.match(
-    verification,
-    /verify-cli-upgrade-result\.js \\\n+\s+--mode apply --release-version "\$tag" --channel-version "\$channel_version"/,
-  );
-  assert.doesNotMatch(verification, /dist\/dw-linux-x86_64 upgrade/);
-});
-
-function workflowJob(workflow, name) {
-  const start = workflow.indexOf(`\n  ${name}:\n`);
-  assert.notEqual(start, -1, `missing job ${name}`);
-  const rest = workflow.slice(start + 1);
-  const next = rest.slice(1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
-  return next === -1 ? rest : rest.slice(0, next + 1);
-}
-
-test('the publishing job never runs installers or the published dw', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const publish = workflowJob(workflow, 'release');
-
-  // GitHub keeps every secret a job can use in memory and any step in an
-  // id-token job can mint tokens, so code from the release runs elsewhere.
-  assert.match(publish, /contents: write/);
-  assert.match(publish, /id-token: write/);
-  assert.doesNotMatch(publish, /Verify public release downloads/);
-  // Syntax checks (sh -n) and copies of the installer are fine; running it is not.
-  assert.doesNotMatch(publish, /sh "\$installer"|\bsh scripts\/install\.sh|DURABLE_WORKFLOW_BIN_NAME=/);
-  assert.doesNotMatch(publish, /dw-release-check|dw-channel-check|upgrade --/);
-});
-
-test('public release verification runs read-only after publication', () => {
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
-  const verify = workflowJob(workflow, 'verify-release');
-
-  assert.match(verify, /needs: \[resolve-release, release\]/);
-  assert.match(verify, /needs\.release\.result == 'success'/);
-  assert.match(verify, /permissions:\n\s+contents: read\n/);
-  assert.doesNotMatch(verify, /contents: write|id-token|attestations|environment:|secrets\./);
-  // Verification code comes from the workflow's own commit, not a job output.
-  assert.match(verify, /ref: \$\{\{ github\.sha \}\}/);
-  assert.doesNotMatch(verify, /ref: \$\{\{ needs\./);
-  assert.match(verify, /VERIFIED_SOURCE_SHA: \$\{\{ needs\.resolve-release\.outputs\.commit \}\}/);
-  assert.match(verify, /release_commit="\$VERIFIED_SOURCE_SHA"/);
-  assert.match(verify, /persist-credentials: false/);
-  assert.match(verify, /- name: Verify public release downloads/);
-  assert.match(verify, /dw-release-check" upgrade --output=json/);
-  assert.match(verify, /name: release-evidence/);
 });

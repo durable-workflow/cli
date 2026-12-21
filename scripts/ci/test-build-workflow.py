@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep PHP support coverage and the required build gate intact."""
+"""Keep the required build gate intact."""
 
 import os
 from pathlib import Path
@@ -18,12 +18,12 @@ class BuildWorkflowTest(unittest.TestCase):
         self.jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
         self.gate = self.jobs['target-branch-qualification']
 
-    def test_all_supported_php_versions_still_run_once(self):
-        versions = self.jobs['test']['strategy']['matrix']['php']
-        self.assertCountEqual(['8.2', '8.3', '8.4', '8.5'], versions)
-
-    def test_container_cells_require_accepted_policy_before_execution(self):
-        self.assertIn('action-policy', self.jobs['test']['needs'])
+    def test_the_rust_job_compares_every_parity_case(self):
+        run = '\n'.join(step.get('run', '') for step in self.jobs['rust']['steps'])
+        self.assertIn('python3 parity/parity.py --verbose', run)
+        self.assertIn('parity.py --server-cases-only',
+                      '\n'.join(step.get('run', '') for step in self.jobs['rust-live-parity']['steps']))
+        self.assertNotIn('--ignored', run)
 
     def test_required_gate_includes_every_job(self):
         self.assertEqual(set(self.jobs) - {'target-branch-qualification'}, set(self.gate['needs']))

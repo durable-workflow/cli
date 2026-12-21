@@ -232,12 +232,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "needs DW_COMPAT_PHP_VECTORS from the PHP vector generator"]
     fn workflow_read_response_matches_php() {
-        let path = std::env::var("DW_COMPAT_PHP_VECTORS").expect("DW_COMPAT_PHP_VECTORS");
-        let vectors: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let vectors = compat::php_vectors();
         let cases = vectors["workflow_list_response"].as_array().unwrap();
-        assert!(cases.len() >= 500);
+        assert_eq!(cases.len(), 556);
         for case in cases {
             let actual = normalize(
                 case["body"].clone(),

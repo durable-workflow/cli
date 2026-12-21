@@ -55,8 +55,9 @@ suite.
 | `skew_refusal_matrix_contract` | `durable-workflow.github.io/static/platform-conformance/skew-refusal-matrix-scenarios.json` (served at `/platform-conformance/skew-refusal-matrix-scenarios.json`) | stable, suite version `27`, manifest version `1` |
 | `principal_attribution_contract` | `durable-workflow.github.io/static/platform-conformance/principal-attribution-scenarios.json` (served at `/platform-conformance/principal-attribution-scenarios.json`) | stable, suite version `27`, manifest version `1` |
 
-The fixtures in this repository are exercised by the command contract tests in
-`composer test`. Other clients qualify independently against the same public
+The Rust tests run `dw` for every control-plane fixture and compare the request
+it sends (`rust/tests/control_plane_fixtures.rs`). They also check the
+external-task fixtures and the published schemas. Other clients qualify independently against the same public
 Server protocol instead of maintaining pairwise copies with the CLI.
 
 Local command tests also exercise CLI signal/query JSON behavior, but
@@ -135,9 +136,9 @@ inspect update state after the original request has returned.
 
 Follow the organization [release follow-through guide](https://github.com/durable-workflow/.github/blob/main/AGENTS.md#cross-repository-release-follow-through).
 Before tagging, record the changed behavior, affected consumers and required
-experiments on the owning issue or release PR. Require normal command and
-schema fixture tests on every supported PHP version, PHAR build and
-reproducibility, and focused live Server checks for affected commands.
+experiments on the owning issue or release PR. Require the command, fixture and
+2.x parity tests, the release dry run on every platform, and focused live
+Server checks for affected commands.
 
 Publish through the protected release workflow. Verify every supported
 distribution asset and exercise the changed behavior with the exact published
@@ -163,7 +164,7 @@ inventory's history and are not authority to omit newer required scenarios.
 | --- | --- |
 | Required claimed targets | `cli_json_client` |
 | Required suite version | public manifest `durable-workflow.v2.platform-conformance.suite`, matching the Server build under test |
-| CI job | CLI command contract tests in `composer test`; live runtime scenarios are recorded by the public platform conformance process |
+| CI job | CLI command contract tests in `build.yml` (`cargo test` and 2.x parity); live runtime scenarios are recorded by the public platform conformance process |
 | Block on `nonconforming` | yes |
 | Artifact attached to release | harness result document, schema `durable-workflow.v2.platform-conformance.result` |
 

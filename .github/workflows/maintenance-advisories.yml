@@ -1,0 +1,33 @@
+name: 2.3.x dependency advisories
+
+# GitHub's dependency alerts read only the default branch. This checks the
+# composer.lock of the 2.3.x maintenance branch and opens an issue when a locked
+# version is affected. Remove it when 2.3.x support ends on 2027-02-28.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-advisories
+
+jobs:
+  check:
+    name: Check the 2.3.x Composer lock
+    if: github.repository == 'durable-workflow/cli' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/maintenance-advisories.js

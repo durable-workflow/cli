@@ -117,6 +117,7 @@ jobs:
           node --test scripts/ci/test-cli-release-channel.js
           node --test scripts/ci/test-cli-upgrade-result.js
           node --test scripts/ci/test-release-metadata.js
+          node --test scripts/ci/test-maintenance-advisories.js
       - name: Reverify Composer before project scripts
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
       - run: composer test

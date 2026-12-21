@@ -392,7 +392,7 @@ fn development_database_from_cli_2_9_0_is_upgraded_in_place_with_its_data() {
     upgraded.stop();
     let text = upgraded.text.lock().unwrap().clone();
     assert_eq!(
-        // Native 3.59.0's through 3.72.0's SQLite schema is 29; 3.53.0 through 3.58.0 used 28 (CLI 2.16.x embedded Native
+        // Native 3.59.0's through 3.73.0's SQLite schema is 29; 3.53.0 through 3.58.0 used 28 (CLI 2.16.x embedded Native
         // 3.35.x, schema 21; CLI 2.10.0 through 2.15.0 embedded Native
         // 3.12.0, schema 15).
         text.matches("Upgraded the development database from schema 14 to 29.")

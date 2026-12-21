@@ -7,14 +7,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/durable-workflow/cli" alt="MIT license"></a>
 </p>
 
-`dw` is the command-line interface for self-hosted
-Durable Workflow Server. Use it to start and inspect workflows, send signals
-and updates, manage schedules and namespaces, diagnose workers and task queues,
-and automate operations with stable JSON output.
+`dw` runs and operates [Durable Workflow](https://durable-workflow.com) from
+your terminal. Start a local Server with one command, run workflows and inspect
+their history, send signals and updates, manage schedules and namespaces, and
+find out why a worker or task queue is stuck. For scripts and CI, commands
+print stable JSON.
 
 ## Install
-
-The standalone binary does not require PHP.
 
 ```bash
 # Linux and macOS
@@ -26,27 +25,21 @@ curl -fsSL https://durable-workflow.com/install.sh | sh
 irm https://durable-workflow.com/install.ps1 | iex
 ```
 
-The installers verify the downloaded binary against the release
-`SHA256SUMS` manifest. Releases also include GitHub artifact attestations,
-native binaries, installer scripts, and a Homebrew formula. From 2.5.0 `dw`
-is a native Rust binary and releases no longer include `dw.phar`; see the
-[2.5.0 notes](docs/release-notes/2.5.0.md) to move off a PHAR install. The
-2.3.x PHAR line receives security fixes only until **2027-02-28** and is
-unsupported after that date.
+The installer checks the binary against the release's `SHA256SUMS` before
+installing it.
 
 ```bash
 dw --version
 dw list
 ```
 
-See the [distribution guide](docs/distribution.md) for exact-version installs,
-direct downloads, checksum and attestation verification, Homebrew, and
-reproducible builds.
+See the [distribution guide](docs/distribution.md) for Homebrew, a specific
+version, direct downloads and attestation checks. If you still run `dw.phar`,
+follow the [2.5.0 notes](docs/release-notes/2.5.0.md) to switch.
 
 ## Start a local Server
 
-The native CLI includes a development Server and SQLite. Installing `dw` is
-all you need to start the runtime:
+A development Server with SQLite is built into `dw`:
 
 ```bash
 dw server:start-dev
@@ -181,50 +174,16 @@ the patch-stable response envelopes.
 
 ## Development
 
-The released CLI is the Rust crate in [`rust/`](rust/README.md): build and
-test it with `cargo`, and compare it with 2.x through its parity harness.
-The PHP implementation below remains for the 2.3.x maintenance line, which
-receives security fixes only until 2027-02-28.
+`dw` is written in Rust. The crate is in [`rust/`](rust/README.md):
 
 ```bash
-composer install
-composer test
-make phar
+cd rust
+cargo build
+cargo test
 ```
 
-Run `make help` for the complete local development surface.
-
-The PHP maintenance standalone builder acquires SPC through the fixed upstream
-release identities in [spc-artifact.py](scripts/ci/spc-artifact.py). It verifies
-the compressed archive and extracted binary for all four recorded platforms,
-and publishes caches atomically without replacing an existing file. Linux
-execution requires Python 3, sealed memory descriptors and bubblewrap at
-`/usr/bin/bwrap` with working unprivileged user namespaces. One sealed copy
-supplies every download, build and combine call through a private read-only
-mount, including the embedded PHP loader's self-reads. These controls run in
-the existing Python parity test lane. The namespace helper must be owned by
-root without setuid, setgid or file capabilities. The SPC process receives
-only `PATH`, `HOME`, `TMPDIR`, `SOURCE_DATE_EPOCH` and fixed `LC_ALL=C`.
-
-The legacy macOS standalone builder refuses execution. Use the supported native
-Rust CLI or a qualified Linux legacy build. Native Rust CLI macOS releases are
-unaffected. This binds the SPC component only. PHP, downloaded libraries, build
-caches and each host platform still require their applicable toolchain
-qualification.
-
-The PHAR smoke caller has a separate [runtime profile](docker/php-ci/phar.ini)
-and [launcher](scripts/ci/run-php-phar-container.sh). Its host controls and Box
-artifact stay read-only. Only dependencies, build output, generated build
-metadata and private runtime data are writable. The setup reuses the accepted
-PHP image build source, then independently probes the PHAR settings and runs
-the TLS and replacement controls. Source preparation alone does not qualify
-the hosted caller or the separate reproducibility and legacy release paths.
-
-Standalone release builds use the reviewed [dependency source policy](scripts/ci/standalone-dependencies.json).
-The workflow verifies the OpenSSL archive before compilation and checks the
-produced runtime after both cold builds and cache restores. Each release includes
-per-platform `.dependencies.json` inventories in the normal checksum and
-attestation set, recording PHP, OpenSSL, libcurl and available library versions.
+For security fixes to the earlier 2.3.x line, see
+[Maintaining 2.3.x](docs/maintaining-2.3.md).
 
 ## License
 

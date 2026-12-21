@@ -509,7 +509,16 @@ jobs:
           ./build/dw-${{ matrix.name }} --version
           ./build/dw-${{ matrix.name }} runtime:check
           ./build/dw-${{ matrix.name }} list
-          ./build/dw-${{ matrix.name }} upgrade --dry-run --output=json
+          # GitHub limits unauthenticated API calls per runner address. That
+          # answer still proves the binary's TLS and lookup; verify-release
+          # runs the full upgrade after publication.
+          if ! result="$(./build/dw-${{ matrix.name }} upgrade --dry-run --output=json)"; then
+            printf '%s\n' "$result"
+            [[ "$result" == *'HTTP/1.1 403 rate limit exceeded'*'api.github.com'* ]] || exit 1
+            echo "::warning::GitHub rate-limited the upgrade lookup on this runner"
+          else
+            printf '%s\n' "$result"
+          fi
 
       - name: Restore locked launcher qualification dependencies
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
@@ -838,7 +847,15 @@ jobs:
           .\build\dw-windows-x86_64.exe --version
           .\build\dw-windows-x86_64.exe runtime:check
           .\build\dw-windows-x86_64.exe list
-          .\build\dw-windows-x86_64.exe upgrade --dry-run --output=json
+          # See the Unix smoke test: only GitHub's API rate limit is excused.
+          $result = (.\build\dw-windows-x86_64.exe upgrade --dry-run --output=json) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Output $result
+          if ($code -ne 0) {
+            if ($result -notmatch 'HTTP/1\.1 403 rate limit exceeded.*api\.github\.com') { exit 1 }
+            Write-Output "::warning::GitHub rate-limited the upgrade lookup on this runner"
+          }
+          exit 0
 
       - name: Retain the verified standalone dependency inventory
         shell: pwsh

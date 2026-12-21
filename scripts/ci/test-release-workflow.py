@@ -109,6 +109,26 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn("--verify-tag", arguments)
                 self.assertEqual(prerelease == "true", "--prerelease" in arguments)
 
+    def test_only_the_api_rate_limit_is_excused_in_the_smoke_test(self) -> None:
+        run = self.step("build-binary", "Smoke test binary")["run"].replace("${{ matrix.name }}", "x")
+        url = "api.github.com/repos/durable-workflow/cli/releases/latest"
+        (self.root / "build").mkdir()
+        binary = self.root / "build/dw-x"
+        for reply, failed, code in (
+            ('{"status":"available"}', 0, 0),
+            ('{"status":"error","reason":"HTTP/1.1 403 rate limit exceeded returned for %s"}' % url, 1, 0),
+            ('{"status":"error","reason":"HTTP/1.1 500 returned for %s"}' % url, 1, 1),
+            ('{"status":"error","reason":"SSL certificate problem"}', 1, 1),
+            ("", 139, 1),
+        ):
+            with self.subTest(reply=reply):
+                binary.write_text("#!/bin/sh\n[ \"$1\" = upgrade ] || exit 0\n"
+                                  f"cat <<'REPLY'\n{reply}\nREPLY\nexit {failed}\n")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", run], cwd=self.root,
+                                        capture_output=True, text=True)
+                self.assertEqual(code, result.returncode, result.stdout)
+                self.assertIn(reply, result.stdout)
+
     def test_the_dry_run_assembles_what_a_release_publishes(self) -> None:
         names = [step.get("name") for step in self.jobs["bundle-release"]["steps"]]
         for name in ("Add installer scripts", "Validate release artifacts", "Generate Homebrew formula",

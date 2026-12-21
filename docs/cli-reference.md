@@ -8,7 +8,7 @@ short installation and first-workflow path.
 
 Two supported public install paths depending on what you have installed:
 
-**1. Standalone binary (no PHP required).** The easiest path — a one-liner
+**1. Standalone binary.** The easiest path — a one-liner
 installer that detects your OS and arch:
 
 ```bash

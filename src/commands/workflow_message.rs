@@ -8,7 +8,7 @@
 use crate::cli::Input;
 use crate::client::Context;
 use crate::commands::workflow::with_namespace;
-use crate::commands::workflow_run::{is_terminal, status};
+use crate::commands::workflow_run::{failure_line, is_terminal, status};
 use crate::compat::RequestContract;
 use crate::error::{human_output_text, CliError};
 use crate::payload::{self, Payload};
@@ -1177,6 +1177,9 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
         "  Closed At: {}",
         formatter::display_text(&php::or(describe.get("closed_at"), "-"))
     ));
+    if let Some(line) = failure_line(&describe) {
+        formatter::writeln_out(&line);
+    }
     if let Some(value) = describe.get("output").filter(|value| !value.is_null()) {
         formatter::writeln_out(&format!(
             "  Output: {}",

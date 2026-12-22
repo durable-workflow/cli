@@ -129,6 +129,12 @@ pub(crate) fn status(value: Option<&Value>, default: &str) -> String {
     output::format_status(Some(&Value::String(formatter::display_text(&text))))
 }
 
+/// Why the run failed, as the Server puts it.
+pub(crate) fn failure_line(result: &Value) -> Option<String> {
+    let error = result.get("error")?.as_str()?;
+    (!error.is_empty()).then(|| format!("  Failure: {}", formatter::display_text(error)))
+}
+
 fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -183,6 +189,7 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         format!("  Wait Kind: {}", field("wait_kind")),
         format!("  Wait Reason: {}", field("wait_reason")),
     ];
+    lines.extend(failure_line(result));
     for (label, key) in [
         ("Input", "input"),
         ("Output", "output"),
@@ -398,4 +405,21 @@ pub fn history_export(context: &Context, input: &Input) -> Result<i32, CliError>
         formatter::display_text(file),
     ));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_failed_run_says_why() {
+        assert_eq!(
+            failure_line(&json!({"error": "card declined"})).as_deref(),
+            Some("  Failure: card declined")
+        );
+        for run in [json!({}), json!({"error": null}), json!({"error": ""})] {
+            assert_eq!(failure_line(&run), None);
+        }
+    }
 }

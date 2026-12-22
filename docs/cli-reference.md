@@ -400,8 +400,12 @@ The default address is `127.0.0.1:8080`. Only loopback binds are accepted.
 `--host=localhost` and `--host=::1` are supported. `--port=0` chooses an available
 port and prints the selected URL. The bundled database driver is `sqlite`.
 
-Data persists in `dev-server` beside the CLI's config file. `--data-dir` selects
-another directory. Only one development Server can use a directory at a time.
+Waterline isn't built in. To see workflows in a browser, run the
+[Server image](https://durable-workflow.com/docs/quickstart/) instead.
+
+Data persists in `dev-server` beside the CLI's config file, and the startup
+output names the directory. To start empty, stop the Server and delete it.
+`--data-dir` selects another directory. Only one development Server can use a directory at a time.
 The development runtime refuses incompatible existing database ownership.
 It does not take over or upgrade an unrelated PHP database.
 
@@ -995,6 +999,14 @@ A signal that arrives before its step isn't lost. Each step takes the oldest
 unused signal of its name. A worker that restarts continues the same wait, and
 the time doesn't start again.
 
+**Changing the steps.** A run keeps the steps it started with. Before each new
+step, the worker compares the finished steps of the run with what `handle()`
+gives now. If an activity's or a signal's name or the kind of a step differs, the
+worker schedules nothing, says which step changed, and the run stays open. Put
+the old steps back and restart the script to continue it. For new steps, wait
+until the open runs have finished, or use another workflow type. A change to the
+arguments of a finished step isn't noticed.
+
 **Cancellation.** After a cancellation request, the worker ends the run as
 cancelled, whatever step it waits for. It calls `handle()` no more, so a
 workflow that has to clean up needs an SDK. An activity that already runs isn't
@@ -1002,8 +1014,11 @@ interrupted, but its result is dropped.
 
 **Retries.** The workflow decides how often an activity is tried, not the
 worker. Without a `retry_policy` an activity gets one attempt, so an activity
-whose worker is killed fails. The generated workflow worker shows how to allow
-more. While `handle()` runs, the worker renews its claim on the activity.
+whose worker is killed fails. The generated step allows three attempts. Remove
+its `retry_policy` for work that must not happen twice, such as a payment. Its
+`heartbeat_timeout` of 10 seconds is how soon a killed worker is noticed. Without
+it, that takes about five minutes. While `handle()` runs, the activity worker
+renews its claim and sends heartbeats.
 Ctrl+C or SIGTERM lets it finish and report first.
 
 **Value types.** Values keep their type, and maps the order of their members.
@@ -1179,8 +1194,8 @@ from there:
 | Code | Name | Meaning |
 |------|------|---------|
 | 0 | `SUCCESS` | Operation completed successfully. |
-| 1 | `FAILURE` | Generic failure — command ran but did not succeed. |
-| 2 | `INVALID` | Invalid usage — bad arguments, unknown options, or local validation. Also returned for HTTP 4xx responses that are not covered below (e.g. 400, 422, and a `409` other than a request-ID refusal). |
+| 1 | `FAILURE` | Generic failure — command ran but did not succeed. Also returned for an unknown command or option, and for a missing argument. |
+| 2 | `INVALID` | Invalid usage — a value that local validation refuses. Also returned for HTTP 4xx responses that are not covered below (e.g. 400, 422, and a `409` other than a request-ID refusal). |
 | 3 | `NETWORK` | Could not reach the server (connection refused, DNS failure, TLS handshake failure, transport error). |
 | 4 | `AUTH` | Authentication or authorization failure. Returned for HTTP `401` and `403`. |
 | 5 | `NOT_FOUND` | Resource not found. Returned for HTTP `404`. |

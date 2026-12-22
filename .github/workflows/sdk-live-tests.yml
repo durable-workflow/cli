@@ -1,0 +1,96 @@
+name: SDK live tests
+
+# Runs the live tests of the newest released SDKs against `dw server:start-dev`
+# from this commit. A new embedded Server, or another set of capabilities, can
+# break a worker without any test of the CLI noticing (durable-workflow/cli#241).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - src/commands/start_dev.rs
+      - scripts/ci/sdk-live-tests.sh
+      - .github/workflows/sdk-live-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build dw
+    if: ${{ github.server_url == 'https://github.com' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.13'
+      - name: Bootstrap verified dependency trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
+        with:
+          clients: pip,python,cargo,curl,git
+      - name: Install Rust 1.99
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4  # stable
+        with:
+          toolchain: 1.99.0
+      - run: cargo build --locked
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
+        with:
+          name: dw
+          path: target/debug/dw
+          retention-days: 7
+
+  sdk:
+    name: ${{ matrix.sdk }}
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [go, php, python, rust, typescript]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.13'
+      - name: Bootstrap verified dependency trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
+        with:
+          clients: pip,python,cargo,composer,curl,git
+      - if: ${{ matrix.sdk == 'typescript' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
+        with:
+          node-version: '24'
+      - if: ${{ matrix.sdk == 'rust' }}
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4  # stable
+        with:
+          toolchain: 1.99.0
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          name: dw
+          path: bin
+      - name: Find the newest release of the SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK: ${{ matrix.sdk }}
+        run: echo "SDK_TAG=$(gh api "repos/durable-workflow/sdk-$SDK/releases/latest" --jq .tag_name)" >> "$GITHUB_ENV"
+      - name: Run the SDK's live tests
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          chmod +x bin/dw
+          scripts/ci/sdk-live-tests.sh "$SDK" "$SDK_TAG" "$PWD/bin/dw" "$RUNNER_TEMP/live"

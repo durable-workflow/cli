@@ -38,15 +38,16 @@ enum Handler {
 fn handler(name: &str) -> Option<Handler> {
     use commands::{
         activity_task, batch, completion, debug, doctor, env, history_archive, namespace,
-        retention_plan, runtime, schedule, schema, search_attribute, server, start_dev, system,
-        task_queue, upgrade, version_usage, worker, workflow, workflow_control, workflow_message,
-        workflow_run,
+        retention_plan, runtime, scaffold, schedule, schema, search_attribute, server, start_dev,
+        system, task_queue, upgrade, version_usage, worker, workflow, workflow_control,
+        workflow_message, workflow_run,
     };
     Some(match name {
         "completion" => Handler::Local(completion::completion),
         "_complete" => Handler::Local(completion::complete),
         "doctor" => Handler::Local(doctor::run),
         "runtime:check" => Handler::Local(runtime::run),
+        "scaffold" => Handler::Local(scaffold::run),
         "server:start-dev" => Handler::Local(start_dev::run),
         "schema:list" => Handler::Local(schema::list),
         "schema:manifest" => Handler::Local(schema::manifest),

@@ -252,7 +252,7 @@ class RustOnlyCommandTest(unittest.TestCase):
     NAMES = {"batch:cancel", "batch:show"}
 
     def test_the_catalog_marks_the_batch_activity_dispatch_and_update_outcome_commands_rust_only(self):
-        self.assertEqual(["activity-task:poll",
+        self.assertEqual(["scaffold", "activity-task:poll",
                           "batch:cancel", "batch:resume", "batch:show", "batch:signal", "batch:update",
                           "namespace:retention-apply", "namespace:retention-plan",
                           "task-queue:activity-dispatch", "task-queue:pause-activities",

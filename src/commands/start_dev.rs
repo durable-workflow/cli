@@ -306,6 +306,18 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
         runtime.close().await;
         return Err(data_error(error));
     }
+    // Local scripts from `dw scaffold` read and write Avro JSON. A Server
+    // sends it only to a worker that asks for it, so SDKs see no difference.
+    let runtime = runtime
+        .with_avro_json_activity_poll(true)
+        .with_avro_json_activity_worker_input(true)
+        .with_avro_json_strict_activity_workers(true)
+        .with_avro_json_workflow_worker_input(true)
+        .with_avro_json_workflow_task_responses(true)
+        .with_avro_json_strict_workflow_workers(true)
+        .with_avro_json_signal_input(true)
+        .with_avro_json_update_input(true)
+        .with_avro_json_message_stream_input(true);
     runtime.set_maintenance_repair(true);
     formatter::writeln_out(&format!(
         "<info>Durable Workflow development Server listening on http://{address}</info>"

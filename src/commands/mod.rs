@@ -11,6 +11,7 @@ pub mod namespace;
 mod operator_metrics;
 pub mod retention_plan;
 pub mod runtime;
+pub mod scaffold;
 pub mod schedule;
 pub mod schema;
 pub mod search_attribute;

@@ -42,12 +42,13 @@ for command in listing["commands"]:
         if commands[-1][field] != update["reference"]:
             raise SystemExit("Reference catalog metadata changed: " + command["name"] + ":" + field)
         commands[-1][field] = update["candidate"]
-# Rust-only commands (cli#60, Server #577, Server #1131, Server #519, Server #520, Server #522, sdk-go#245, cli#194) go into their namespace in name order.
+# Rust-only commands (cli#60, Server #577, Server #1131, Server #519, Server #520, Server #522, sdk-go#245, cli#194, cli#219) go into their namespace in name order.
 with open(os.environ["DW_CATALOG_ADDITIONS"], encoding="utf-8") as handle:
     additions = json.load(handle)["commands"]
 for addition in additions:
+    grouped = ":" in addition["name"]
     position = next((index for index, command in enumerate(commands)
-                     if ":" in command["name"] and command["name"] > addition["name"]), len(commands))
+                     if (":" in command["name"]) == grouped and command["name"] > addition["name"]), len(commands))
     commands.insert(position, addition)
 json.dump({"source": "dw " + listing["application"]["version"].split(" ")[0], "commands": commands},
           sys.stdout, indent=1, sort_keys=False)

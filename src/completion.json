@@ -38,6 +38,10 @@
    "description": "Run one-shot diagnostics for a workflow"
   },
   {
+   "value": "scaffold",
+   "description": "Write a small worker or client script that needs no SDK"
+  },
+  {
    "value": "upgrade",
    "description": "Upgrade the standalone dw binary to the latest stable (or a pinned) release"
   },
@@ -531,6 +535,23 @@
      "workflow",
      "workflow-task",
      "workflows"
+    ]
+   }
+  },
+  "scaffold": {
+   "options": {
+    "lang": [
+     "bash"
+    ],
+    "kind": [
+     "activity",
+     "workflow"
+    ]
+   },
+   "arguments": {
+    "what": [
+     "worker",
+     "client"
     ]
    }
   },

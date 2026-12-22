@@ -229,7 +229,7 @@ jobs:
       - name: Run every scaffolded script against the Server
         env:
           SERVER_OPTION: ${{ steps.server.outputs.option }}
-        run: python3 scripts/ci/test-scaffold.py --dw target/debug/dw ${SERVER_OPTION:+"$SERVER_OPTION"} --verbose
+        run: python3 scripts/ci/test_scaffold.py --dw target/debug/dw ${SERVER_OPTION:+"$SERVER_OPTION"} --verbose
 
   target-branch-qualification:
     name: Target branch qualification

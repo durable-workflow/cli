@@ -6,7 +6,7 @@ real Server can't be made to do on request. The end-to-end tests run every
 template against a real Server: the Native Server binary given with --server,
 or the one built into dw.
 
-  python3 scripts/ci/test-scaffold.py --dw target/debug/dw [--server PATH] [unittest options]
+  python3 scripts/ci/test_scaffold.py --dw target/debug/dw [--server PATH] [unittest options]
 """
 import argparse
 import contextlib
@@ -55,7 +55,7 @@ def with_handle(directory, script, name, body):
     assert count == 1, script
     path = directory / name
     path.write_text(edited)
-    path.chmod(0o755)
+    path.chmod(0o700)
     return path
 
 
@@ -234,7 +234,7 @@ class Stub:
             do_GET = do_POST = respond
 
             def log_message(self, *_):
-                pass
+                """Keeps each request out of the test's output."""
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"

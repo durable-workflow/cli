@@ -1,6 +1,6 @@
 //! `scaffold`: writes ready-to-run workers and clients for places without a
 //! Durable Workflow SDK. The files are templates embedded from
-//! `src/scaffold/`; scripts/ci/test-scaffold.py runs them against a Server.
+//! `src/scaffold/`; scripts/ci/test_scaffold.py runs them against a Server.
 
 use crate::cli::Input;
 use crate::error::CliError;

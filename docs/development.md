@@ -28,7 +28,7 @@ To test a change in `src/scaffold/`, run the generated scripts. This needs
 bash, curl, jq 1.7 or later and ShellCheck, and takes about two minutes:
 
 ```bash
-python3 scripts/ci/test-scaffold.py --dw target/debug/dw
+python3 scripts/ci/test_scaffold.py --dw target/debug/dw
 ```
 
 The end-to-end cases use `dw server:start-dev`. While the embedded Native

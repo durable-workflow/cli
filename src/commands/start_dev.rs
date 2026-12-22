@@ -340,7 +340,8 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
     } else {
         formatter::writeln_out("Authentication: the custom bearer token supplied with --token.");
     }
-    formatter::writeln_out("Press Ctrl+C to stop. Workflow data is kept for the next start.");
+    formatter::writeln_out("Waterline, the web page that shows workflows, isn't built in. It comes with the Server image: https://durable-workflow.com/docs/quickstart/");
+    formatter::writeln_out("Press Ctrl+C to stop. Workflow data is kept for the next start. To start empty, delete the data directory after stopping.");
 
     let (stop, finished) = tokio::sync::oneshot::channel::<()>();
     let service = router(runtime.clone()).into_make_service_with_connect_info::<SocketAddr>();

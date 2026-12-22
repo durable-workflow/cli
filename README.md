@@ -57,11 +57,35 @@ Data persists in `dev-server` under the CLI config directory. Use
 `--data-dir=./workflow-data` to choose a directory or `--port=9000` to choose a
 port. For a custom bearer token, use `--token-file` with a private file, or
 `--token-file=-` for stdin. Unlike `--token`, it keeps the token out of the
-process list. Ctrl+C stops the runtime and preserves its data. When a newer `dw`
+process list. Ctrl+C stops the runtime and preserves its data. To start empty, delete the data
+directory that the startup output names. When a newer `dw`
 finds data written by an earlier one, it upgrades that development database
 in place and prints the schema versions; an older `dw` refuses data written by
-a newer one. Application workers still run your workflow and activity code
-through an SDK.
+a newer one.
+
+Your workflow and activity code runs in workers, which you write with an SDK.
+Waterline, the web page that shows workflows, comes with the Server image. The
+[Quickstart](https://durable-workflow.com/docs/quickstart/) uses both.
+
+## Write a worker without an SDK
+
+For a shell script, a CI job or a small container, `dw scaffold` writes a worker
+or client in Bash or Python. With the local Server running:
+
+```bash
+dw scaffold worker --kind=activity --type=greet --queue=demo
+dw scaffold worker --kind=workflow --type=greeting --queue=demo
+dw scaffold client --type=greeting --queue=demo
+
+./greet-activity-worker.sh       # in one terminal
+./greeting-workflow-worker.sh    # in another
+./client.sh start hello '["Ada"]'
+./client.sh result hello
+```
+
+The Bash scripts need `curl` and `jq` 1.7 or later. With `--lang=python` they
+need only Python 3.9 or later. See
+[Workers and clients without an SDK](docs/cli-reference.md#workers-and-clients-without-an-sdk).
 
 ## Connect
 

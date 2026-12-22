@@ -419,7 +419,28 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
             "message": "The update handler failed; this is the update's final outcome, and reading it again returns the same failure. Inspect the workflow history for details.",
         })];
     }
+    if context.command == "workflow:start"
+        && matches!(error, CliError::Http { status: 422, .. })
+        && error.message().contains("workflow type field is required")
+    {
+        return vec![item(
+            "workflow.type_required",
+            "Name the workflow type with --type, for example --type=orders.process.",
+            help,
+        )];
+    }
     match error {
+        CliError::Network(message)
+            if ["//localhost", "//127.0.0.1", "//[::1]"]
+                .iter()
+                .any(|host| message.contains(host)) =>
+        {
+            vec![item(
+                "server.unreachable",
+                "No Server answers at this address on this machine. Start one in another terminal, or check the port.",
+                "dw server:start-dev".into(),
+            )]
+        }
         CliError::Network(_) => vec![item(
             "server.unreachable",
             "Check the server URL, DNS, port, and TLS settings for the selected environment.",
@@ -899,5 +920,28 @@ mod tests {
             "dw doctor --server=http://127.0.0.1:1 --output=json"
         );
         assert!(envelope.get("namespace").is_none());
+    }
+
+    #[test]
+    fn a_first_user_reads_what_to_do() {
+        let unreachable = envelope(
+            &CliError::Network(
+                "Server unreachable: error sending request for url (http://localhost:8080/api)"
+                    .into(),
+            ),
+            &context(),
+        );
+        assert_eq!(
+            unreachable["recommendations"][0]["command"],
+            "dw server:start-dev"
+        );
+        let mut start = context();
+        start.command = "workflow:start";
+        let refused =
+            CliError::from_http(422, r#"{"message":"The workflow type field is required."}"#);
+        assert!(envelope(&refused, &start)["recommendations"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--type=orders.process"));
     }
 }

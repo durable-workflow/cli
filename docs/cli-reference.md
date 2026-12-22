@@ -503,6 +503,7 @@ dw workflow:cancel --all-matching='customer-42' --yes --reason="Customer request
 dw workflow:terminate order-123 --reason="Stuck workflow"
 
 # View event history
+dw workflow:history order-123              # the current run
 dw workflow:history order-123 01HXYZ
 dw workflow:history order-123 01HXYZ --follow
 ```

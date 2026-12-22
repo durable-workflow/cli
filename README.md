@@ -131,7 +131,7 @@ dw workflow:query <workflow-id> current-status --json
 dw workflow:update <workflow-id> approve --input='{"approver":"operator"}'
 dw workflow:update-outcome <workflow-id> <update-id> --wait=completed
 dw workflow:cancel <workflow-id> --reason="Customer request"
-dw workflow:history <workflow-id> <run-id>
+dw workflow:history <workflow-id>
 dw service-call:describe <endpoint> <service> <operation> <call-id> --json
 ```
 

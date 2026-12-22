@@ -289,8 +289,8 @@ recognize. This candidate view requires a Server runtime that supplies
 `durable-workflow.cancellation-cascade/v1` diagnostics.
 
 Use `dw debug workflow <id>` when support needs a single stuck-run capture:
-execution state, pending workflow/activity tasks, task queue backlog and
-pollers, recent failures, and compatibility metadata.
+execution state, the last failed workflow task, pending workflow/activity tasks,
+task queue backlog and pollers, recent failures, and compatibility metadata.
 
 ## Shell Completion
 
@@ -428,7 +428,7 @@ dw doctor
 Existing native `DW_*` payload, query and storage limits also apply. The runtime
 is built from the source of one published Native Server release, which the
 startup output names, for example
-`Built-in native runtime: Native Server 3.74.0.` Its source is pinned in the
+`Built-in native runtime: Native Server 3.75.0.` Its source is pinned in the
 CLI dependency lock to that release's tag, and it is built with that release's
 version, so `/api/cluster/info` reports it as `version` and SDKs apply the
 same Server-version gates as against that release. `/api/ready` and

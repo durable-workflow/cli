@@ -121,10 +121,17 @@ fn render_debug(context: &Context, result: &Value) {
                 or(php::get(finding, "message"), "-"),
             ));
         }
-        if php::values(findings)
-            .into_iter()
-            .any(|finding| php::get(finding, "code") == Some(&json!("workflow_replay_blocked")))
-        {
+        out("");
+    }
+    let failure = object(result.get("latest_workflow_task_failure"), &empty);
+    if php::non_empty_array(failure) && php::get(execution, "is_terminal") != Some(&json!(true)) {
+        out("Last Failed Workflow Task:");
+        out(&format!(
+            "  {}: {}",
+            or(php::get(failure, "recorded_at"), "-"),
+            or(php::get(failure, "message"), "-"),
+        ));
+        if php::get(failure, "replay_blocked") == Some(&json!(true)) {
             out(&format!(
                 "  Next step: run a worker whose code fits this history, then dw workflow:repair {}",
                 or(result.get("workflow_id"), "-"),

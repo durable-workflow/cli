@@ -125,7 +125,7 @@ jobs:
         with:
           clients: pip,python,composer,curl,git
       - name: Install PHP 8.3
-        uses: durable-workflow/.github/.github/actions/setup-php-linux@411a14ac07d32073eed6ab4977f2825eba4739a7  # bound-linux-php
+        uses: durable-workflow/.github/.github/actions/setup-php-linux@636d0cda4ce1e9c94ac6bf649154ff57957558be  # bound-linux-php
         with:
           php-version: '8.3'
           tools: composer:2.10.3,phpunit:11.5.57

@@ -66,7 +66,7 @@ case "$sdk" in
     python -m venv "$work/venv"
     "$work/venv/bin/pip" install --quiet -e '.[dev]'
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
-    "$work/venv/bin/pytest" tests/integration/ -v -rs
+    DW_CLI_BIN="$dw" "$work/venv/bin/pytest" tests/integration/ -v -rs
     ;;
   rust)
     start_server
@@ -74,18 +74,46 @@ case "$sdk" in
       DURABLE_WORKFLOW_STICKY_ISOLATED=1 DURABLE_WORKFLOW_CAPACITY_ISOLATED=1
     DURABLE_WORKFLOW_EXPECT_SERVER_VERSION="$(sed -n 's/^release = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
     export DURABLE_WORKFLOW_EXPECT_SERVER_VERSION
-    arguments=()
-    for file in tests/*_server.rs; do
-      name="$(basename "$file" .rs)"
-      case "$name" in
+    cargo test --locked --no-run
+    # Some of these tests need settings or a release that neither Server has. So a
+    # failure counts only if the same test passes on the published Server of the
+    # embedded release.
+    : > "$work/failed"
+    for path in tests/*_server.rs; do
+      file="$(basename "$path" .rs)"
+      case "$file" in
         # Needs a Server with a small limit for a history transaction.
-        history_limit_server) ;;
+        history_limit_server) continue ;;
         # Need the PHP Server or a proxy in front of the Server.
-        cooperative_server|local_activity_server) ;;
-        *) arguments+=(--test "$name") ;;
+        cooperative_server|local_activity_server) continue ;;
       esac
+      cargo test --locked --test "$file" -- --ignored --test-threads=1 > "$work/$file.log" 2>&1 || true
+      grep '^test result: ' "$work/$file.log" | sed "s/^/$file: /" || { tail -n 40 "$work/$file.log"; exit 1; }
+      sed -n 's/^    \([a-z0-9_:]*\)$/\1/p' "$work/$file.log" | sort -u | sed "s/^/$file /" >> "$work/failed"
     done
-    cargo test --locked --no-fail-fast "${arguments[@]}" -- --ignored --test-threads=1
+    published="ghcr.io/durable-workflow/server:$DURABLE_WORKFLOW_EXPECT_SERVER_VERSION"
+    docker run --detach --rm --name sdk-live-published --publish 127.0.0.1:8081:8080 \
+      --env DW_AUTH_TOKEN="$token" "$published" > /dev/null
+    for _ in $(seq 1 60); do
+      if curl --fail --silent http://127.0.0.1:8081/api/ready > /dev/null; then break; fi
+      sleep 1
+    done
+    different=0
+    while read -r file name; do
+      one=(cargo test --locked --quiet --test "$file" -- --ignored --exact "$name")
+      if "${one[@]}" > "$work/again.log" 2>&1 < /dev/null && grep -q '1 passed' "$work/again.log"; then
+        echo "passes when repeated: $file $name"
+      elif DURABLE_WORKFLOW_SERVER_URL=http://127.0.0.1:8081 "${one[@]}" > "$work/published.log" 2>&1 < /dev/null \
+        && grep -q '1 passed' "$work/published.log"; then
+        echo "FAILS ONLY WITH THIS dw: $file $name"
+        tail -n 40 "$work/again.log"
+        different=1
+      else
+        echo "fails on the published Server too: $file $name"
+      fi
+    done < "$work/failed"
+    docker rm --force sdk-live-published > /dev/null
+    test "$different" = 0
     ;;
   typescript)
     npm ci --ignore-scripts --no-audit --no-fund

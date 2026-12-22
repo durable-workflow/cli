@@ -572,6 +572,11 @@ def help_cases():
                 "fields": ["stdout_text"],
                 "reason": "The help accurately describes one Server response page and an unconsumed cursor (cli#113).",
             }}
+        if case["argv"][0] == "workflow:history":
+            case["expected_difference"] = {"*": {
+                "fields": ["stdout_text"],
+                "reason": "The run ID is optional and defaults to the current run (cli#246).",
+            }}
         if case["argv"][0] == "workflow:start":
             case["expected_difference"] = {"*": {
                 "fields": ["stdout_text"],

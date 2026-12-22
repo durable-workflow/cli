@@ -501,7 +501,15 @@
    ],
    "argv": [
     "server:health"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "When no Server answers on this machine, the next step is `dw server:start-dev` (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health explicit output overrides profile",
@@ -517,7 +525,15 @@
    "argv": [
     "server:health",
     "--output=table"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stderr"
+     ],
+     "reason": "When no Server answers on this machine, the next step is `dw server:start-dev` (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health json",

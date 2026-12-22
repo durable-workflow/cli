@@ -62,8 +62,8 @@ def stop(process, reader):
 
 
 def embedded_release():
-    """The Native Server release rust/Cargo.toml says the binary embeds."""
-    manifest = Path(__file__).resolve().parents[2]/'rust'/'Cargo.toml'
+    """The Native Server release Cargo.toml says the binary embeds."""
+    manifest = Path(__file__).resolve().parents[2]/'Cargo.toml'
     with manifest.open('rb') as file:
         return tomllib.load(file)['package']['metadata']['native-server']['release']
 

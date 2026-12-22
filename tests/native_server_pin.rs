@@ -121,7 +121,7 @@ fn manifest_names_the_embedded_native_release() {
 fn cargo_config_builds_native_with_the_pinned_release_version() {
     let release = env!("DW_NATIVE_SERVER_RELEASE");
     assert_ne!(release, "0.0.0");
-    let config = read("../.cargo/config.toml");
+    let config = read(".cargo/config.toml");
     let lines: Vec<_> = config
         .lines()
         .map(str::trim)

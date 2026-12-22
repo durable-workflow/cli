@@ -522,7 +522,7 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
 }
 
 /// What the 2.x PHP classes returned for generated inputs, recorded from the
-/// last PHP source on main (rust/README.md, "Recorded 2.x behaviour").
+/// last PHP source on main (docs/development.md, "Recorded 2.x behaviour").
 #[cfg(test)]
 pub(crate) fn php_vectors() -> Value {
     let compressed = include_bytes!("compat/fixtures/php-vectors.json.zlib");

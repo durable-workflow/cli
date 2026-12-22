@@ -46,7 +46,7 @@ class SchemaManifestParityTest(unittest.TestCase):
         with open(parity.CASES, encoding="utf-8") as handle:
             self.case = next(case for case in json.load(handle)["cases"]
                              if case["name"] == "schema:manifest")
-        self.root = Path(parity.CRATE).parent
+        self.root = Path(parity.CRATE)
         self.candidate = (self.root / "schemas/output/manifest.json").read_text(encoding="utf-8")
         self.reference = self.candidate
         for update in self.case["schema_sha256_updates"].values():

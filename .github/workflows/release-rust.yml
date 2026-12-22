@@ -157,11 +157,11 @@ jobs:
           manifest="$RUNNER_TEMP/release-Cargo.toml"
           for attempt in 1 2 3; do
             if gh api -H 'Accept: application/vnd.github.raw' \
-                "repos/$GITHUB_REPOSITORY/contents/rust/Cargo.toml?ref=$RELEASE_COMMIT" > "$manifest"; then
+                "repos/$GITHUB_REPOSITORY/contents/Cargo.toml?ref=$RELEASE_COMMIT" > "$manifest"; then
               break
             fi
             if [ "$attempt" = 3 ]; then
-              echo "::error::Cannot read rust/Cargo.toml at $RELEASE_COMMIT"
+              echo "::error::Cannot read Cargo.toml at $RELEASE_COMMIT"
               exit 1
             fi
             sleep $((attempt * 10))

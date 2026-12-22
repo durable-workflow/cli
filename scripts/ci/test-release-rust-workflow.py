@@ -15,6 +15,7 @@
 from pathlib import Path
 import re
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -95,7 +96,7 @@ PROJECT_CODE = re.compile(
     r"(?:^|[\s;&|(`$])(?:"
     r"(?:python[0-9.]*|pip[0-9.]*|node|npm|npx|php|composer|cargo|rustc|rustup|make|"
     r"bash|sh|pwsh|ruby|perl|go|java|deno|bun|source|\.)(?=\s|$)"
-    r"|\./|\.\./|scripts/|rust/|release-control/"
+    r"|\./|\.\./|scripts/|parity/|release-control/"
     r")",
     re.MULTILINE,
 )
@@ -631,8 +632,15 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
                           "not published to any tap", "immutable", f"`dw upgrade --tag {version}`"):
                 self.assertIn(claim, notes, path.name)
 
+    def test_the_server_smoke_reads_the_release_the_crate_embeds(self):
+        # Every platform build runs this script after ~20 minutes of compiling.
+        spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts/ci/smoke-native-dev.py")
+        smoke = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(smoke)
+        self.assertRegex(smoke.embedded_release(), r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
     def test_the_crate_version_has_its_notes(self):
-        crate = re.search(r'^version = "([^"]+)"', (ROOT / "rust/Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
+        crate = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
         core = crate.split("-")[0]
         if crate != core and not crate.endswith("-dev"):
             self.assertTrue((ROOT / f"docs/release-notes/{crate}.md").is_file(), crate)

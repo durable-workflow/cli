@@ -56,7 +56,7 @@ suite.
 | `principal_attribution_contract` | `durable-workflow.github.io/static/platform-conformance/principal-attribution-scenarios.json` (served at `/platform-conformance/principal-attribution-scenarios.json`) | stable, suite version `27`, manifest version `1` |
 
 The Rust tests run `dw` for every control-plane fixture and compare the request
-it sends (`rust/tests/control_plane_fixtures.rs`). They also check the
+it sends (`tests/control_plane_fixtures.rs`). They also check the
 external-task fixtures and the published schemas. Other clients qualify independently against the same public
 Server protocol instead of maintaining pairwise copies with the CLI.
 

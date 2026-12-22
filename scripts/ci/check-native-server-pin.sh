@@ -2,7 +2,7 @@
 # Check the Native Server that `dw server:start-dev` embeds against the
 # published Native releases.
 #
-# - The release named in rust/Cargo.toml ([package.metadata.native-server])
+# - The release named in Cargo.toml ([package.metadata.native-server])
 #   must be a published durable-workflow/server release whose tag points at
 #   the commit every durable-workflow/server source in Cargo.toml pins.
 #   (tests/native_server_pin.rs checks the manifest and lock offline.)
@@ -17,12 +17,12 @@
 set -euo pipefail
 
 strict=false
-manifest=rust/Cargo.toml
+manifest=Cargo.toml
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --require-current-minor) strict=true ;;
     --manifest) manifest="$2"; shift ;;
-    *) echo "usage: $0 [--require-current-minor] [--manifest rust/Cargo.toml]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--require-current-minor] [--manifest Cargo.toml]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -94,7 +94,7 @@ IFS=. read -r pin_major pin_minor pin_patch <<< "$release"
 IFS=. read -r new_major new_minor new_patch <<< "$latest"
 if [ "$new_major" -gt "$pin_major" ] ||
     { [ "$new_major" -eq "$pin_major" ] && [ "$new_minor" -gt "$pin_minor" ]; }; then
-  message="The embedded Native Server $release is behind the latest Native minor release $latest. Pin $latest's tag commit in rust/Cargo.toml (every $server_repo rev and [package.metadata.native-server] release) and update Cargo.lock."
+  message="The embedded Native Server $release is behind the latest Native minor release $latest. Pin $latest's tag commit in Cargo.toml (every $server_repo rev and [package.metadata.native-server] release) and update Cargo.lock."
   if [ "$strict" = true ]; then
     fail "$message"
   fi

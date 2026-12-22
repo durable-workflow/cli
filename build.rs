@@ -76,17 +76,13 @@ fn main() {
         reported == release,
         "DW_SERVER_VERSION is {reported:?}, but the embedded Native Server is release {release:?}. \
          Build from inside the repository, whose .cargo/config.toml sets it, and keep its value \
-         equal to [package.metadata.native-server] release in rust/Cargo.toml."
+         equal to [package.metadata.native-server] release in Cargo.toml."
     );
     println!("cargo:rustc-env=DW_NATIVE_SERVER_RELEASE={release}");
-    let root = crate_dir
-        .parent()
-        .expect("the crate lives in rust/")
-        .to_path_buf();
-    let schemas = root.join("schemas");
+    let schemas = crate_dir.join("schemas");
     println!("cargo:rerun-if-changed={}", schemas.display());
     let mut files = Vec::new();
-    collect(&schemas, &root, &mut files);
+    collect(&schemas, &crate_dir, &mut files);
     let mut generated = String::from("/// Every bundled schema file, by repository-relative path.\npub static SCHEMA_FILES: &[(&str, &str)] = &[\n");
     for (relative, path) in &files {
         println!("cargo:rerun-if-changed={}", path.display());

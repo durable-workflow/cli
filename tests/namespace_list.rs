@@ -234,7 +234,7 @@ fn info() -> Value {
 }
 fn body() -> Value {
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/control-plane/namespace-list-parity.json"
+        "fixtures/control-plane/namespace-list-parity.json"
     ))
     .unwrap();
     fixture["response_body"].clone()

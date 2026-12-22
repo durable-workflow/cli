@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Run the live tests of a released SDK against `dw server:start-dev`.
 #
-#   scripts/ci/sdk-live-tests.sh go|php|python|rust|typescript TAG DW WORKDIR
+#   scripts/ci/sdk-live-tests.sh go|php|python|rust|typescript TAG DW WORKDIR [CHECKOUT]
 #
 # The tests are the ones in the SDK's repository at TAG, unchanged. Left out are
 # only tests that need another kind of Server, each with its reason below.
+# CHECKOUT is the SDK at TAG with its packages installed, which PHP needs.
 set -euo pipefail
 
 sdk="$1" tag="$2" dw="$3" work="$4"
 port=8080
 token=test-token
+checkout="${5:-$work/sdk}"
+root="$PWD"
 mkdir -p "$work"
-git clone --quiet --depth 1 --branch "$tag" "https://github.com/durable-workflow/sdk-$sdk" "$work/sdk"
+if [ ! -d "$checkout" ]; then
+  git clone --quiet --depth 1 --branch "$tag" "https://github.com/durable-workflow/sdk-$sdk" "$checkout"
+fi
 echo "sdk-$sdk $tag against $("$dw" --version)"
 
 export DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:$port" DURABLE_WORKFLOW_AUTH_TOKEN="$token"
@@ -32,7 +37,7 @@ start_server() {
   return 1
 }
 
-cd "$work/sdk"
+cd "$checkout"
 case "$sdk" in
   go)
     # The tests start the development server themselves, from a pinned release
@@ -50,7 +55,6 @@ case "$sdk" in
     DW_TEST_DEV_SERVER=1 go test -count=1 -v ./...
     ;;
   php)
-    composer install --no-interaction --prefer-dist --no-progress
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
     export DURABLE_WORKFLOW_RUNTIME_URL="$DURABLE_WORKFLOW_SERVER_URL"
     export DURABLE_WORKFLOW_SESSION_CAPABILITIES_URL="$DURABLE_WORKFLOW_SERVER_URL"
@@ -68,7 +72,7 @@ case "$sdk" in
     start_server
     export DURABLE_WORKFLOW_LOCAL_ISOLATED=1 DURABLE_WORKFLOW_SESSION_ISOLATED=1 \
       DURABLE_WORKFLOW_STICKY_ISOLATED=1 DURABLE_WORKFLOW_CAPACITY_ISOLATED=1
-    DURABLE_WORKFLOW_EXPECT_SERVER_VERSION="$(sed -n 's/^release = "\(.*\)"$/\1/p' "$OLDPWD/Cargo.toml")"
+    DURABLE_WORKFLOW_EXPECT_SERVER_VERSION="$(sed -n 's/^release = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
     export DURABLE_WORKFLOW_EXPECT_SERVER_VERSION
     arguments=()
     for file in tests/*_server.rs; do

@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: [go, php, python, rust, typescript]
+        sdk: [go, python, rust, typescript]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -70,7 +70,7 @@ jobs:
       - name: Bootstrap verified dependency trust
         uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
         with:
-          clients: pip,python,cargo,composer,curl,git
+          clients: pip,python,cargo,curl,git
       - if: ${{ matrix.sdk == 'typescript' }}
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
         with:
@@ -94,3 +94,49 @@ jobs:
         run: |
           chmod +x bin/dw
           scripts/ci/sdk-live-tests.sh "$SDK" "$SDK_TAG" "$PWD/bin/dw" "$RUNNER_TEMP/live"
+
+  # Composer needs its own trusted setup, right before the installation.
+  php:
+    name: php
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8
+        with:
+          name: dw
+          path: bin
+      - name: Check out the newest release of the SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api repos/durable-workflow/sdk-php/releases/latest --jq .tag_name)"
+          git clone --quiet --depth 1 --branch "$tag" https://github.com/durable-workflow/sdk-php sdk
+          echo "SDK_TAG=$tag" >> "$GITHUB_ENV"
+      - name: Select Ubuntu's Python 3.12
+        run: |
+          /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          echo /usr/bin >> "$GITHUB_PATH"
+      - name: Select authenticated dependency trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5  # clean-trust
+        with:
+          clients: pip,python,composer,curl,git
+      - name: Install PHP 8.3
+        uses: durable-workflow/.github/.github/actions/setup-php-linux@411a14ac07d32073eed6ab4977f2825eba4739a7  # bound-linux-php
+        with:
+          php-version: '8.3'
+          tools: composer:2.10.3,phpunit:11.5.57
+          coverage: none
+      - name: Verify Composer trust before requests
+        uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5  # clean-trust
+        with:
+          working-directory: sdk
+      - run: composer install --no-interaction --prefer-dist --no-progress
+        working-directory: sdk
+      - name: Run the SDK's live tests
+        run: |
+          chmod +x bin/dw
+          scripts/ci/sdk-live-tests.sh php "$SDK_TAG" "$PWD/bin/dw" "$RUNNER_TEMP/live" "$PWD/sdk"

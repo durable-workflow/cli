@@ -98,6 +98,10 @@ case "$sdk" in
       if curl --fail --silent http://127.0.0.1:8081/api/ready > /dev/null; then break; fi
       sleep 1
     done
+    curl --fail --silent --show-error http://127.0.0.1:8081/api/ready > /dev/null
+    # Prove that a test can pass there, or every failure would look like a shared one.
+    DURABLE_WORKFLOW_SERVER_URL=http://127.0.0.1:8081 \
+      cargo test --locked --quiet --test activity_identity_server -- --ignored --test-threads=1
     different=0
     while read -r file name; do
       one=(cargo test --locked --quiet --test "$file" -- --ignored --exact "$name")

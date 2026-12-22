@@ -463,6 +463,35 @@ fn debug_reads_the_selected_run() {
 }
 
 #[test]
+fn debug_says_why_a_run_is_blocked() {
+    for (blocked, terminal) in [(true, false), (false, false), (true, true)] {
+        let scratch = Scratch::new();
+        let mut body = workflow("waiting");
+        body["workflow_id"] = json!("order-2");
+        body["execution"] = json!({"status": "waiting", "is_terminal": terminal});
+        body["latest_workflow_task_failure"] = json!({
+            "message": "the command doesn't match the history",
+            "replay_blocked": blocked,
+            "recorded_at": "2026-12-22T22:33:43Z"
+        });
+        body["control_plane"] = contract("debug");
+        let server = Server::new(info(), vec![ok(body)]);
+        let output = scratch.run(&server.url, &["debug", "workflow", "order-2"]);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout.contains("  2026-12-22T22:33:43Z: the command doesn't match the history\n"),
+            !terminal,
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.contains("then dw workflow:repair order-2\n"),
+            blocked && !terminal,
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn watch_polls_until_terminal_and_reports_changes() {
     let scratch = Scratch::new();
     let server = Server::new(

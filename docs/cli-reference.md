@@ -289,8 +289,8 @@ recognize. This candidate view requires a Server runtime that supplies
 `durable-workflow.cancellation-cascade/v1` diagnostics.
 
 Use `dw debug workflow <id>` when support needs a single stuck-run capture:
-execution state, pending workflow/activity tasks, task queue backlog and
-pollers, recent failures, and compatibility metadata.
+execution state, the last failed workflow task, pending workflow/activity tasks,
+task queue backlog and pollers, recent failures, and compatibility metadata.
 
 ## Shell Completion
 

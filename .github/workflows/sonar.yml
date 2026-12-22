@@ -1,8 +1,8 @@
 name: SonarQube
 
+# Pull requests only: SonarCloud reports a quality gate for them and for the
+# default branch, but not for a push to this one.
 on:
-  push:
-    branches: ['2.3.x']
   pull_request:
     branches: ['2.3.x']
 
@@ -10,13 +10,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: sonar-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analysis:
     name: SonarQube analysis
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

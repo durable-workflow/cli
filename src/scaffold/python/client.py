@@ -14,7 +14,12 @@ and return Python values, including bytes.
 Needs Durable Workflow Server {{server}} or later, and Python 3.9 or later with
 nothing installed. Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN
 and DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
-That Server needs its Avro JSON settings on. This script names any it misses.
+start and result work on any such Server. The other commands each need a setting,
+which is off by default:
+
+  signal    DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true
+  update    DW_AVRO_JSON_UPDATE_INPUT_ENABLED=true
+  message   DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED=true
 """
 import base64
 import json
@@ -66,7 +71,8 @@ def result(workflow_id):
 
 def signal(workflow_id, name, arguments, request_id=None):
     return send(workflow_id, f"signal/{quote(name, safe='')}", "request_id", request_id, list(arguments),
-                "avro_json_signal_input_v1", "DW_AVRO_JSON_SIGNAL_INPUT_ENABLED")
+                "avro_json_signal_input_v1", "DW_AVRO_JSON_SIGNAL_INPUT_ENABLED",
+                " Or send this signal with: dw workflow:signal WORKFLOW_ID NAME --input='[true]'")
 
 
 def update(workflow_id, name, arguments, request_id=None):
@@ -79,7 +85,7 @@ def message(workflow_id, stream, value, message_id=None):
                 "avro_json_message_stream_input_v1", "DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED")
 
 
-def send(workflow_id, path, id_field, request_id, value, capability, setting):
+def send(workflow_id, path, id_field, request_id, value, capability, setting, instead=""):
     request_id = request_id or uuid.uuid4().hex
     status, answer = persist("POST", f"/workflows/{quote(workflow_id, safe='')}/{path}",
                              {id_field: request_id, "input": envelope(value)})
@@ -87,7 +93,7 @@ def send(workflow_id, path, id_field, request_id, value, capability, setting):
         found, info = call("GET", "/cluster/info")
         if found == 200 and capability not in (info.get("capabilities") or {}):
             raise Refused(f"{problem(status, answer)}. The Server doesn't accept Avro JSON here. "
-                          f"Start it with {setting}=true.")
+                          f"Start it with {setting}=true.{instead}")
     return accepted(status, answer, f"REQUEST_ID={request_id}")
 
 

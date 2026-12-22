@@ -4,7 +4,8 @@
 The protocol tests answer the scripts from a small HTTP stub, to check what a
 real Server can't be made to do on request. The end-to-end tests run every
 template against the Server built into dw. The settings tests run a published
-Server image with Docker, because the built-in one has every setting on.
+Server image with Docker, because the built-in one has every setting on. With
+both at hand, one test also compares what the two Servers offer to workers.
 
   python3 scripts/ci/test_scaffold.py --dw target/debug/dw [--server-image IMAGE] [unittest options]
 """
@@ -560,7 +561,7 @@ def start_server(test, avro_json):
                 "DW_HISTORY_PAGE_SIZE_DEFAULT": "3"}
     if avro_json != AVRO_JSON_SETTINGS:
         # server:start-dev has all of them on, so this needs the published Server.
-        variables = {"DW_AUTH_TOKEN": TOKEN, "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
+        variables = {**settings, "DW_AUTH_TOKEN": TOKEN, "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
                      **{f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in avro_json}}
         command = ["docker", "run", "--rm", "--network=host",
                    *(f"--env={name}={value}" for name, value in variables.items()), OPTIONS.server_image]
@@ -632,6 +633,73 @@ class Settings(unittest.TestCase):
                         self.assertEqual(missing, re.findall(r"DW_\S+=true", result.stderr), result.stderr)
                         # No worker declared the update, so it's refused either way.
                         self.assertEqual(name not in on or command == "update", result.returncode != 0)
+
+
+    def test_a_waiting_worker_says_how_its_signal_can_arrive(self):
+        url = start_server(type(self), self.WORKFLOW)
+        for language in LANGUAGES:
+            with self.subTest(language=language.lang):
+                queue = f"signal-{language.lang}"
+                directory = self.directory / queue
+                generate(language, directory, queue=queue)
+                worker = Script(with_handle(language, "workflow", directory, "waits", language.any_step), url)
+                self.addCleanup(worker.close)
+
+                def client(*arguments):
+                    return subprocess.run([str(directory / language.client), *arguments], env=environment(url),
+                                          capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, client("start", queue, '[[{"signal": "go"}, {"signal": "go"}]]').returncode)
+                advice = "dw workflow:signal WORKFLOW_ID NAME --input='[true]'"
+                worker.wait_for("DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true")
+                self.assertIn(advice, worker.log())
+                self.assertIn(advice, client("signal", queue, "go", "[1]").stderr)
+                # The advice works on this Server, without a restart.
+                for value in ("[1]", "[2]"):
+                    sent = subprocess.run([OPTIONS.dw, "workflow:signal", queue, "go", f"--input={value}",
+                                           f"--server={url}", f"--token={TOKEN}"],
+                                          capture_output=True, text=True, timeout=60)
+                    self.assertEqual(0, sent.returncode, sent.stderr + sent.stdout)
+                result = client("result", queue)
+                self.assertEqual([[1], [2]], json.loads(result.stdout), result.stderr)
+                self.assertEqual(1, worker.log().count(advice))
+
+
+class DevelopmentServer(unittest.TestCase):
+    """What works on server:start-dev must work on the published Server of the same version."""
+
+    # Local scripts from dw scaffold need these. A worker sees no difference
+    # unless it asks for Avro JSON, which no SDK does by itself.
+    ON_PURPOSE = {
+        "capabilities": {"avro_json_activity_worker_input_v1", "avro_json_workflow_worker_input_v1",
+                         "avro_json_signal_input_v1", "avro_json_update_input_v1", "avro_json_message_stream_input_v1"},
+        "server_capabilities": {"avro_json_activity_arguments_v1", "avro_json_activity_arguments_v2",
+                                "avro_json_workflow_task_responses_v1", "avro_json_workflow_task_responses_v2"},
+    }
+
+    def setUp(self):
+        if not OPTIONS.server_image:
+            self.skipTest("needs --server-image")
+        self.maxDiff = None
+
+    def cluster_info(self, avro_json):
+        request = urllib.request.Request(start_server(type(self), avro_json) + "/api/cluster/info",
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            info = json.load(response)
+        # These two differ on every Server, or follow from the capabilities.
+        del info["server_id"], info["worker_protocol"]["answer_capabilities_digest"]
+        return info
+
+    def test_it_offers_the_same_as_the_published_server(self):
+        development, published = self.cluster_info(AVRO_JSON_SETTINGS), self.cluster_info(())
+        protocol = development["worker_protocol"]
+        for name, members in (("capabilities", development["capabilities"]),
+                              ("server_capabilities", protocol["server_capabilities"]),
+                              ("server_capabilities", protocol["answer_capabilities"])):
+            for capability in self.ON_PURPOSE[name]:
+                self.assertIn(capability, members)
+                del members[capability]
+        self.assertEqual(published, development)
 
 
 class EndToEndCases:

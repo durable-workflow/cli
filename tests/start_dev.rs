@@ -359,6 +359,12 @@ fn accepts_avro_json_workers_and_clients() {
             "{capability}: {cluster}"
         );
     }
+    // As on the published Server image (cli#241). scripts/ci/test_scaffold.py
+    // compares everything the two offer.
+    assert_eq!(
+        cluster["worker_protocol"]["server_capabilities"]["workflow_task_turns"]["supported"], true,
+        "{cluster}"
+    );
 }
 
 #[test]

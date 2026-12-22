@@ -7,7 +7,15 @@
 # Needs Durable Workflow Server {{server}} or later, and Python 3.9 or later with
 # nothing installed. Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN
 # and DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
-# That Server needs its Avro JSON settings on. This script names any it misses.
+# That Server needs these settings, which are off by default:
+#
+#   DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED=true
+#   DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED=true
+#   DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true
+#
+# A workflow that waits for a signal gets it from an SDK or `dw workflow:signal`.
+# The script from `dw scaffold client` can send one too, once the Server also has
+# DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true.
 #
 # This worker doesn't replay workflow code as an SDK does. Each time a step ends,
 # it calls handle() with the results so far, and handle() names the next step.
@@ -99,10 +107,22 @@ def do_task(worker, task):
     if status == 200:
         log(f"{task['workflow_id']}: {command['type']} "
             f"{command.get('activity_type') or command.get('signal_name') or ''}")
+        if command["type"] == "open_signal_wait":
+            signal_hint(worker)
     elif status in (400, 413, 422):
         retry_task(path, fence, task, f"The Server refused the step: {problem(status, answer)}")
     else:
         log(f"The step wasn't recorded: {problem(status, answer)}")
+
+
+def signal_hint(worker):
+    """Says once how a signal can arrive when the Server refuses it from the client script."""
+    if worker.takes_signals:
+        return
+    worker.takes_signals = True
+    log("Send the signal with an SDK or: dw workflow:signal WORKFLOW_ID NAME --input='[true]'")
+    log("The script from dw scaffold client can't. For that, start the Server with "
+        "DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true.")
 
 
 def steps_of(events):

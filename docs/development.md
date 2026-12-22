@@ -32,7 +32,8 @@ python3 scripts/ci/test_scaffold.py --dw target/debug/dw
 ```
 
 The end-to-end cases use `dw server:start-dev`. The cases for Servers with some
-settings off need Docker and `--server-image`, for example
+settings off, and the comparison of the built-in Server with the published one,
+need Docker and `--server-image`, for example
 `--server-image ghcr.io/durable-workflow/server:3.74.0`. CI uses the release
 that `dw` embeds.
 

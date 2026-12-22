@@ -276,6 +276,7 @@ class Worker:
         if (strict.get("capability"), strict.get("phase")) != ("avro_json_strict_v1", self.kind):
             die("The Server didn't confirm strict Avro JSON, so this worker won't poll.")
         self.token = answer["registration_token"]
+        self.takes_signals = "avro_json_signal_input_v1" in (info.get("capabilities") or {})
         log(f"Registered {self.id} for {self.kind} {self.type_name} on queue {self.queue}.")
 
     def poll(self):

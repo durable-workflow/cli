@@ -7,7 +7,15 @@
 # Needs Durable Workflow Server {{server}} or later, bash, curl, and jq 1.7 or later.
 # Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN and
 # DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
-# That Server needs its Avro JSON settings on. This script names any it misses.
+# That Server needs these settings, which are off by default:
+#
+#   DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED=true
+#   DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED=true
+#   DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true
+#
+# A workflow that waits for a signal gets it from an SDK or `dw workflow:signal`.
+# The script from `dw scaffold client` can send one too, once the Server also has
+# DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true.
 #
 # This worker doesn't replay workflow code as an SDK does. Each time a step ends,
 # it calls handle() with the results so far, and handle() names the next step.
@@ -51,6 +59,14 @@ handle() {
 
 # shellcheck source=avro_json.sh
 . "$(dirname "$0")/avro_json.sh"
+
+# Says once how a signal can arrive when the Server refuses it from the client script.
+signal_hint() {
+  [ -z "${hinted:-}" ] && ! jq -e '.capabilities | has("avro_json_signal_input_v1")' <<<"$info" >/dev/null || return 0
+  hinted=yes
+  log "Send the signal with an SDK or: dw workflow:signal WORKFLOW_ID NAME --input='[true]'"
+  log "The script from dw scaffold client can't. For that, start the Server with DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true."
+}
 
 do_task() {
   local path fence events state step commands
@@ -110,7 +126,8 @@ do_task() {
 
   persist POST "$path/complete" < <(jq -c --argjson fence "$fence" '$fence + .' <<<"$commands")
   case $status in
-    200) log "$(jq -r .workflow_id <<<"$task"): $(jq -r '.commands[0] | "\(.type) \(.activity_type // .signal_name // "")"' <<<"$commands")" ;;
+    200) log "$(jq -r .workflow_id <<<"$task"): $(jq -r '.commands[0] | "\(.type) \(.activity_type // .signal_name // "")"' <<<"$commands")"
+      ! jq -e '.commands[0].type == "open_signal_wait"' <<<"$commands" >/dev/null || signal_hint ;;
     400 | 413 | 422) retry_task "The Server refused the step: $(problem)" ;;
     *) log "The step wasn't recorded: $(problem)" ;;
   esac

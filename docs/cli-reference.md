@@ -390,6 +390,12 @@ is needed. It works from an empty directory, creates the schema and default
 namespace, and runs its own timers and maintenance. Application SDK workers
 run separately.
 
+It offers workers the same capabilities as the published Server image of its
+version with default settings. It also has the Avro JSON settings on, for the
+scripts from [`dw scaffold`](#workers-and-clients-without-an-sdk). SDKs use
+those only when you turn Avro JSON on in the SDK. On another Server, turn them
+on there too.
+
 The default address is `127.0.0.1:8080`. Only loopback binds are accepted.
 `--host=localhost` and `--host=::1` are supported. `--port=0` chooses an available
 port and prints the selected URL. The bundled database driver is `sqlite`.
@@ -936,14 +942,22 @@ Server 3.74.0 or later. A worker that finds an earlier Server says so
 and stops. They connect with `DURABLE_WORKFLOW_SERVER_URL`,
 `DURABLE_WORKFLOW_AUTH_TOKEN` and `DURABLE_WORKFLOW_NAMESPACE`, and without
 these to `dw server:start-dev`. That Server has the Avro JSON settings on.
-On any other Server they're off until you turn them on. A script names the ones
-it misses:
+On any other Server they're off until you turn them on. `dw scaffold` prints
+the ones that a script needs, and so does the start of the script. A script
+also names the ones it misses:
 
 | Script | Server settings, each `true` |
 | --- | --- |
 | Activity worker | `DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED`, `DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED`, `DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED` |
 | Workflow worker | `DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED`, `DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED`, `DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED` |
 | Client: `signal`, `update`, `message` | `DW_AVRO_JSON_SIGNAL_INPUT_ENABLED`, `DW_AVRO_JSON_UPDATE_INPUT_ENABLED`, `DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED` |
+
+A workflow worker that waits for a signal doesn't need the client's setting.
+Without it, send the signal with an SDK or with `dw`:
+
+```bash
+dw workflow:signal order-1 approval --input='[true]'
+```
 
 **The one function you edit.** An activity worker's `handle()` gets the
 activity's arguments and gives back its result. In bash it gets them as a JSON

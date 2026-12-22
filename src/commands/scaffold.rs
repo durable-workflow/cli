@@ -11,6 +11,17 @@ use std::path::{Path, PathBuf};
 /// The first Server that accepts workers without an SDK (Server #1984).
 /// Every generated file names it.
 const MINIMUM_SERVER: &str = "3.74.0";
+/// What each script needs from a Server, where these settings are off by default.
+const ACTIVITY_SETTINGS: &str = "  DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED=true
+  DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED=true
+  DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true";
+const WORKFLOW_SETTINGS: &str = "  DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED=true
+  DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED=true
+  DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true
+  DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true  (only for signals from the script of dw scaffold client)";
+const CLIENT_SETTINGS: &str = "  DW_AVRO_JSON_SIGNAL_INPUT_ENABLED=true          (for signal)
+  DW_AVRO_JSON_UPDATE_INPUT_ENABLED=true          (for update)
+  DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED=true  (for message)";
 
 struct Template {
     /// The file name, or its ending when it starts with the workflow or
@@ -173,7 +184,13 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
         format!("Edit handle() in {script}, then run it.")
     });
     formatter::writeln_out(&format!(
-        "It needs Durable Workflow Server {MINIMUM_SERVER} or later."
+        "It needs Durable Workflow Server {MINIMUM_SERVER} or later. dw server:start-dev is ready for it.\n\
+         On another Server, turn on:\n{}",
+        match (what, input.opt_str("kind")) {
+            ("client", _) => CLIENT_SETTINGS,
+            (_, Some("activity")) => ACTIVITY_SETTINGS,
+            _ => WORKFLOW_SETTINGS,
+        }
     ));
     Ok(0)
 }

@@ -31,10 +31,10 @@ bash, curl, jq 1.7 or later and ShellCheck, and takes about four minutes:
 python3 scripts/ci/test_scaffold.py --dw target/debug/dw
 ```
 
-The end-to-end cases use `dw server:start-dev`. While the embedded Native
-Server is older than the scripts need, pass `--server` with the path of a
-`durable-workflow-server` built from a commit that's new enough, as the
-`scaffold` job in `build.yml` does.
+The end-to-end cases use `dw server:start-dev`. The cases for Servers with some
+settings off need Docker and `--server-image`, for example
+`--server-image ghcr.io/durable-workflow/server:3.74.0`. CI uses the release
+that `dw` embeds.
 
 `tests/fixtures/avro-json/value-v2.json` is a copy of the shared Avro JSON
 vectors in `durable-workflow/.github` (`conformance/payloads`).

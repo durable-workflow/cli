@@ -25,7 +25,7 @@ python3 scripts/ci/test-installers.py
 ```
 
 To test a change in `src/scaffold/`, run the generated scripts. This needs
-bash, curl, jq 1.7 or later and ShellCheck, and takes about two minutes:
+bash, curl, jq 1.7 or later and ShellCheck, and takes about four minutes:
 
 ```bash
 python3 scripts/ci/test_scaffold.py --dw target/debug/dw

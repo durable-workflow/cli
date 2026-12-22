@@ -7,6 +7,7 @@
 # Needs Durable Workflow Server {{server}} or later, bash, curl, and jq 1.7 or later.
 # Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN and
 # DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
+# That Server needs its Avro JSON settings on. This script names any it misses.
 #
 # Retries: the workflow that starts the activity decides them, not this worker.
 # Without a retry policy an activity gets ONE attempt. If this worker is killed
@@ -16,8 +17,8 @@
 # Start more copies to run more activities at once. Each copy runs one.
 set -uo pipefail
 
-TYPE={{type}}
-QUEUE={{queue}}
+TYPE='{{type}}'
+QUEUE='{{queue}}'
 
 # $1 is a JSON array with the activity's arguments. Print the result as JSON.
 # The activity fails when a command here fails, and stderr becomes its message.

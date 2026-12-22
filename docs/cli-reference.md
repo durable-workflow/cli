@@ -897,8 +897,8 @@ other Server `dw` refuses with exit 8 before sending the request.
 
 ### Workers and Clients Without an SDK
 
-`dw scaffold` writes a small bash worker or client for a place where an SDK
-doesn't fit, such as a cron job, a CI step or a minimal container:
+`dw scaffold` writes a small bash or Python worker or client for a place where
+an SDK doesn't fit, such as a cron job, a CI step or a minimal container:
 
 ```bash
 # A worker for the activity type greet
@@ -922,18 +922,22 @@ dw server:start-dev            # in its own terminal
 ./client.sh result hello-1     # "Hello, Ada!"
 ```
 
-`--out` chooses the directory, and `--lang=bash` is the default. Each script
-reads `avro_json.sh`, which is written beside it, so copy the two together.
-They're yours to edit. `dw` never replaces a file you changed unless you pass
+`--lang=python` writes the same in Python: `greet_activity_worker.py`,
+`greeting_workflow_worker.py` and `client.py`. Workers in both languages can
+serve one workflow. `--out` chooses the directory.
+
+Each script reads `avro_json.sh` or `avro_json.py`, which is written beside it,
+so copy the two together. They're yours to edit. `dw` never replaces a file you changed unless you pass
 `--force`.
 
-**Requirements.** The scripts need bash, curl and jq 1.7 or later, and Durable
-Workflow Server 3.74.0 or later. A worker that finds an earlier Server says so
+**Requirements.** Bash scripts need curl and jq 1.7 or later. Python scripts
+need Python 3.9 or later and nothing installed. Both need Durable Workflow
+Server 3.74.0 or later. A worker that finds an earlier Server says so
 and stops. They connect with `DURABLE_WORKFLOW_SERVER_URL`,
 `DURABLE_WORKFLOW_AUTH_TOKEN` and `DURABLE_WORKFLOW_NAMESPACE`, and without
 these to `dw server:start-dev`. That Server has the Avro JSON settings on.
-Turn them on yourself on any other Server, which also needs token
-authentication:
+On any other Server they're off until you turn them on. A script names the ones
+it misses:
 
 | Script | Server settings, each `true` |
 | --- | --- |
@@ -942,10 +946,12 @@ authentication:
 | Client: `signal`, `update`, `message` | `DW_AVRO_JSON_SIGNAL_INPUT_ENABLED`, `DW_AVRO_JSON_UPDATE_INPUT_ENABLED`, `DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED` |
 
 **The one function you edit.** An activity worker's `handle()` gets the
-arguments as a JSON array in `$1` and prints the result as JSON. The activity
-fails when a command in it fails, with stderr as the message. A workflow
-worker's `handle()` gets the arguments and the results so far, and prints the
-next step: an activity, a result or a failure.
+activity's arguments and gives back its result. In bash it gets them as a JSON
+array in `$1` and prints the result as JSON, and the activity fails when a
+command fails, with stderr as the message. In Python it gets and returns Python
+values, and the activity fails when it raises an exception. A workflow worker's
+`handle()` gets the arguments and the results so far, and gives back the next
+step: an activity, a result or a failure.
 
 **Retries.** The workflow decides how often an activity is tried, not the
 worker. Without a `retry_policy` an activity gets one attempt, so an activity
@@ -953,15 +959,18 @@ whose worker is killed fails. The generated workflow worker shows how to allow
 more. While `handle()` runs, the worker renews its claim on the activity.
 Ctrl+C or SIGTERM lets it finish and report first.
 
-**Value types.** JSON values keep their type and the order of their members:
+**Value types.** Values keep their type, and maps the order of their members.
+Python uses `int`, `float`, `str` and `bytes`. In bash and on both clients'
+command lines:
 
 - `7` is a whole number and `7.0` a decimal one. jq drops the `.0` when it
   calculates, so `14 / 2` is the whole number `7`. Use the `double` function
   from `avro_json.sh` to keep a result decimal:
   `jq "$AVRO_JSON .[0] / 2 | double"`.
 - Bytes are written as `{"$type": "bytes", "base64": "AP8="}`.
-- `client.sh start` sends plain JSON. It can't carry bytes, and `{}` reaches
-  the workflow as an empty array.
+
+A client's `start` sends plain JSON in either language. It can't carry bytes,
+and `{}` reaches the workflow as an empty array.
 
 **When to use an SDK instead.** A generated workflow worker suits a fixed
 series of activities. It doesn't replay workflow code, so signals, timers,

@@ -541,7 +541,8 @@
   "scaffold": {
    "options": {
     "lang": [
-     "bash"
+     "bash",
+     "python"
     ],
     "kind": [
      "activity",

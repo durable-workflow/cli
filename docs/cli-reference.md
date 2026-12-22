@@ -951,7 +951,40 @@ array in `$1` and prints the result as JSON, and the activity fails when a
 command fails, with stderr as the message. In Python it gets and returns Python
 values, and the activity fails when it raises an exception. A workflow worker's
 `handle()` gets the arguments and the results so far, and gives back the next
-step: an activity, a result or a failure.
+step:
+
+| Step | Its result, for the next call |
+| --- | --- |
+| `{"activity": "charge", "arguments": [25]}` | What the activity returned |
+| `{"signal": "approval"}` | The array of the signal's arguments, for example `[true]` |
+| `{"signal": "approval", "timeout_seconds": 300}` | The same, or `null` when the time ran out |
+| `{"sleep_seconds": 60}` | `null` |
+| `{"complete": value}` or `{"fail": "message"}` | The workflow ends |
+
+This workflow charges an order once somebody approves it:
+
+```bash
+handle() {
+  jq -c '.arguments[0] as $order | .results as $results
+    | if ($results | length) == 0 then {signal: "approval", timeout_seconds: 300}
+      elif $results[0] != [true] then {complete: "not approved"}
+      elif ($results | length) == 1 then {activity: "charge", arguments: [$order]}
+      else {complete: $results[1]} end' <<<"$1"
+}
+```
+
+```bash
+./client.sh signal order-1 approval '[true]'
+```
+
+A signal that arrives before its step isn't lost. Each step takes the oldest
+unused signal of its name. A worker that restarts continues the same wait, and
+the time doesn't start again.
+
+**Cancellation.** After a cancellation request, the worker ends the run as
+cancelled, whatever step it waits for. It calls `handle()` no more, so a
+workflow that has to clean up needs an SDK. An activity that already runs isn't
+interrupted, but its result is dropped.
 
 **Retries.** The workflow decides how often an activity is tried, not the
 worker. Without a `retry_policy` an activity gets one attempt, so an activity
@@ -972,10 +1005,10 @@ command lines:
 A client's `start` sends plain JSON in either language. It can't carry bytes,
 and `{}` reaches the workflow as an empty array.
 
-**When to use an SDK instead.** A generated workflow worker suits a fixed
-series of activities. It doesn't replay workflow code, so signals, timers,
-parallel steps, child workflows and versioned changes need an SDK. So do
-values larger than the namespace's external payload storage threshold, which
+**When to use an SDK instead.** A generated workflow worker suits one step
+after another. It doesn't replay workflow code, so updates, queries, parallel
+steps, child workflows, cleanup after a cancellation and versioned changes need
+an SDK. So do values larger than the namespace's external payload storage threshold, which
 these scripts can't read. They stop with a message when they meet one.
 
 ### Worker Protocol Diagnostics

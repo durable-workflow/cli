@@ -9,10 +9,11 @@
 # and DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
 # That Server needs its Avro JSON settings on. This script names any it misses.
 #
-# This worker doesn't replay workflow code as an SDK does. Each time an activity
-# finishes, it calls handle() with the results so far, and handle() names the
-# next step. That suits a fixed series of activities. For signals, timers,
-# parallel steps, child workflows or versioned changes, use an SDK.
+# This worker doesn't replay workflow code as an SDK does. Each time a step ends,
+# it calls handle() with the results so far, and handle() names the next step.
+# That suits one step after another, such as activities with an approval between
+# them. For updates, queries, parallel steps, child workflows, cleanup after a
+# cancellation or versioned changes, use an SDK.
 import time
 import traceback
 
@@ -23,12 +24,19 @@ QUEUE = "{{queue}}"
 
 
 def handle(arguments, results):
-    """Gets the workflow's arguments and the results of its finished activities,
+    """Gets the workflow's arguments and one result for each finished step,
     oldest first. Returns the next step:
 
-      {"activity": "name", "arguments": [...]}   run an activity
-      {"complete": value}                        finish with this result
-      {"fail": "message"}                        fail the workflow
+      {"activity": "name", "arguments": [...]}      run an activity
+      {"signal": "name", "timeout_seconds": 300}    wait for a signal
+      {"sleep_seconds": 60}                         wait for a time
+      {"complete": value}                           finish with this result
+      {"fail": "message"}                           fail the workflow
+
+    The result of a signal step is the list of the signal's arguments, or None
+    when the time ran out. Without timeout_seconds it waits for as long as it
+    takes. A signal that arrives before its step isn't lost. The result of
+    sleep_seconds is None, so count the results to see which steps are done.
 
     An activity gets ONE attempt unless its step allows more, for example with
       "retry_policy": {"max_attempts": 3, "backoff_seconds": [1, 10]}
@@ -47,6 +55,7 @@ def handle(arguments, results):
 # --- Nothing to edit below ---------------------------------------------------
 
 FAILED = ("ActivityFailed", "ActivityTimedOut", "ActivityCancelled")
+STEPS = {"ActivityScheduled": "activity", "SignalWaitOpened": "signal", "TimerScheduled": "timer"}
 
 
 def do_task(worker, task):
@@ -55,23 +64,29 @@ def do_task(worker, task):
              "registration_token": worker.token}
     try:
         events = history(path, fence, task)
-        results = [open_envelope(event["payload"].get("result"))
-                   for event in events if event["event_type"] == "ActivityCompleted"]
-        failed = [event for event in events if event["event_type"] in FAILED]
-        scheduled = [event for event in events if event["event_type"] == "ActivityScheduled"]
-        if len(scheduled) > len(results) + len(failed):
-            # Something else woke the workflow while its activity runs, such as a signal.
+        steps, ended = steps_of(events)
+        waiting = len(steps) > len(ended)
+        failed = [event for event in ended if event["event_type"] in FAILED]
+        cancelled = [event for event in events if event["event_type"] == "CooperativeCancellationRequested"]
+        if cancelled:
+            delivered = any(event["event_type"] == "CooperativeCancellationDelivered" for event in events)
+            request = cancelled[0]["payload"]["cancellation"]["request_id"]
+            if not delivered and not deliver_cancellation(path, fence, task, request, steps, waiting):
+                return
+            step = {"fail": "The run was cancelled."}
+        elif waiting:
+            # Something else woke the workflow while its step runs.
             status, answer = persist("POST", f"{path}/fail", {**fence, "failure": {
-                "type": "WorkflowTaskWaitingForHistory", "message": "Waiting for the activity to finish."}})
+                "type": "WorkflowTaskWaitingForHistory", "message": "Waiting for the step to finish."}})
             if status != 200:
                 log(f"Not recorded: {problem(status, answer)}")
             return
-        if failed:
+        elif failed:
             payload = failed[0]["payload"]
             step = {"fail": payload.get("message") or (payload.get("exception") or {}).get("message")
                     or failed[0]["event_type"]}
         else:
-            step = handle(arguments_of(task), results)
+            step = handle(arguments_of(task), [result_of(event) for event in ended])
         command = command_for(step)
     except (Exception, SystemExit) as error:
         # The workflow keeps its place, and the Server offers the task again, so
@@ -82,11 +97,50 @@ def do_task(worker, task):
 
     status, answer = persist("POST", f"{path}/complete", {**fence, "commands": [command]})
     if status == 200:
-        log(f"{task['workflow_id']}: {command['type']} {command.get('activity_type', '')}")
+        log(f"{task['workflow_id']}: {command['type']} "
+            f"{command.get('activity_type') or command.get('signal_name') or ''}")
     elif status in (400, 413, 422):
         retry_task(path, fence, task, f"The Server refused the step: {problem(status, answer)}")
     else:
         log(f"The step wasn't recorded: {problem(status, answer)}")
+
+
+def steps_of(events):
+    """The events that started each step, and those that ended them."""
+    def step_id(event):
+        # A signal, or the timeout of its wait, carries the ID of the wait. Other steps have a number.
+        return event["payload"].get("signal_wait_id") or event["payload"].get("sequence")
+
+    steps = [event for event in events if event["event_type"] in STEPS
+             and event["payload"].get("timer_kind") != "signal_timeout"]
+    ends = {}
+    for event in events:
+        if event["event_type"] in ("ActivityCompleted", *FAILED, "SignalReceived", "TimerFired"):
+            # Only the first event that ends a step counts.
+            ends.setdefault(step_id(event), event)
+    return steps, [ends[step_id(step)] for step in steps if step_id(step) in ends]
+
+
+def result_of(event):
+    if event["event_type"] == "SignalReceived":
+        return arguments_of(event["payload"])
+    return open_envelope(event["payload"].get("result"))
+
+
+def deliver_cancellation(path, fence, task, request, steps, waiting):
+    """Someone asked for the run to end. The Server closes it as cancelled once
+    the request has a place in the workflow and the workflow has ended."""
+    last = steps[-1]["payload"]["sequence"] if steps else 0
+    # The step that waits, or else the next one.
+    place = ({"sequence": last, "call_kind": STEPS[steps[-1]["event_type"]]} if waiting else
+             {"sequence": last + 1, "call_kind": "timer"})
+    status, answer = persist("POST", f"{path}/deliver-cancellation", {**fence, "request_id": request, **place})
+    if status == 200 and answer.get("delivered"):
+        return True
+    # An activity can ask to be waited for. The Server then took the task back.
+    if not answer.get("claim_released"):
+        retry_task(path, fence, task, f"The cancellation wasn't delivered: {problem(status, answer)}")
+    return False
 
 
 def command_for(step):
@@ -94,11 +148,15 @@ def command_for(step):
     if "activity" in step:
         return {"type": "schedule_activity", "activity_type": step.pop("activity"),
                 "arguments": envelope(step.pop("arguments", [])), **step}
+    if "signal" in step:
+        return {"type": "open_signal_wait", "signal_name": step.pop("signal"), **step}
+    if "sleep_seconds" in step:
+        return {"type": "start_timer", "delay_seconds": step["sleep_seconds"]}
     if "complete" in step:
         return {"type": "complete_workflow", "result": envelope(step["complete"])}
     if "fail" in step:
         return {"type": "fail_workflow", "message": step["fail"]}
-    raise ValueError("handle() must return an activity, complete or fail step")
+    raise ValueError("handle() must return one step: activity, signal, sleep_seconds, complete or fail")
 
 
 def history(path, fence, task):

@@ -253,7 +253,7 @@ class Worker:
 
         # The strict flag asks the Server never to send binary Avro.
         capabilities = {"activity": ["avro_json_activity_arguments_v2", "activity_delivery_release_v1"],
-                        "workflow": ["avro_json_workflow_task_responses_v2"]}[self.kind]
+                        "workflow": ["avro_json_workflow_task_responses_v2", "cooperative_cancellation"]}[self.kind]
         unsupported = {"supported": False, "minimum_protocol_version": "1.18"}
         status, answer = call("POST", "/worker/register", {
             "worker_id": self.id, "task_queue": self.queue,

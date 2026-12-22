@@ -64,6 +64,10 @@ class Bash:
           1) jq -c '{activity: "greet", arguments: [{do: "text", value: .results[0]}]}' <<<"$1" ;;
           *) jq -c '{complete: .results[1]}' <<<"$1" ;;
         esac'''
+    # The argument lists whole steps, as handle() prints them.
+    any_step = '''jq -c '(.results | length) as $done | .arguments[0]
+          | if $done < length then .[$done] else {complete: $r} end' --argjson r "$(jq .results <<<"$1")" <<<"$1"'''
+    slow = """sleep 3; echo '{"signal": "go"}'"""
     broken = "echo oops >&2; return 1"
     broken_message = "handle() failed with status 1."
 
@@ -109,6 +113,8 @@ class Python:
     if len(results) == 1:
         return {"activity": "greet", "arguments": [{"do": "text", "value": results[0]}]}
     return {"complete": results[1]}'''
+    any_step = "    return arguments[0][len(results)] if len(results) < len(arguments[0]) else {'complete': results}"
+    slow = "    time.sleep(3)\n    return {'signal': 'go'}"
     broken = "    raise RuntimeError('oops')"
     broken_message = "RuntimeError: oops"
 
@@ -691,6 +697,87 @@ class EndToEndCases:
         self.client("start", "types")
         self.assertEqual('[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]',
                          json.loads(self.client("result", "types").stdout))
+
+    def start_steps(self, workflow, *steps):
+        self.client("start", workflow, json.dumps([steps]))
+
+    def wait_for_event(self, workflow, kind, count=1):
+        until(lambda: self.kinds(workflow).count(kind) == count, 60, lambda: str(self.kinds(workflow)))
+
+    def test_signal_and_time_steps(self):
+        self.edited("activity", "actions", self.language.actions)
+        killed = self.edited("workflow", "any_step", self.language.any_step)
+        self.start_steps("waits", {"activity": "greet", "arguments": [{"do": "sleep", "seconds": 3}]},
+                         {"signal": "go"}, {"signal": "go", "timeout_seconds": 60}, {"sleep_seconds": 1},
+                         {"signal": "go", "timeout_seconds": 1}, {"signal": "later", "timeout_seconds": 600},
+                         {"signal": "bare"})
+        # Before their steps, in this order, and one that no step waits for.
+        self.wait_for_event("waits", "ActivityScheduled")
+        for name, arguments in (("go", "[true]"), ("other", "[0]"), ("go", '[2.0, {"z": 1, "a": 2}]')):
+            self.client("signal", "waits", name, arguments)
+        self.wait_for_event("waits", "SignalWaitOpened", 4)
+        # A new worker continues the same wait.
+        os.killpg(killed.process.pid, signal.SIGKILL)
+        self.worker("any_step")
+        self.client("signal", "waits", "other", "[0]")
+        self.client("signal", "waits", "later", '["now"]')
+        self.wait_for_event("waits", "SignalWaitOpened", 5)
+        self.client("signal", "waits", "bare")
+        self.assertEqual(["slept", [True], [2.0, {"z": 1, "a": 2}], None, None, ["now"], []],
+                         json.loads(self.client("result", "waits").stdout))
+        # The pause and the wait that ran out. The other waits got their signal first.
+        self.assertEqual(2, self.kinds("waits").count("TimerFired"))
+
+    def test_an_invalid_step_keeps_the_run_open(self):
+        worker = self.edited("workflow", "any_step", self.language.any_step)
+        for workflow, step, message in (
+                ("refused", {"signal": "go", "timeout_seconds": -1}, "The Server refused the step: HTTP 422"),
+                ("unknown", {"wait": 1}, "one step: activity, signal, sleep_seconds, complete or fail")):
+            with self.subTest(workflow):
+                self.start_steps(workflow, step)
+                worker.wait_for(message)
+                # The run stays open for a corrected script, or until somebody cancels it.
+                self.cancel(workflow)
+                self.assert_cancelled(workflow)
+
+    def cancel(self, workflow):
+        run = self.api("GET", f"/workflows/{workflow}")["run_id"]
+        self.api("POST", f"/workflows/{workflow}/runs/{run}/request-cancellation", {"cleanup_timeout_seconds": 300})
+
+    def assert_cancelled(self, workflow):
+        self.assertIn(f"{workflow} cancelled", self.client("result", workflow, code=1).stderr)
+        closed = self.events(workflow)[-1]
+        self.assertEqual(("WorkflowCancelled", "completed"),
+                         (closed["event_type"], closed["payload"]["cancellation_cleanup"]["outcome"]))
+
+    def test_a_cancellation_request_ends_the_run_at_every_step(self):
+        self.edited("activity", "actions", self.language.actions)
+        self.edited("workflow", "any_step", self.language.any_step)
+        sleep = {"activity": "greet", "arguments": [{"do": "sleep", "seconds": 4}]}
+        for workflow, event, step in (
+                ("at-signal", "SignalWaitOpened", {"signal": "go"}),
+                ("at-timeout", "SignalWaitOpened", {"signal": "go", "timeout_seconds": 600}),
+                ("at-time", "TimerScheduled", {"sleep_seconds": 600}),
+                ("at-activity", "ActivityStarted", sleep)):
+            with self.subTest(workflow):
+                self.start_steps(workflow, {"sleep_seconds": 0}, step)
+                self.wait_for_event(workflow, event, 2 if event == "TimerScheduled" else 1)
+                self.cancel(workflow)
+                self.assert_cancelled(workflow)
+
+    def test_a_cancellation_request_between_steps(self):
+        # Before the first step, and while handle() chooses it.
+        self.start_steps("before", {"signal": "go"})
+        self.cancel("before")
+        worker = self.edited("workflow", "slow", self.language.slow)
+        self.assert_cancelled("before")
+        self.start_steps("during")
+        self.wait_for_event("during", "WorkflowStarted")
+        time.sleep(1)
+        self.cancel("during")
+        self.assert_cancelled("during")
+        # Server 3.74.0 refuses the step, and later ones take the task back.
+        self.assertRegex(worker.log(), "during: The Server refused the step|The step wasn't recorded")
 
     def test_long_runs_and_large_results(self):
         self.start_edited()

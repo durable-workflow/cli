@@ -10349,6 +10349,14 @@
     "--server={mock}",
     "--json"
    ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "An object is one argument and keeps its field names. 2.x sent the list of its values."
+    }
+   },
    "mock": [],
    "mock_routes": {
     "/api/schedules": {
@@ -15305,6 +15313,14 @@
     "{\"by\":10,\"meta\":{}}",
     "--json"
    ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "An object is one argument and keeps its field names. 2.x sent the list of its values."
+    }
+   },
    "mock": [],
    "mock_routes": {
     "/api/workflows/chk-42/update/quota.adjust": {

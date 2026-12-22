@@ -519,7 +519,7 @@ fn create_sends_the_2x_body_once() {
             "action": {
                 "workflow_type": "reports.Daily",
                 "task_queue": "reports",
-                "input": {"a": [1, []], "b": ["x"]},
+                "input": [{"a": [1, {}], "b": {"0": "x"}}],
                 "execution_timeout_seconds": 60
             },
             "overlap_policy": "skip",

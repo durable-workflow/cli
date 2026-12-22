@@ -249,7 +249,11 @@ fn signal_sends_one_request_with_a_generated_key_and_reports_it() {
     let body = server.body(0);
     let key = body["request_id"].as_str().unwrap().to_owned();
     assert!(is_generated(&key, "signal"), "{key}");
-    assert_eq!(body["input"], json!({"amount": 99.95}));
+    assert_eq!(
+        body["input"],
+        json!([{"amount": 99.95}]),
+        "an object is the one argument"
+    );
     let result = stdout_json(&output);
     assert_eq!(
         result["request_id"], key,
@@ -399,7 +403,7 @@ fn update_sends_wait_policy_key_and_input_and_reports_diagnostics() {
     let key = body["request_id"].as_str().unwrap().to_owned();
     assert!(is_generated(&key, "update"), "{key}");
     assert_eq!(body["wait_for"], "completed");
-    assert_eq!(body["input"], json!({"by": 10, "meta": []}));
+    assert_eq!(body["input"], json!([{"by": 10, "meta": {}}]));
     let result = stdout_json(&output);
     assert_eq!(result["request_id"], key);
     assert_eq!(result["state"], "completed");

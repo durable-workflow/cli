@@ -1199,7 +1199,7 @@
      "fields": [
       "stdout_text"
      ],
-     "reason": "The workflow:signal entry lists PHP main's --request-id option (cli#61, cli#72)."
+     "reason": "The workflow:signal entry lists the --request-id option PHP main had (cli#61, cli#72)."
     }
    }
   },
@@ -4443,7 +4443,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow list incompatible preflight",
@@ -13032,7 +13032,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow cancel batch any status",
@@ -14465,7 +14465,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal JSON",
@@ -14513,7 +14513,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal legacy server keeps the key",
@@ -14558,7 +14558,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal legacy server human",
@@ -14602,7 +14602,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal input JSON",
@@ -14652,7 +14652,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal run-id",
@@ -14701,7 +14701,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal blank request id",
@@ -14749,7 +14749,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal blank request id human",
@@ -14796,7 +14796,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id without value",
@@ -14844,7 +14844,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id too long",
@@ -14892,7 +14892,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id conflict JSON",
@@ -14926,7 +14926,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id conflict human",
@@ -14959,7 +14959,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal server error is unknown outcome JSON",
@@ -14984,7 +14984,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal server error is unknown outcome human",
@@ -15008,7 +15008,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal not found",
@@ -15033,7 +15033,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal invalid input keeps the key",
@@ -15082,7 +15082,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update human",
@@ -15139,7 +15139,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update JSON",
@@ -15197,7 +15197,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update minimal response JSON",
@@ -15281,7 +15281,7 @@
      }
     }
    },
-   "reference": "php-main",
+   "reference": "recorded",
    "expected_difference": {
     "*": {
      "fields": [
@@ -15289,7 +15289,7 @@
       "stderr",
       "stderr_category"
      ],
-     "reason": "PHP main prints a PHP 'Undefined array key \"outcome\"' warning (with its source path) when the Server omits outcome: on stdout or stderr depending on the PHP build's display_errors. This build prints the empty Outcome line without the warning."
+     "reason": "The recorded PHP source prints a PHP 'Undefined array key \"outcome\"' warning (with its source path) when the Server omits outcome: on stdout or stderr depending on the PHP build's display_errors. This build prints the empty Outcome line without the warning."
     }
    }
   },
@@ -15465,7 +15465,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update unknown wait policy human",
@@ -15507,7 +15507,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update rejected JSON",
@@ -15571,7 +15571,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update conflict JSON",
@@ -15606,7 +15606,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id ambiguous JSON",
@@ -15635,7 +15635,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow signal request id ambiguous human",
@@ -15663,7 +15663,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update request id ambiguous JSON",
@@ -15693,7 +15693,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update server error JSON",
@@ -15718,7 +15718,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow update not found JSON",
@@ -15830,7 +15830,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow start human",
@@ -16059,7 +16059,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow start duplicate policy alias",
@@ -16103,7 +16103,7 @@
      }
     }
    },
-   "reference": "php-main"
+   "reference": "recorded"
   },
   {
    "name": "workflow start invalid memo",

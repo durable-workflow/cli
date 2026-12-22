@@ -122,7 +122,7 @@ function compareReleaseVersions(left, right) {
 
 // The release version at which the Rust implementation takes over. Tags at
 // or above this core version (prereleases included) are built and published
-// by release-rust.yml; earlier tags by the PHP pipeline in release.yml.
+// by release-rust.yml; earlier tags by release.yml on the 2.3.x branch.
 const RUST_IMPLEMENTATION_CORE = ['2', '5', '0'];
 
 function releaseImplementation(version) {

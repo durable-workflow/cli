@@ -41,11 +41,16 @@ fi
 
 if [ "$#" -eq 0 ]; then
     set -- \
-        dw.phar \
         dw-linux-x86_64 \
         dw-linux-aarch64 \
         dw-macos-aarch64 \
+        dw-macos-x86_64 \
         dw-windows-x86_64.exe \
+        dw-linux-x86_64.dependencies.json \
+        dw-linux-aarch64.dependencies.json \
+        dw-macos-aarch64.dependencies.json \
+        dw-macos-x86_64.dependencies.json \
+        dw-windows-x86_64.dependencies.json \
         dw.rb \
         install.sh \
         install.ps1 \

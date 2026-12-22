@@ -1,0 +1,1450 @@
+{
+ "source": {
+  "commit": "a82ee026eb8a7e06621011ada906c56f98c6b6f0",
+  "php": "8.4.29"
+ },
+ "cases": {
+  "workflow list invalid status filter": {
+   "input_sha256": "6a5194e6530cb9df92661e5529d6fb43f21a170db60f4ccb747f6d8adfb672cc",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "Server contract expects --status to be one of [running, completed, failed]; got [bogus].",
+      "exit_code": 2,
+      "command": "workflow:list",
+      "namespace": "default",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:list --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow cancel batch invalid status": {
+   "input_sha256": "838a9427f2082ac839925ea0ac9e8ec4085bae18227f8082dc785e7fa71fbdb6",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "Server contract expects --status to be one of [running, completed, failed]; got [bogus].",
+      "exit_code": 2,
+      "command": "workflow:cancel",
+      "namespace": "default",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:cancel --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal human": {
+   "input_sha256": "48aa56d1649d596980d00106ae1c8f218b41454c3b4453ad2b0914356fdf76b6",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": null,
+    "stdout_text": "Signal sent\n  Workflow ID: chk-42\n  Namespace: default\n  Signal: approve\n  Outcome: signal_received\n  Command Status: accepted\n  Command ID: cmd-1\n  Request ID: approve-1\n  Retained: yes (original receipt returned for this request id)\n  Intent Verified: no (legacy receipt; the Server did not compare this command's intent with it)\n",
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal JSON": {
+   "input_sha256": "f1b1a7cf4099490db4efe0c4ca3e9b5d7b900154169392191d3a3e3689dd05ce",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": [
+     {
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "outcome": "signal_received",
+      "command_status": "accepted",
+      "command_id": "cmd-1",
+      "request_id": "approve-1",
+      "retained": true,
+      "intent_verified": false,
+      "control_plane": {
+       "schema": "durable-workflow.v2.control-plane-response",
+       "version": 1,
+       "operation": "signal",
+       "contract": {
+        "schema": "durable-workflow.v2.control-plane-response.contract",
+        "version": 1,
+        "legacy_field_policy": "reject_non_canonical",
+        "legacy_fields": [],
+        "required_fields": [],
+        "success_fields": []
+       },
+       "operation_name": "approve",
+       "operation_name_field": "signal_name",
+       "workflow_id": "chk-42"
+      },
+      "control_plane_schema": "durable-workflow.v2.control-plane-response",
+      "control_plane_schema_version": 1,
+      "control_plane_operation": "signal",
+      "operation": "signal",
+      "operation_name": "approve",
+      "operation_name_field": "signal_name",
+      "control_plane_version": "2",
+      "namespace": "default"
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal legacy server keeps the key": {
+   "input_sha256": "a6aad436fd318255166730d9a297bf27fb308bfecbeef6960514dc1e43c0d6a3",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": [
+     {
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "outcome": "signal_received",
+      "command_status": "accepted",
+      "command_id": "cmd-1",
+      "control_plane": {
+       "schema": "durable-workflow.v2.control-plane-response",
+       "version": 1,
+       "operation": "signal",
+       "contract": {
+        "schema": "durable-workflow.v2.control-plane-response.contract",
+        "version": 1,
+        "legacy_field_policy": "reject_non_canonical",
+        "legacy_fields": [],
+        "required_fields": [],
+        "success_fields": []
+       },
+       "operation_name": "approve",
+       "operation_name_field": "signal_name",
+       "workflow_id": "chk-42"
+      },
+      "control_plane_schema": "durable-workflow.v2.control-plane-response",
+      "control_plane_schema_version": 1,
+      "control_plane_operation": "signal",
+      "operation": "signal",
+      "operation_name": "approve",
+      "operation_name_field": "signal_name",
+      "control_plane_version": "2",
+      "namespace": "default",
+      "request_id": "approve-1"
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal legacy server human": {
+   "input_sha256": "47dd7b2d221fbfeca5290ff5ba7dbfc72456376c5e9e805e25489af3063db97b",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": null,
+    "stdout_text": "Signal sent\n  Workflow ID: chk-42\n  Namespace: default\n  Signal: approve\n  Outcome: signal_received\n  Command Status: accepted\n  Command ID: cmd-1\n  Request ID: approve-1\n",
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal input JSON": {
+   "input_sha256": "41ce3b4ffc10a6a1947415a193f1808df3490ab11c222cb83a9a7be3e8aa84fc",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": [
+     {
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "outcome": "signal_received",
+      "command_status": "accepted",
+      "command_id": "cmd-1",
+      "request_id": "approve-1",
+      "retained": true,
+      "intent_verified": false,
+      "control_plane": {
+       "schema": "durable-workflow.v2.control-plane-response",
+       "version": 1,
+       "operation": "signal",
+       "contract": {
+        "schema": "durable-workflow.v2.control-plane-response.contract",
+        "version": 1,
+        "legacy_field_policy": "reject_non_canonical",
+        "legacy_fields": [],
+        "required_fields": [],
+        "success_fields": []
+       },
+       "operation_name": "approve",
+       "operation_name_field": "signal_name",
+       "workflow_id": "chk-42"
+      },
+      "control_plane_schema": "durable-workflow.v2.control-plane-response",
+      "control_plane_schema_version": 1,
+      "control_plane_operation": "signal",
+      "operation": "signal",
+      "operation_name": "approve",
+      "operation_name_field": "signal_name",
+      "control_plane_version": "2",
+      "namespace": "default"
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal run-id": {
+   "input_sha256": "594016906de4f272ad27bbd4850151ba55adb48b741ecff8351fc5a0394af4c4",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": [
+     {
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "outcome": "signal_received",
+      "command_status": "accepted",
+      "command_id": "cmd-1",
+      "request_id": "approve-1",
+      "retained": true,
+      "intent_verified": false,
+      "control_plane": {
+       "schema": "durable-workflow.v2.control-plane-response",
+       "version": 1,
+       "operation": "signal",
+       "contract": {
+        "schema": "durable-workflow.v2.control-plane-response.contract",
+        "version": 1,
+        "legacy_field_policy": "reject_non_canonical",
+        "legacy_fields": [],
+        "required_fields": [],
+        "success_fields": []
+       },
+       "operation_name": "approve",
+       "operation_name_field": "signal_name",
+       "workflow_id": "chk-42"
+      },
+      "control_plane_schema": "durable-workflow.v2.control-plane-response",
+      "control_plane_schema_version": 1,
+      "control_plane_operation": "signal",
+      "operation": "signal",
+      "operation_name": "approve",
+      "operation_name_field": "signal_name",
+      "control_plane_version": "2",
+      "namespace": "default"
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal blank request id": {
+   "input_sha256": "1de7a2b6c734b769177fcd5fcbb2d3ffdb60d839290ab86c1b23ba920f8d1e1a",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "--request-id must not be empty or whitespace-only.",
+      "exit_code": 2,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:signal --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal blank request id human": {
+   "input_sha256": "52f4de82110c2bfbb67f330191d9198a8b7ce307b3d38e73dd0b04a43c0a53c3",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "--request-id must not be empty or whitespace-only.\nNamespace: default\nNext steps:\n  - Review the command usage and option values before retrying.\n    Try: dw workflow:signal --help\n",
+    "config": null
+   }
+  },
+  "workflow signal request id without value": {
+   "input_sha256": "eae54f49a7492f8cfa05e1da6b6871d85654eb7beb4021f02c2a8d724775ab27",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "--request-id must not be empty or whitespace-only.",
+      "exit_code": 2,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:signal --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal request id too long": {
+   "input_sha256": "4f78ea20153b8c978f563c4d7be82738423bd5aaf4bd7f445f2ca215ae6d1dde",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "--request-id must be 1 to 255 Unicode characters; got 256 characters.",
+      "exit_code": 2,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:signal --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal request id conflict JSON": {
+   "input_sha256": "9db12850d7937d4a4c0e4bfb77a17d450b7ae63deadf9e70ce4d86152ba17d3f",
+   "result": {
+    "exit_code": 9,
+    "stdout_json": [
+     {
+      "error": "Server error: Request id already used.",
+      "exit_code": 9,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 409,
+      "reason": "request_id_conflict",
+      "retained_command_id": "cmd-0",
+      "retained_command_type": "update",
+      "retained_outcome": "update_accepted",
+      "conflict": [
+       "command_type",
+       "name"
+      ],
+      "message": "Request id already used.",
+      "server_response": {
+       "message": "Request id already used.",
+       "reason": "request_id_conflict",
+       "request_id": "approve-1",
+       "retained_command_id": "cmd-0",
+       "retained_command_type": "update",
+       "retained_outcome": "update_accepted",
+       "conflict": [
+        "command_type",
+        "name"
+       ]
+      },
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "request_id.conflict",
+        "severity": "error",
+        "message": "Request id [approve-1] already identifies a update command with a different command_type/name. Repeat that original command unchanged to read its receipt, or pass a new --request-id to record a new command."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal request id conflict human": {
+   "input_sha256": "c7e4bee8a1f10e5a6f1d0c1c0fb89a9f617638d8a390604132765a1a2cf702c6",
+   "result": {
+    "exit_code": 9,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server error: Request id already used.\nNamespace: default\nRequest ID: approve-1\nReason: request_id_conflict\nRetained command: id cmd-0, type update, outcome update_accepted\nConflicting parts: command_type, name\nNext steps:\n  - Request id [approve-1] already identifies a update command with a different command_type/name. Repeat that original command unchanged to read its receipt, or pass a new --request-id to record a new command.\n",
+    "config": null
+   }
+  },
+  "workflow signal server error is unknown outcome JSON": {
+   "input_sha256": "ae07e1d8fba36f660914c84909ba96cf94e1d768b6ac6f1bf78a5c12a39065b3",
+   "result": {
+    "exit_code": 6,
+    "stdout_json": [
+     {
+      "error": "Server error: Database unavailable.",
+      "exit_code": 6,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 503,
+      "message": "Database unavailable.",
+      "server_response": {
+       "message": "Database unavailable."
+      },
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "server.error",
+        "severity": "error",
+        "message": "Check server health and logs before retrying the command.",
+        "command": "dw server:health --output=json"
+       },
+       {
+        "id": "request_id.retry",
+        "severity": "error",
+        "message": "The outcome of this command is unknown. Inspect workflow history and command receipts before retrying. Keep the exact request ID; use --json for an exact copy. Retry with the same key only if the Server advertises retained command admission; a request ID alone does not prevent duplicates."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal server error is unknown outcome human": {
+   "input_sha256": "3ffacde8968d474a8f14da5cc35406241f64273956d000ead69b97423af6d966",
+   "result": {
+    "exit_code": 6,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server error: Database unavailable.\nNamespace: default\nRequest ID: approve-1\nNext steps:\n  - Check server health and logs before retrying the command.\n    Try: dw server:health --output=json\n  - The outcome of this command is unknown. Inspect workflow history and command receipts before retrying. Keep the exact request ID; use --json for an exact copy. Retry with the same key only if the Server advertises retained command admission; a request ID alone does not prevent duplicates.\n",
+    "config": null
+   }
+  },
+  "workflow signal not found": {
+   "input_sha256": "df7f390c15b2dfe685ec53baac90e43a703f950ed72c91a3541f3007e6a3d13e",
+   "result": {
+    "exit_code": 5,
+    "stdout_json": [
+     {
+      "error": "Server error: Workflow not found.",
+      "exit_code": 5,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 404,
+      "message": "Workflow not found.",
+      "server_response": {
+       "message": "Workflow not found."
+      },
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "resource.not_found",
+        "severity": "error",
+        "message": "Check the namespace, workflow/run identifiers, and selected environment.",
+        "command": "dw workflow:signal --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal invalid input keeps the key": {
+   "input_sha256": "8f94bce7618edec6b4e514220f81f56757ce0054c76a7093e92640486c1f50e8",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "--input must be valid JSON: Syntax error",
+      "exit_code": 2,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:signal --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update human": {
+   "input_sha256": "fbcf911634f3e6ffc96110be7b55b069863829abf5402262d00eab7b8beb2883",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": null,
+    "stdout_text": "Update sent\n  Workflow ID: chk-42\n  Namespace: default\n  Update: quota.adjust\n  Update ID: upd-1\n  Outcome: update_completed\n  Command Status: accepted\n  Update Status: completed\n  Wait For: completed\n  Request ID: quota-1\n  Retained: no\n",
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update JSON": {
+   "input_sha256": "12446e8e7daa10541663ca08cd00f82da1d01516d7600e29fad943908ffbbbee",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": [
+     {
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "update_id": "upd-1",
+      "outcome": "update_completed",
+      "command_status": "accepted",
+      "command_id": "cmd-9",
+      "update_status": "completed",
+      "wait_for": "completed",
+      "workflow_sequence": 12,
+      "result": {
+       "quota": 50
+      },
+      "request_id": "quota-1",
+      "retained": false,
+      "control_plane": {
+       "schema": "durable-workflow.v2.control-plane-response",
+       "version": 1,
+       "operation": "update",
+       "contract": {
+        "schema": "durable-workflow.v2.control-plane-response.contract",
+        "version": 1,
+        "legacy_field_policy": "reject_non_canonical",
+        "legacy_fields": [],
+        "required_fields": [],
+        "success_fields": []
+       },
+       "operation_name": "quota.adjust",
+       "operation_name_field": "update_name",
+       "workflow_id": "chk-42",
+       "update_id": "upd-1"
+      },
+      "control_plane_schema": "durable-workflow.v2.control-plane-response",
+      "control_plane_schema_version": 1,
+      "control_plane_operation": "update",
+      "operation": "update",
+      "operation_name": "quota.adjust",
+      "operation_name_field": "update_name",
+      "control_plane_version": "2",
+      "namespace": "default",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "request_id": "quota-1",
+       "wait_for": "completed",
+       "input": [
+        {
+         "quota": 50
+        }
+       ]
+      },
+      "update_state": "completed",
+      "state": "completed",
+      "history_references": {
+       "workflow_sequence": 12
+      },
+      "reason": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result_envelope": null,
+      "error_details": null,
+      "payload": [
+       {
+        "quota": 50
+       }
+      ],
+      "update_diagnostics": {
+       "state": "completed",
+       "update_state": "completed",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": "upd-1",
+       "request_id": "quota-1",
+       "retained": false,
+       "outcome": "update_completed",
+       "reason": null,
+       "rejection_reason": null,
+       "rejection_category": null,
+       "command_status": "accepted",
+       "command_id": "cmd-9",
+       "update_status": "completed",
+       "workflow_sequence": 12,
+       "wait_for": "completed",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "request_id": "quota-1",
+        "wait_for": "completed",
+        "input": [
+         {
+          "quota": 50
+         }
+        ]
+       },
+       "payload": [
+        {
+         "quota": 50
+        }
+       ],
+       "history_references": {
+        "workflow_sequence": 12
+       },
+       "result_envelope": null,
+       "result": {
+        "quota": 50
+       },
+       "error": null
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.retained",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.command_status",
+        "workflow:update.command_id",
+        "workflow:update.update_status",
+        "workflow:update.workflow_sequence",
+        "workflow:update.wait_for",
+        "workflow:update.payload",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "completed",
+       "request_id": "quota-1",
+       "update_id": "upd-1",
+       "outcome": "update_completed",
+       "reason": null,
+       "payload": [
+        {
+         "quota": 50
+        }
+       ],
+       "result": {
+        "quota": 50
+       },
+       "error": null,
+       "history_references": {
+        "workflow_sequence": 12
+       }
+      }
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update minimal response human": {
+   "input_sha256": "d3c8b33a7ac8809224811cb2994a38bbe686338dc32fbc5b108b29b05aa24f5a",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": null,
+    "stdout_text": "Update sent\n  Workflow ID: chk-42\n  Namespace: default\n  Update: quota.adjust\n  Update ID: upd-1\n\nWarning: Undefined array key \"outcome\" in src/Commands/WorkflowCommand/UpdateCommand.php on line 103\n  Outcome: \n  Wait For: accepted\n  Request ID: quota-1\n",
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update unknown wait policy": {
+   "input_sha256": "8e939b599406f5120d0efcb9e29faff2037a297dbac2219c97d5ff7274af38e1",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "Server contract expects --wait to be one of [accepted, completed]; got [done].",
+      "exit_code": 2,
+      "command": "workflow:update",
+      "namespace": "default",
+      "request_id": "quota-1",
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "wait_for": "done",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "request_id": "quota-1",
+       "wait_for": "done"
+      },
+      "update_state": "refused",
+      "state": "refused",
+      "outcome": "update_refused",
+      "error_details": {
+       "message": "Server contract expects --wait to be one of [accepted, completed]; got [done].",
+       "outcome": "update_refused"
+      },
+      "update_id": null,
+      "reason": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result": null,
+      "result_envelope": null,
+      "history_references": null,
+      "update_diagnostics": {
+       "state": "refused",
+       "update_state": "refused",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": null,
+       "request_id": "quota-1",
+       "outcome": "update_refused",
+       "reason": null,
+       "rejection_reason": null,
+       "rejection_category": null,
+       "wait_for": "done",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "request_id": "quota-1",
+        "wait_for": "done"
+       },
+       "history_references": null,
+       "result_envelope": null,
+       "result": null,
+       "error": {
+        "message": "Server contract expects --wait to be one of [accepted, completed]; got [done].",
+        "outcome": "update_refused"
+       }
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.wait_for",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "refused",
+       "request_id": "quota-1",
+       "update_id": null,
+       "outcome": "update_refused",
+       "reason": null,
+       "payload": null,
+       "result": null,
+       "error": {
+        "message": "Server contract expects --wait to be one of [accepted, completed]; got [done].",
+        "outcome": "update_refused"
+       },
+       "history_references": null
+      },
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:update --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update unknown wait policy human": {
+   "input_sha256": "0059493ab97282aa521530424cacb185bf3082fc3829e1ac1e1dae1ecceeaa04",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server contract expects --wait to be one of [accepted, completed]; got [done].\nNamespace: default\nNext steps:\n  - Review the command usage and option values before retrying.\n    Try: dw workflow:update --help\n",
+    "config": null
+   }
+  },
+  "workflow update rejected human": {
+   "input_sha256": "f968eabfb125698778476fc9fb01a629c9760f0a2f0f7ab039f13ffbd7bb4295",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server error: Update rejected by validator.\nNamespace: default\nRequest ID: quota-1\nReason: update_rejected\nRejection reason: quota too high\nNext steps:\n  - Inspect the request options and retry in JSON mode if support needs the exact error envelope.\n    Try: dw workflow:update --output=json\n",
+    "config": null
+   }
+  },
+  "workflow update conflict JSON": {
+   "input_sha256": "3f91375098a860d338019c361232f2016d29fa285074387373a5d6740574e41c",
+   "result": {
+    "exit_code": 9,
+    "stdout_json": [
+     {
+      "error": "Server error: Request id already used.",
+      "exit_code": 9,
+      "command": "workflow:update",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 409,
+      "reason": "request_id_conflict",
+      "retained_command_id": "cmd-0",
+      "retained_command_type": "update",
+      "retained_outcome": "update_accepted",
+      "conflict": [
+       "command_type",
+       "name"
+      ],
+      "message": "Request id already used.",
+      "server_response": {
+       "message": "Request id already used.",
+       "reason": "request_id_conflict",
+       "request_id": "approve-1",
+       "retained_command_id": "cmd-0",
+       "retained_command_type": "update",
+       "retained_outcome": "update_accepted",
+       "conflict": [
+        "command_type",
+        "name"
+       ]
+      },
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "wait_for": "completed",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "request_id": "approve-1",
+       "wait_for": "completed"
+      },
+      "update_state": "refused",
+      "state": "refused",
+      "outcome": "update_refused",
+      "error_details": {
+       "status_code": 409,
+       "message": "Request id already used.",
+       "reason": "request_id_conflict",
+       "outcome": "update_refused"
+      },
+      "update_id": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result": null,
+      "result_envelope": null,
+      "history_references": null,
+      "update_diagnostics": {
+       "state": "refused",
+       "update_state": "refused",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": null,
+       "request_id": "approve-1",
+       "outcome": "update_refused",
+       "reason": "request_id_conflict",
+       "rejection_reason": null,
+       "rejection_category": null,
+       "wait_for": "completed",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "request_id": "approve-1",
+        "wait_for": "completed"
+       },
+       "history_references": null,
+       "result_envelope": null,
+       "result": null,
+       "error": {
+        "status_code": 409,
+        "message": "Request id already used.",
+        "reason": "request_id_conflict",
+        "outcome": "update_refused"
+       }
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.wait_for",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "refused",
+       "request_id": "approve-1",
+       "update_id": null,
+       "outcome": "update_refused",
+       "reason": "request_id_conflict",
+       "payload": null,
+       "result": null,
+       "error": {
+        "status_code": 409,
+        "message": "Request id already used.",
+        "reason": "request_id_conflict",
+        "outcome": "update_refused"
+       },
+       "history_references": null
+      },
+      "recommendations": [
+       {
+        "id": "request_id.conflict",
+        "severity": "error",
+        "message": "Request id [approve-1] already identifies a update command with a different command_type/name. Repeat that original command unchanged to read its receipt, or pass a new --request-id to record a new command."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal request id ambiguous JSON": {
+   "input_sha256": "51fd17ae3b63232cfa59afec93c4850cf4ed8cfdcfedcc5192e4ab7ecb00635a",
+   "result": {
+    "exit_code": 10,
+    "stdout_json": [
+     {
+      "error": "Server error: The request_id matches more than one retained command.",
+      "exit_code": 10,
+      "command": "workflow:signal",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 409,
+      "reason": "request_id_ambiguous",
+      "retained": true,
+      "intent_verified": false,
+      "message": "The request_id matches more than one retained command.",
+      "server_response": {
+       "message": "The request_id matches more than one retained command.",
+       "reason": "request_id_ambiguous",
+       "retained": true,
+       "intent_verified": false,
+       "retryable": false
+      },
+      "workflow_id": "chk-42",
+      "signal_name": "approve",
+      "recommendations": [
+       {
+        "id": "request_id.ambiguous",
+        "severity": "error",
+        "message": "Request id [approve-1] matches more than one retained command, so the Server recorded nothing and selected no receipt. Retrying it unchanged fails the same way. Inspect workflow history to see which commands were admitted, and pass a new --request-id to record a new command."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow signal request id ambiguous human": {
+   "input_sha256": "27161fb9b9d7cdf316a6ab3fb4ea8c69cb0fa5bbe5104b7a25ed7f825238359a",
+   "result": {
+    "exit_code": 10,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server error: The request_id matches more than one retained command.\nNamespace: default\nRequest ID: approve-1\nReason: request_id_ambiguous\nNext steps:\n  - Request id [approve-1] matches more than one retained command, so the Server recorded nothing and selected no receipt. Retrying it unchanged fails the same way. Inspect workflow history to see which commands were admitted, and pass a new --request-id to record a new command.\n",
+    "config": null
+   }
+  },
+  "workflow update request id ambiguous JSON": {
+   "input_sha256": "9855a53baeeddd37e23b9ee10514ebb5c428e888a35d9aa62a4950307c4c0a3b",
+   "result": {
+    "exit_code": 10,
+    "stdout_json": [
+     {
+      "error": "Server error: The request_id matches more than one retained command.",
+      "exit_code": 10,
+      "command": "workflow:update",
+      "namespace": "default",
+      "request_id": "approve-1",
+      "status_code": 409,
+      "reason": "request_id_ambiguous",
+      "retained": true,
+      "intent_verified": false,
+      "message": "The request_id matches more than one retained command.",
+      "server_response": {
+       "message": "The request_id matches more than one retained command.",
+       "reason": "request_id_ambiguous",
+       "retained": true,
+       "intent_verified": false,
+       "retryable": false
+      },
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "wait_for": "completed",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "request_id": "approve-1",
+       "wait_for": "completed"
+      },
+      "update_state": "refused",
+      "state": "refused",
+      "outcome": "update_refused",
+      "error_details": {
+       "status_code": 409,
+       "message": "The request_id matches more than one retained command.",
+       "reason": "request_id_ambiguous",
+       "outcome": "update_refused"
+      },
+      "update_id": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result": null,
+      "result_envelope": null,
+      "history_references": null,
+      "update_diagnostics": {
+       "state": "refused",
+       "update_state": "refused",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": null,
+       "request_id": "approve-1",
+       "retained": true,
+       "intent_verified": false,
+       "outcome": "update_refused",
+       "reason": "request_id_ambiguous",
+       "rejection_reason": null,
+       "rejection_category": null,
+       "wait_for": "completed",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "request_id": "approve-1",
+        "wait_for": "completed"
+       },
+       "history_references": null,
+       "result_envelope": null,
+       "result": null,
+       "error": {
+        "status_code": 409,
+        "message": "The request_id matches more than one retained command.",
+        "reason": "request_id_ambiguous",
+        "outcome": "update_refused"
+       }
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.retained",
+        "workflow:update.intent_verified",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.wait_for",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "refused",
+       "request_id": "approve-1",
+       "update_id": null,
+       "outcome": "update_refused",
+       "reason": "request_id_ambiguous",
+       "payload": null,
+       "result": null,
+       "error": {
+        "status_code": 409,
+        "message": "The request_id matches more than one retained command.",
+        "reason": "request_id_ambiguous",
+        "outcome": "update_refused"
+       },
+       "history_references": null
+      },
+      "recommendations": [
+       {
+        "id": "request_id.ambiguous",
+        "severity": "error",
+        "message": "Request id [approve-1] matches more than one retained command, so the Server recorded nothing and selected no receipt. Retrying it unchanged fails the same way. Inspect workflow history to see which commands were admitted, and pass a new --request-id to record a new command."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update server error JSON": {
+   "input_sha256": "aed9974981fe2ccfce8d2d6e14165a7db17689760939fc7b9b52c99ba0e520e7",
+   "result": {
+    "exit_code": 6,
+    "stdout_json": [
+     {
+      "error": "Server error: Timed out waiting.",
+      "exit_code": 6,
+      "command": "workflow:update",
+      "namespace": "default",
+      "request_id": "quota-1",
+      "status_code": 504,
+      "message": "Timed out waiting.",
+      "server_response": {
+       "message": "Timed out waiting."
+      },
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "wait_for": "accepted",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "request_id": "quota-1",
+       "wait_for": "accepted"
+      },
+      "update_state": "refused",
+      "state": "refused",
+      "outcome": "update_refused",
+      "error_details": {
+       "status_code": 504,
+       "message": "Timed out waiting.",
+       "outcome": "update_refused"
+      },
+      "update_id": null,
+      "reason": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result": null,
+      "result_envelope": null,
+      "history_references": null,
+      "update_diagnostics": {
+       "state": "refused",
+       "update_state": "refused",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": null,
+       "request_id": "quota-1",
+       "outcome": "update_refused",
+       "reason": null,
+       "rejection_reason": null,
+       "rejection_category": null,
+       "wait_for": "accepted",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "request_id": "quota-1",
+        "wait_for": "accepted"
+       },
+       "history_references": null,
+       "result_envelope": null,
+       "result": null,
+       "error": {
+        "status_code": 504,
+        "message": "Timed out waiting.",
+        "outcome": "update_refused"
+       }
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.wait_for",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "refused",
+       "request_id": "quota-1",
+       "update_id": null,
+       "outcome": "update_refused",
+       "reason": null,
+       "payload": null,
+       "result": null,
+       "error": {
+        "status_code": 504,
+        "message": "Timed out waiting.",
+        "outcome": "update_refused"
+       },
+       "history_references": null
+      },
+      "recommendations": [
+       {
+        "id": "server.error",
+        "severity": "error",
+        "message": "Check server health and logs before retrying the command.",
+        "command": "dw server:health --output=json"
+       },
+       {
+        "id": "request_id.retry",
+        "severity": "error",
+        "message": "The outcome of this command is unknown. Inspect workflow history and command receipts before retrying. Keep the exact request ID; use --json for an exact copy. Retry with the same key only if the Server advertises retained command admission; a request ID alone does not prevent duplicates."
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow update blank request id JSON": {
+   "input_sha256": "a051b633c206bf0ec66638bf4ed3e304ef3cb0a25398985107d7a73138b4577c",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "--request-id must not be empty or whitespace-only.",
+      "exit_code": 2,
+      "command": "workflow:update",
+      "namespace": "default",
+      "workflow_id": "chk-42",
+      "update_name": "quota.adjust",
+      "wait_for": "accepted",
+      "request": {
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "wait_for": "accepted"
+      },
+      "update_state": "refused",
+      "state": "refused",
+      "outcome": "update_refused",
+      "error_details": {
+       "message": "--request-id must not be empty or whitespace-only.",
+       "outcome": "update_refused"
+      },
+      "update_id": null,
+      "request_id": null,
+      "reason": null,
+      "rejection_reason": null,
+      "rejection_category": null,
+      "result": null,
+      "result_envelope": null,
+      "history_references": null,
+      "update_diagnostics": {
+       "state": "refused",
+       "update_state": "refused",
+       "namespace": "default",
+       "workflow_id": "chk-42",
+       "update_name": "quota.adjust",
+       "update_id": null,
+       "request_id": null,
+       "outcome": "update_refused",
+       "reason": null,
+       "rejection_reason": null,
+       "rejection_category": null,
+       "wait_for": "accepted",
+       "request": {
+        "workflow_id": "chk-42",
+        "update_name": "quota.adjust",
+        "wait_for": "accepted"
+       },
+       "history_references": null,
+       "result_envelope": null,
+       "result": null,
+       "error": {
+        "message": "--request-id must not be empty or whitespace-only.",
+        "outcome": "update_refused"
+       }
+      },
+      "cli_fields": {
+       "surface": "workflow:update --json",
+       "fields_present": [
+        "workflow:update.workflow_id",
+        "workflow:update.update_name",
+        "workflow:update.update_id",
+        "workflow:update.request_id",
+        "workflow:update.state",
+        "workflow:update.update_state",
+        "workflow:update.outcome",
+        "workflow:update.reason",
+        "workflow:update.rejection_reason",
+        "workflow:update.rejection_category",
+        "workflow:update.wait_for",
+        "workflow:update.result",
+        "workflow:update.result_envelope",
+        "workflow:update.error_details",
+        "workflow:update.history_references",
+        "workflow:update.update_diagnostics"
+       ],
+       "state": "refused",
+       "request_id": null,
+       "update_id": null,
+       "outcome": "update_refused",
+       "reason": null,
+       "payload": null,
+       "result": null,
+       "error": {
+        "message": "--request-id must not be empty or whitespace-only.",
+        "outcome": "update_refused"
+       },
+       "history_references": null
+      },
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:update --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow start unknown duplicate policy": {
+   "input_sha256": "9d115d552c9f6270207c7b9aa0f3fc5493d44d5720051393f68c025a4abf7c7d",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": [
+     {
+      "error": "Server contract expects --duplicate-policy to be one of [fail, use-existing]; got [reject_duplicate].",
+      "exit_code": 2,
+      "command": "workflow:start",
+      "namespace": "default",
+      "recommendations": [
+       {
+        "id": "input.invalid",
+        "severity": "error",
+        "message": "Review the command usage and option values before retrying.",
+        "command": "dw workflow:start --help"
+       }
+      ]
+     }
+    ],
+    "stdout_text": null,
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  },
+  "workflow start duplicate policy alias": {
+   "input_sha256": "e4bff4c1e3c4e1badf808b666a06061cbfdbb57375a5e470a0fe4d9b821297ca",
+   "result": {
+    "exit_code": 2,
+    "stdout_json": null,
+    "stdout_text": "",
+    "stderr_category": "error",
+    "stderr": "Server contract rejects --duplicate-policy value [use_existing]; use [use-existing].\nNamespace: default\nNext steps:\n  - Review the command usage and option values before retrying.\n    Try: dw workflow:start --help\n",
+    "config": null
+   }
+  },
+  "--help for workflow:signal": {
+   "input_sha256": "adebe6982eab4f5d777935a046730552ed0c3a3b13acf02d1cc5cfea3b009aff",
+   "result": {
+    "exit_code": 0,
+    "stdout_json": null,
+    "stdout_text": "Description:\n  Send a signal to a running workflow\n\nUsage:\n  workflow:signal [options] [--] <workflow-id> <signal-name>\n\nArguments:\n  workflow-id                            Workflow ID\n  signal-name                            Signal name\n\nOptions:\n  -s, --server[=SERVER]                  Server URL\n      --namespace[=NAMESPACE]            Target namespace\n      --token[=TOKEN]                    Auth token\n      --tls-verify=TLS-VERIFY            Verify TLS certificates (true/false). Defaults to $DURABLE_WORKFLOW_TLS_VERIFY, then the selected profile, then true.\n      --env=ENV                          Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.\n      --output=OUTPUT                    Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands) [default: \"table\"]\n      --run-id[=RUN-ID]                  Target a specific run ID\n      --request-id[=REQUEST-ID]          Caller command key (1-255 Unicode code points); generated only when omitted\n      --json                             Output the command response as JSON\n  -i, --input[=INPUT]                    Signal input payload (inline)\n      --input-file[=INPUT-FILE]          Signal input payload file path; use - for stdin\n      --input-encoding[=INPUT-ENCODING]  Input encoding: json (default), raw, base64 [default: \"json\"]\n  -h, --help                             Display help for the given command. When no command is given display help for the list command\n      --silent                           Do not output any message\n  -q, --quiet                            Only errors are displayed. All other output is suppressed\n  -V, --version                          Display this application version\n      --ansi|--no-ansi                   Force (or disable --no-ansi) ANSI output\n  -n, --no-interaction                   Do not ask any interactive question\n  -v|vv|vvv, --verbose                   Increase the verbosity of messages: 1 for normal output, 2 for more verbose output and 3 for debug\n\nHelp:\n  Deliver an asynchronous signal to a running workflow. The signal is\n  durably recorded in history even if the workflow is currently idle or\n  waiting.\n  \n  Every signal carries a caller command key (request_id).\n  The CLI generates one per invocation unless --request-id\n  is given, and prints the key it used. An explicit empty or whitespace-only\n  key is refused. After a lost response the outcome is unknown: inspect\n  workflow history and command receipts before retrying. A request ID alone\n  does not prove that a repeated signal is safe. Rely on retained admission\n  and intent-conflict guarantees only when the Server advertises that\n  capability; legacy servers may store a key without deduplicating signals.\n  \n  Examples:\n  \n    dw workflow:signal chk-42 approve\n    dw workflow:signal chk-42 payment_received -i '{\"amount\":99.95}'\n    dw workflow:signal chk-42 approve --request-id=approve-chk-42-2026-10-20 --json\n",
+    "stderr_category": "empty",
+    "stderr": "",
+    "config": null
+   }
+  }
+ }
+}

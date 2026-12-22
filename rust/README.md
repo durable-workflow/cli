@@ -90,7 +90,7 @@ caller command key (`request_id`): `--request-id`, or one generated per
 invocation as `cli-signal-<32 hex>` or `cli-update-<32 hex>`. When the response
 is lost or the Server fails (exit 3, 7 or 6), the outcome is unknown: the error
 names the key, and the next steps say to inspect workflow history and command
-receipts before retrying with the same key. These commands follow PHP main's
+receipts before retrying with the same key. These commands follow the 2.x
 command-key contract (#61); published 2.3.5 had no `--request-id` on
 `workflow:signal`, so the catalog adds it as a reviewed update.
 
@@ -123,14 +123,14 @@ cargo test --locked
 cargo build --locked
 ```
 
-The compatibility checks (`src/compat`) are also compared with the 2.x PHP
-classes they port, case by case, while those classes are in this
-repository:
+### Recorded 2.x behaviour
 
-```bash
-php parity/compat-vectors.php ../src ../tests/fixtures src/compat/fixtures target/php-vectors.json
-DW_COMPAT_PHP_VECTORS=target/php-vectors.json cargo test --locked -- --ignored
-```
+The compatibility checks (`src/compat`) and the workflow response checks are
+compared, case by case, with what the 2.x PHP classes returned for the same
+generated inputs. `src/compat/fixtures/php-vectors.json.zlib` holds those
+4,491 results. They come from the last PHP source on `main`, commit
+[`a82ee02`](https://github.com/durable-workflow/cli/tree/a82ee026eb8a7e06621011ada906c56f98c6b6f0),
+where `rust/parity/compat-vectors.php` generated them.
 
 ## Parity with 2.x
 
@@ -153,19 +153,13 @@ cargo build
 python3 parity/parity.py       # --build release, --report, --verbose
 ```
 
-Behaviour merged on PHP main after 2.3.5, such as signal and update command
-keys (#61), is compared against PHP main built from this repository's source.
-Cases marked `"reference": "php-main"` use it, and so does `--help` for
-`workflow:signal`. Set `DW_PARITY_PHP_MAIN` to a checkout with
-`composer install --no-dev` done. Set `DW_PARITY_PHP` to the PHP to run it
-with: the default is `php`, and `parity/php-docker.sh` runs the local
-`php:8.4-cli` image instead. The source run reports this build's version,
-commit and build date. Without `DW_PARITY_PHP_MAIN` those cases fail; they
-never fall back to 2.3.5. CI's `rust` job runs them.
-
-```bash
-DW_PARITY_PHP_MAIN=.. DW_PARITY_PHP=parity/php-docker.sh python3 parity/parity.py
-```
+Published 2.3.5 lacks some behaviour this CLI keeps, such as signal and update
+command keys (#61). Those cases are marked `"reference": "recorded"`, and so is
+`--help` for `workflow:signal`. They compare against `parity/recorded.json`,
+which holds what the PHP source at commit `a82ee02` printed. Each result is
+bound to its case's input. A case with a changed input fails until it gets a
+reviewed reference: record what this CLI should print, and say in the pull
+request why that is still 2.x behaviour.
 
 Cases with a `mock` entry run against a loopback Server that serves the
 published PHP 2.11.8 cluster info with the case's patch applied, so

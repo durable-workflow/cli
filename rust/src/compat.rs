@@ -521,6 +521,15 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+/// What the 2.x PHP classes returned for generated inputs, recorded from the
+/// last PHP source on main (rust/README.md, "Recorded 2.x behaviour").
+#[cfg(test)]
+pub(crate) fn php_vectors() -> Value {
+    let compressed = include_bytes!("compat/fixtures/php-vectors.json.zlib");
+    let json = miniz_oxide::inflate::decompress_to_vec_zlib(compressed).unwrap();
+    serde_json::from_slice(&json).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1328,12 +1337,13 @@ mod tests {
     }
 
     /// Differential check against vectors produced by the 2.x PHP classes.
-    /// Point `DW_COMPAT_PHP_VECTORS` at the generator's output to run it.
     #[test]
-    #[ignore = "needs DW_COMPAT_PHP_VECTORS from the PHP vector generator"]
     fn matches_php_vectors() {
-        let path = std::env::var("DW_COMPAT_PHP_VECTORS").expect("DW_COMPAT_PHP_VECTORS");
-        let vectors = parse(&std::fs::read_to_string(path).expect("vectors file"));
+        let vectors = super::php_vectors();
+        let count = |key: &str| vectors[key].as_array().unwrap().len();
+        assert_eq!(count("cluster"), 540);
+        assert_eq!(count("constraints"), 1435);
+        assert_eq!(count("version_compare"), 1296);
         let mut mismatches = Vec::new();
         differential::cluster(&vectors["cluster"], &mut mismatches);
         differential::manifests(&vectors["manifests"], &mut mismatches);

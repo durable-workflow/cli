@@ -3,8 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
-import tempfile
 import unittest
 import urllib.error
 import urllib.request
@@ -202,66 +200,49 @@ class HumanHelpDifferenceScopeTest(unittest.TestCase):
                 self.assertIsNone(parity.intentional_reason(case, [*fields, extra]))
 
 
-class PhpMainReferenceTest(unittest.TestCase):
+class RecordedReferenceTest(unittest.TestCase):
     def setUp(self):
-        self.directories = list(parity.BIN_DIRECTORIES)
-        self.environment = {name: os.environ.get(name) for name in ("DW_PARITY_PHP_MAIN", "DW_PARITY_PHP")}
+        with open(parity.CASES, encoding="utf-8") as handle:
+            self.cases = json.load(handle)["cases"] + parity.help_cases()
+        with open(parity.RECORDED, encoding="utf-8") as handle:
+            self.recorded = json.load(handle)["cases"]
+        self.tagged = [case for case in self.cases if case.get("reference") == "recorded"]
 
-    def tearDown(self):
-        parity.BIN_DIRECTORIES[:] = self.directories
-        for name, value in self.environment.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+    def test_every_recorded_case_is_compared_and_every_compared_case_is_recorded(self):
+        self.assertEqual(33, len(self.tagged))
+        self.assertEqual(set(self.recorded), {case["name"] for case in self.tagged})
+        for case in self.tagged:
+            result, message = parity.recorded_result(case, self.recorded)
+            self.assertIsNone(message, case["name"])
+            self.assertEqual({"exit_code", "stdout_json", "stdout_text", "stderr_category", "stderr", "config"},
+                             set(result))
 
-    def checkout(self):
-        root = Path(tempfile.mkdtemp(prefix="dw-php-main-"))
-        self.addCleanup(shutil.rmtree, root, True)
-        (root / "bin").mkdir()
-        (root / "vendor").mkdir()
-        (root / "bin" / "dw").write_text("<?php\n")
-        (root / "vendor" / "autoload.php").write_text("<?php\n")
-        return root
+    def test_a_missing_or_changed_case_is_refused(self):
+        case = self.tagged[0]
+        self.assertIn("no recorded reference", parity.recorded_result(dict(case, name="new"), self.recorded)[1])
+        changed = dict(case, argv=[*case["argv"], "--json"])
+        self.assertIn("changed after", parity.recorded_result(changed, self.recorded)[1])
+        # A reviewed difference is not part of the input.
+        reviewed = dict(case, expected_difference={"*": {"fields": ["stderr"], "reason": "reviewed"}})
+        self.assertIsNone(parity.recorded_result(reviewed, self.recorded)[1])
 
-    def test_unconfigured_reference_is_absent(self):
-        os.environ.pop("DW_PARITY_PHP_MAIN", None)
-        self.assertIsNone(parity.php_main_runner({"version": "2.5.0"}))
-
-    def test_runner_uses_the_checkout_and_the_candidate_identity(self):
-        root = self.checkout()
-        os.environ["DW_PARITY_PHP_MAIN"] = str(root)
-        os.environ["DW_PARITY_PHP"] = "php"
-        runner = parity.php_main_runner({"version": "2.5.0-rc.3", "commit": "abc", "build_date": "today"})
-        self.assertEqual(["php", str(root / "bin" / "dw")], runner.command)
-        self.assertEqual({"DW_PARITY_PHP_MAIN": str(root), "DW_CLI_VERSION": "2.5.0-rc.3",
-                          "DW_CLI_COMMIT": "abc", "DW_CLI_BUILD_DATE": "today"}, runner.env)
-        self.assertEqual("Run <bin>/dw workflow:signal",
-                         parity.normalize_text(f"Run {root}/bin/dw workflow:signal", "/nowhere"))
+    def test_the_binary_directory_is_normalized(self):
+        path = os.path.join(parity.CRATE, "target", "parity-bin", "candidate", "dw")
+        self.assertEqual("Run <bin>/dw workflow:signal", parity.normalize_text(f"Run {path} workflow:signal", "/nowhere"))
 
     def test_cli_version_is_normalized_but_a_matching_constraint_is_not(self):
         self.assertEqual("client <cli-version> needs python >=2.13.0,<3.0.0",
                          parity.normalize_text("client 2.13.0 needs python >=2.13.0,<3.0.0", "/nowhere", "2.13.0"))
 
-    def test_checkout_without_dependencies_is_refused(self):
-        root = self.checkout()
-        (root / "vendor" / "autoload.php").unlink()
-        os.environ["DW_PARITY_PHP_MAIN"] = str(root)
-        with self.assertRaises(SystemExit):
-            parity.php_main_runner({})
-
-    def test_signal_help_compares_against_php_main(self):
+    def test_signal_help_compares_against_the_recorded_reference(self):
         cases = {case["name"]: case for case in parity.help_cases()}
-        self.assertEqual("php-main", cases["--help for workflow:signal"].get("reference"))
+        self.assertEqual("recorded", cases["--help for workflow:signal"].get("reference"))
         self.assertNotIn("expected_difference", cases["--help for workflow:signal"])
         self.assertNotIn("reference", cases["--help for workflow:list"])
 
-    def test_php_main_cases_do_not_excuse_the_2x_release_gap(self):
-        with open(parity.CASES, encoding="utf-8") as handle:
-            cases = json.load(handle)["cases"]
-        tagged = [case for case in cases if case.get("reference") == "php-main"]
-        self.assertTrue(any(case["argv"][0] == "workflow:signal" for case in tagged))
-        for case in tagged:
+    def test_recorded_cases_do_not_excuse_the_2x_release_gap(self):
+        self.assertTrue(any(case["argv"][0] == "workflow:signal" for case in self.tagged))
+        for case in self.tagged:
             for reason in case.get("expected_difference", {}).values():
                 self.assertNotIn("2.3.5", reason["reason"], case["name"])
                 self.assertNotIn("cli#61", reason["reason"], case["name"])

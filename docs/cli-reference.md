@@ -6,10 +6,7 @@ short installation and first-workflow path.
 
 ## Installation
 
-Two supported public install paths depending on what you have installed:
-
-**1. Standalone binary.** The easiest path — a one-liner
-installer that detects your OS and arch:
+The one-line installer detects your OS and architecture:
 
 ```bash
 # Linux and macOS
@@ -69,22 +66,18 @@ Or download a native binary directly from the [releases
 page](https://github.com/durable-workflow/cli/releases). Use the latest stable
 release for normal installation, or select an exact tag for reproducible builds.
 
-Available assets:
-`dw-linux-x86_64`, `dw-linux-aarch64`,
-`dw-macos-aarch64`, `dw-windows-x86_64.exe`.
+Available binaries:
+`dw-linux-x86_64`, `dw-linux-aarch64`, `dw-macos-aarch64`,
+`dw-macos-x86_64`, `dw-windows-x86_64.exe`.
 
 Tagged releases also include `dw.rb`, a generated Homebrew formula for the
-macOS arm64 binary, with the release URL and SHA256 baked in. Until a public
+macOS binaries, with the release URLs and SHA256s baked in. Until a public
 tap is live, two install paths are supported, both through a tap because
 Homebrew refuses a formula outside one: put the downloaded formula in a local
 tap (`brew tap-new --no-git "$USER/local"`, copy `dw.rb` into its `Formula/`
 directory, then `brew install "$USER/local/dw"`), or vendor the same formula
 into a self-hosted tap so users can run `brew install <org>/<tap>/dw`. See [`docs/distribution.md`](distribution.md)
 for the full Homebrew install runbook.
-
-macOS x86_64 standalone binaries are not currently produced because the
-`macos-13` runner label is not available to this org; Intel Mac users can
-run the PHAR with a system PHP.
 
 To verify a direct download, fetch the matching `SHA256SUMS` file from the
 same release and check it before moving the binary into your PATH:
@@ -122,28 +115,16 @@ if (-not $expected.Line.StartsWith($actual)) { throw 'Checksum mismatch' }
 .\dw-windows-x86_64.exe --version
 ```
 
-**2. PHAR (requires PHP >= 8.2).** Download `dw.phar` from the
-[releases page](https://github.com/durable-workflow/cli/releases) and run it
-with `php dw.phar` (or `chmod +x` and call directly — the PHAR
-has a `#!/usr/bin/env php` shebang).
-
 ### Building from source
 
-```bash
-make phar      # Build the PHAR (requires PHP >= 8.2 and Composer)
-make binary    # Build the PHAR plus a standalone native binary for the
-               # current platform (downloads Box and static-php-cli on demand)
-make clean     # Remove build artifacts
-```
-
-Build artifacts land in `./build/`. See [scripts/build.sh](../scripts/build.sh)
-for the underlying steps; tools are cached under `build/.tools/`.
+See [Development](../README.md#development) in the README.
 
 ### Release Policy
 
 Release assets are published from the tagged source by GitHub Actions. Each
-release includes `SHA256SUMS` for `dw.phar` and every supported native binary
-for that tag: Linux x86_64, Linux aarch64, macOS aarch64, and Windows x86_64.
+release includes `SHA256SUMS` for every binary, installer and dependency
+inventory: Linux x86_64, Linux aarch64, macOS aarch64, macOS x86_64 and Windows
+x86_64.
 The release workflow waits for all supported platform builders before
 publishing the manifest; a failed platform build blocks the release instead of
 publishing a partial standalone surface.
@@ -153,14 +134,13 @@ asset, including `SHA256SUMS`, the installer scripts, and the generated
 Homebrew formula, so operators can verify both checksum integrity and GitHub
 Actions build provenance with `gh attestation verify` or the release-bundled
 `verify-release.sh --attest` helper. These attestations are the current
-machine-verifiable provenance mechanism for the 2.0 line. The one-line
-installers keep checksum verification as the baseline and add attestation
+machine-verifiable provenance mechanism. The one-line installers keep checksum verification as the baseline and add attestation
 verification when `DURABLE_WORKFLOW_INSTALL_VERIFY_ATTESTATIONS=1` is set.
 
-Native binaries and PHARs are not currently code-signed or notarized. Treat the
+Native binaries are not currently code-signed or notarized. Treat the
 GitHub release tag, artifact attestations, and `SHA256SUMS` as the current
 provenance boundary. Signing and notarization are explicitly out of scope for
-the 2.0 line; see [`docs/distribution.md`](distribution.md) for the
+the 2.x line; see [`docs/distribution.md`](distribution.md) for the
 rationale and the conditions under which that decision would be revisited.
 
 `dw` does not auto-update itself; the explicit `dw upgrade` command is the
@@ -173,42 +153,10 @@ an intentional downgrade requires an explicit `--tag=<release>`. See
 status and JSON contract. The standalone installer and direct GitHub release
 assets are the public release channels for CI and conformance jobs that only
 need the `dw` binary. Composer package metadata is not a supported public CLI
-distribution channel for the 2.0 line. The CLI also does not collect telemetry
+distribution channel. The CLI also does not collect telemetry
 — there is no background network traffic beyond commands that explicitly
 contact the configured Durable Workflow server. Telemetry is permanently out
-of scope for the 2.0 line.
-
-The PHAR is a reproducible build: given the same tag and the
-`SOURCE_DATE_EPOCH` recorded by the release workflow, locally rebuilding from
-source produces a byte-identical `dw.phar`. Run `scripts/verify-reproducible-build.sh`
-to confirm the rebuild is deterministic on your machine, and see
-[`docs/distribution.md`](distribution.md) for the cross-check against a
-published release artifact.
-
-### Live Server Smoke Test
-
-Unit tests use mocked HTTP clients. To verify the packaged `dw` entrypoint
-against a real server, start a local Durable Workflow server first, then run:
-
-```bash
-make smoke-server
-```
-
-By default the smoke test targets `http://localhost:8080` with no token. Override
-the target and credentials when needed:
-
-```bash
-DURABLE_WORKFLOW_CLI_SMOKE_SERVER_URL=http://localhost:18082 \
-DURABLE_WORKFLOW_CLI_SMOKE_ADMIN_TOKEN=admin-token \
-DURABLE_WORKFLOW_CLI_SMOKE_OPERATOR_TOKEN=operator-token \
-DURABLE_WORKFLOW_CLI_SMOKE_WORKER_TOKEN=worker-token \
-make smoke-server
-```
-
-The smoke path creates a disposable namespace, starts and inspects a workflow,
-reads its history, registers a diagnostic worker, polls and completes the
-workflow task through the worker protocol, creates and deletes a paused
-schedule, and terminates a second cleanup workflow.
+of scope.
 
 ## Configuration
 
@@ -1115,8 +1063,8 @@ dw server:health --server=http://unreachable:9999
 echo $?  # 3 (NETWORK)
 ```
 
-Exit codes are defined in [`DurableWorkflow\Cli\Support\ExitCode`](../src/Support/ExitCode.php)
-and are covered by [`tests/Commands/ExitCodePolicyTest.php`](../tests/Commands/ExitCodePolicyTest.php).
+Exit codes are defined in the `exit` module of
+[`rust/src/error.rs`](../rust/src/error.rs).
 
 ## JSON Output
 
@@ -1140,9 +1088,8 @@ responses and for `workflow:history-export` replay bundles. The
 [versioned public manifest](https://durable-workflow.github.io/cli-json-envelopes/v3/manifest.json)
 gives every JSON envelope and JSONL record schema an HTTPS identity and
 SHA-256 digest. The prior v2 resolver remains available with its original
-bytes for consumers pinned to that revision. PHAR and
-standalone binary builds also bundle the same catalog under `schemas/output/`;
-operators can inspect the embedded catalog without unpacking the artifact:
+bytes for consumers pinned to that revision. Each
+binary also embeds the same catalog from `schemas/output/`:
 
 ```bash
 dw schema:list

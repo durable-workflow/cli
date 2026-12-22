@@ -1,8 +1,8 @@
 name: Release (Rust)
 
-# Builds and publishes the Rust implementation of dw for release versions
-# 2.5.0 and later. release.yml keeps releasing earlier (PHP) versions; both
-# workflows read the same gate (scripts/ci/release-version.js implementation).
+# Builds and publishes dw 2.5.0 and later. Security fixes to 2.3.x are released
+# by release.yml on the 2.3.x branch (docs/maintaining-2.3.md); this workflow
+# refuses their versions (scripts/ci/release-version.js implementation).
 #
 # Trust layout (#75, the sdk-python and sdk-rust publish pattern):
 # - rust-release-build.yml builds, verifies and assembles the assets with
@@ -91,13 +91,7 @@ jobs:
           fi
           implementation="$(node scripts/ci/release-version.js implementation "$tag")"
           if [ "$implementation" != "rust" ]; then
-            # Versions before 2.5.0 belong to release.yml.
-            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-              echo "::notice::$tag is released by release.yml; nothing to do here"
-              echo "mode=skip" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error::$tag is released by release.yml, not release-rust.yml"
+            echo "::error::$tag is older than 2.5.0: tag a commit of the 2.3.x branch, whose release.yml publishes it"
             exit 1
           fi
           if ! printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$'; then
@@ -525,8 +519,7 @@ jobs:
       LEGACY_PHP_IMAGE: php:8.4.28-cli-bookworm@sha256:85da896b3eeb8bcd83fe612e51a529b7d5983a1fab92ef5f63c7ac6e2842fc46
     steps:
       # setup-php could not install PHP on macos-15 for 2.5.0-rc.3 (twice,
-      # ~29 minutes each), so macOS takes PHP 8.4 from Homebrew core, as
-      # release.yml's macOS qualification does.
+      # ~29 minutes each), so macOS takes PHP 8.4 from Homebrew core.
       - name: Install PHP from Homebrew for the macOS PHAR install
         if: matrix.install == 'phar' && runner.os == 'macOS'
         timeout-minutes: 15

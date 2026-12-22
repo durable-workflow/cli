@@ -464,7 +464,7 @@ fn pressure_is_retried_with_the_same_key_and_bounded() {
     let id = header["manifest_id"].as_str().unwrap();
     assert_eq!(
         header["parameters"]["input"],
-        json!({"amount": 1.5, "note": "a/b"})
+        json!([{"amount": 1.5, "note": "a/b"}])
     );
     let bodies = server.post_bodies();
     assert_eq!(bodies.len(), 6);
@@ -473,7 +473,7 @@ fn pressure_is_retried_with_the_same_key_and_bounded() {
     }
     for body in &bodies[3..] {
         assert_eq!(body["request_id"], format!("batch-{id}-1"));
-        assert_eq!(body["input"], json!({"amount": 1.5, "note": "a/b"}));
+        assert_eq!(body["input"], json!([{"amount": 1.5, "note": "a/b"}]));
     }
 
     // Resume sends wf-c with its own key and the recorded input, and does
@@ -483,7 +483,7 @@ fn pressure_is_retried_with_the_same_key_and_bounded() {
     let bodies = server.post_bodies();
     assert_eq!(bodies.len(), 7);
     assert_eq!(bodies[6]["request_id"], format!("batch-{id}-2"));
-    assert_eq!(bodies[6]["input"], json!({"amount": 1.5, "note": "a/b"}));
+    assert_eq!(bodies[6]["input"], json!([{"amount": 1.5, "note": "a/b"}]));
     assert!(server.posts()[6].contains("/workflows/wf-c/runs/run-c/signal/approve "));
 }
 
@@ -779,7 +779,7 @@ fn update_sends_one_keyed_request_per_target_and_never_resends_a_rejection() {
     for (index, body) in server.post_bodies().iter().enumerate() {
         assert_eq!(body["wait_for"], "completed");
         assert_eq!(body["request_id"], format!("batch-{id}-{index}"));
-        assert_eq!(body["input"], json!({"limit": 5}));
+        assert_eq!(body["input"], json!([{"limit": 5}]));
     }
     let header = &lines(&scratch.manifest())[0];
     assert_eq!(header["parameters"]["update_name"], "approve");

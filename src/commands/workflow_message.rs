@@ -611,7 +611,7 @@ impl UpdateErrorRequest {
             payload::parse_arguments(input)
                 .ok()
                 .flatten()
-                .map(|payload: Payload| crate::php_json::php_array_shape(payload.value))
+                .map(|payload: Payload| payload.value)
         };
         UpdateErrorRequest {
             workflow_id: argument("workflow-id"),

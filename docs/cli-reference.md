@@ -1127,6 +1127,13 @@ Input-accepting commands use the same payload flags everywhere:
 `--input` for inline values, `--input-file` for a file path or `-` for stdin,
 and `--input-encoding=json|raw|base64` with `json` as the default.
 
+For a workflow, signal, query or update, the input is its arguments. An object
+is one argument: `--input='{"amount":99.99}'` sends an order, a signal's value
+or whatever the handler takes, with its field names. A list holds several:
+`--input='["order-123",5]'` sends two. To send a list as one argument, put it in
+a list: `--input='[["a","b"]]'`. Before 2.40.0, an object was sent as the list
+of its values.
+
 ### System Operations
 
 ```bash

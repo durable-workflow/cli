@@ -102,15 +102,22 @@ pub fn parse_json_option(value: Option<&str>, option: &str) -> Result<Option<Pay
     }))
 }
 
-/// The 2.x `parseInputArgumentsOption()`: a workflow argument list. A value
-/// that is not an array becomes the only argument.
+/// The arguments of a workflow, signal, query or update. As in the SDKs, a
+/// JSON list holds the arguments and any other value is the only one. 2.x sent
+/// an object as the list of its values, so its field names were lost.
 pub fn parse_arguments(input: &Input) -> Result<Option<Payload>, CliError> {
     Ok(parse(input)?.map(|mut payload| {
-        if !crate::php::is_array(&payload.value) {
+        if !payload.value.is_array() && !is_envelope(&payload.value) {
             payload.value = Value::Array(vec![payload.value]);
         }
         payload
     }))
+}
+
+/// Whether the caller wrote a complete payload envelope, which goes out as is.
+fn is_envelope(value: &Value) -> bool {
+    value["codec"].is_string()
+        && (value["blob"].is_string() || value["external_payload"].is_object())
 }
 
 fn source(input: &Input) -> Result<Option<(Vec<u8>, &'static str)>, CliError> {
@@ -389,8 +396,29 @@ pub fn request_body(body: Value, payloads: &[Option<&Payload>]) -> Result<Value,
         Some(reason) => Err(CliError::Network(format!(
             "Server unreachable: Invalid value for \"json\" option: {reason}"
         ))),
-        None => Ok(php_json::php_array_shape(body)),
+        None => Ok(body_shape(body)),
     }
+}
+
+/// The body in PHP's array shape, except for `input`, which goes out as the
+/// caller wrote it: an empty object stays an object.
+fn body_shape(body: Value) -> Value {
+    let Value::Object(fields) = body else {
+        return php_json::php_array_shape(body);
+    };
+    if fields.is_empty() {
+        return php_json::php_array_shape(Value::Object(fields));
+    }
+    Value::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| match key.as_str() {
+                "input" => (key, value),
+                "action" => (key, body_shape(value)),
+                _ => (key, php_json::php_array_shape(value)),
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -423,6 +451,18 @@ mod tests {
         ] {
             assert_eq!(decoded(text).as_deref(), expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn request_body_keeps_the_input_as_written() {
+        let input = json!([{"note": {}, "0": "x"}]);
+        for body in [json!({"input": input}), json!({"action": {"input": input}})] {
+            assert_eq!(request_body(body.clone(), &[]).unwrap(), body);
+        }
+        assert_eq!(
+            request_body(json!({"memo": {}}), &[]).unwrap(),
+            json!({"memo": []})
+        );
     }
 
     #[test]

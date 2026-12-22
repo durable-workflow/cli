@@ -178,10 +178,12 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out(&format!("Wrote {}", formatter::escape(&shown(path))));
     }
     let script = formatter::escape(&shown(&files[1].0));
-    formatter::writeln_out(&if what == "client" {
-        format!("Run {script} without arguments to see its commands.")
-    } else {
-        format!("Edit handle() in {script}, then run it.")
+    formatter::writeln_out(&match (what, input.opt_str("kind")) {
+        ("client", _) => format!("Run {script} without arguments to see its commands."),
+        (_, Some("workflow")) => format!(
+            "Edit handle() in {script}, then run it. Its example step runs the activity greet."
+        ),
+        _ => format!("Edit handle() in {script}, then run it."),
     });
     formatter::writeln_out(&format!(
         "It needs Durable Workflow Server {MINIMUM_SERVER} or later. dw server:start-dev is ready for it.\n\

@@ -41,21 +41,28 @@ QUEUE='{{queue}}'
 # takes. A signal that arrives before its step isn't lost. The result of
 # sleep_seconds is null, so count the results to see which steps are done.
 #
-# An activity gets ONE attempt unless its step allows more, for example with
-#   "retry_policy": {"max_attempts": 3, "backoff_seconds": [1, 10]}
-# Don't allow more for work that must not happen twice, such as a payment.
-# When an activity fails for good, the workflow fails with its message.
+# An activity gets ONE attempt unless its step has a retry_policy, as below.
+# Leave that out for work that must not happen twice, such as a payment. With
+# heartbeat_timeout, a worker that was killed is noticed after that many seconds,
+# and without it after about five minutes. When an activity fails for good, the
+# workflow fails with its message.
 #
 # Decide only from $1, and finish within seconds. Leave the real work, such as
-# HTTP requests, to activities. handle() can run again for the same step.
+# HTTP requests, to activities. handle() runs again for the steps that are done,
+# to check that they are still the same. So don't change the steps while a run is
+# open: it then stops until they are back.
 handle() {
   case $(jq '.results | length' <<<"$1") in
-    0) jq -c '{activity: "greet", arguments: .arguments}' <<<"$1" ;;
+    0) jq -c '{activity: "greet", arguments: .arguments, heartbeat_timeout: 10,
+         retry_policy: {max_attempts: 3, backoff_seconds: [1, 10]}}' <<<"$1" ;;
     *) jq -c '{complete: .results[0]}' <<<"$1" ;;
   esac
 }
 
 # --- Nothing to edit below ---------------------------------------------------
+
+CHANGED="A run keeps the steps it started with. Put the old steps back and restart this script. \
+For new steps, wait until the open runs have finished, or use another workflow type."
 
 # shellcheck source=avro_json.sh
 . "$(dirname "$0")/avro_json.sh"
@@ -69,7 +76,7 @@ signal_hint() {
 }
 
 do_task() {
-  local path fence events state step commands
+  local path fence events state step commands number was now
   path=/worker/workflow-tasks/$(jq -r .task_id <<<"$task")
   fence=$(jq -c --arg token "$token" '{lease_owner, workflow_task_attempt, registration_token: $token}' <<<"$task")
   events=$(history) || { retry_task "Can't read the workflow's history: $(problem)"; return; }
@@ -86,6 +93,8 @@ do_task() {
     | (if $steps == [] or $ended[-1] then null
        else $steps[-1] | {sequence: .payload.sequence, call_kind: $kinds[.event_type]} end) as $waiting
     | {$waiting,
+       steps: ($steps | map(if .event_type == "ActivityScheduled" then "activity \(.payload.activity_type)"
+         elif .event_type == "SignalWaitOpened" then "signal \(.payload.signal_name)" else "sleep_seconds" end)),
        cancelled: (map(select(.event_type == "CooperativeCancellationRequested"))[0].payload.cancellation.request_id),
        # The place of the request in the workflow: the step that waits, or else the next one.
        delivery: ($waiting // {sequence: (($steps[-1].payload.sequence // 0) + 1), call_kind: "timer"}),
@@ -109,8 +118,17 @@ do_task() {
   elif jq -e .failed <<<"$state" >/dev/null; then
     step=$(jq -c '{fail: .failed}' <<<"$state")
   else
-    step=$(set -e; trap '' INT TERM; handle "$(jq -c '{arguments, results}' <<<"$state")") ||
-      { retry_task "handle() failed with status $?."; return; }
+    # A run that started with other steps stops here. Going on would give a result
+    # to the wrong step, and could do work twice.
+    for ((number = 0; ; number++)); do
+      step=$(set -e; trap '' INT TERM; handle "$(jq -c --argjson n "$number" '{arguments, results: .results[:$n]}' <<<"$state")") ||
+        { retry_task "handle() failed with status $?."; return; }
+      was=$(jq -r --argjson n "$number" '.steps[$n] // empty' <<<"$state")
+      [ -n "$was" ] || break
+      now=$(jq -r 'if has("activity") then "activity \(.activity)" elif has("signal") then "signal \(.signal)"
+        elif has("sleep_seconds") then "sleep_seconds" else keys[0] end' <<<"$step")
+      [ "$was" = "$now" ] || { retry_task "Step $((number + 1)) of this run was $was, and handle() now gives ${now:-nothing}. $CHANGED"; return; }
+    done
   fi
 
   commands=$(jq -cse "$AVRO_JSON"'

@@ -68,6 +68,18 @@ class Bash:
     # The argument lists whole steps, as handle() prints them.
     any_step = '''jq -c '(.results | length) as $done | .arguments[0]
           | if $done < length then .[$done] else {complete: $r} end' --argjson r "$(jq .results <<<"$1")" <<<"$1"'''
+    two_steps = '''case $(jq '.results | length' <<<"$1") in
+          0) echo '{"activity": "greet", "arguments": [{"do": "echo", "value": 1}]}' ;;
+          1) echo '{"signal": "go"}' ;;
+          *) jq -c '{complete: .results}' <<<"$1" ;;
+        esac'''
+    three_steps = '''case $(jq '.results | length' <<<"$1") in
+          0) echo '{"sleep_seconds": 0}' ;;
+          1) echo '{"activity": "greet", "arguments": [{"do": "echo", "value": 1}]}' ;;
+          2) echo '{"signal": "go"}' ;;
+          *) jq -c '{complete: .results}' <<<"$1" ;;
+        esac'''
+    changed_message = "Step 1 of this run was activity greet, and handle() now gives sleep_seconds."
     slow = """sleep 3; echo '{"signal": "go"}'"""
     broken = "echo oops >&2; return 1"
     broken_message = "handle() failed with status 1."
@@ -115,6 +127,10 @@ class Python:
         return {"activity": "greet", "arguments": [{"do": "text", "value": results[0]}]}
     return {"complete": results[1]}'''
     any_step = "    return arguments[0][len(results)] if len(results) < len(arguments[0]) else {'complete': results}"
+    two_steps = '''    steps = [{"activity": "greet", "arguments": [{"do": "echo", "value": 1}]}, {"signal": "go"}]
+    return steps[len(results)] if len(results) < len(steps) else {"complete": results}'''
+    three_steps = two_steps.replace("steps = [", 'steps = [{"sleep_seconds": 0}, ')
+    changed_message = "step 1 of this run was activity greet, and handle() now gives sleep_seconds."
     slow = "    time.sleep(3)\n    return {'signal': 'go'}"
     broken = "    raise RuntimeError('oops')"
     broken_message = "RuntimeError: oops"
@@ -869,6 +885,23 @@ class EndToEndCases:
         self.edited("workflow", "steps", self.language.steps)
         self.assertEqual("[]", self.client("result", "corrected").stdout.strip())
 
+    def test_changed_steps_stop_an_open_run(self):
+        self.edited("activity", "actions", self.language.actions)
+        old = self.edited("workflow", "old", self.language.two_steps)
+        self.client("start", "changed")
+        self.wait_for_event("changed", "SignalWaitOpened")
+        old.close()
+        # The new file has another step before the two that the run knows.
+        new = self.edited("workflow", "new", self.language.three_steps)
+        self.client("signal", "changed", "go", "[true]")
+        new.wait_for(self.language.changed_message)
+        new.wait_for("Put the old steps back and restart this script.")
+        self.assertEqual(1, self.kinds("changed").count("ActivityScheduled"))
+        new.close()
+        self.worker("old")
+        self.assertEqual([1, [True]], json.loads(self.client("result", "changed").stdout))
+        self.assertEqual(1, self.kinds("changed").count("ActivityScheduled"))
+
     def test_a_worker_killed_mid_activity(self):
         killed, _ = self.start_edited()
         self.client("start", "retried", json.dumps([[{"do": "sleep", "seconds": 5,
@@ -880,6 +913,16 @@ class EndToEndCases:
         self.worker("actions")
         self.assertEqual(["slept"], json.loads(self.client("result", "retried").stdout))
         self.assertEqual(2, self.kinds("retried").count("ActivityStarted"))
+
+    def test_the_generated_workflow_survives_a_killed_worker(self):
+        killed = self.edited("activity", "actions", self.language.actions)
+        self.worker(self.language.workflow)
+        self.client("start", "survives", '[{"do": "sleep", "seconds": 5}]')
+        killed.wait_for("attempt 1.")
+        os.kill(killed.process.pid, signal.SIGKILL)
+        self.worker("actions")
+        self.assertEqual("slept", json.loads(self.client("result", "survives").stdout))
+        self.assertEqual(2, self.kinds("survives").count("ActivityStarted"))
 
     def test_a_worker_killed_mid_activity_without_a_retry_policy(self):
         killed, _ = self.start_edited()

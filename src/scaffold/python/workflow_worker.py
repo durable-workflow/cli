@@ -22,6 +22,7 @@
 # That suits one step after another, such as activities with an approval between
 # them. For updates, queries, parallel steps, child workflows, cleanup after a
 # cancellation or versioned changes, use an SDK.
+import copy
 import time
 import traceback
 
@@ -46,22 +47,27 @@ def handle(arguments, results):
     takes. A signal that arrives before its step isn't lost. The result of
     sleep_seconds is None, so count the results to see which steps are done.
 
-    An activity gets ONE attempt unless its step allows more, for example with
-      "retry_policy": {"max_attempts": 3, "backoff_seconds": [1, 10]}
-    Don't allow more for work that must not happen twice, such as a payment.
-    When an activity fails for good, the workflow fails with its message.
+    An activity gets ONE attempt unless its step has a retry_policy, as below.
+    Leave that out for work that must not happen twice, such as a payment. With
+    heartbeat_timeout, a worker that was killed is noticed after that many
+    seconds, and without it after about five minutes. When an activity fails for
+    good, the workflow fails with its message.
 
     Decide only from the arguments and results, and finish within seconds. Leave
-    the real work, such as HTTP requests, to activities. handle() can run again
-    for the same step.
+    the real work, such as HTTP requests, to activities. handle() runs again for
+    the steps that are done, to check that they are still the same. So don't
+    change the steps while a run is open: it then stops until they are back.
     """
     if not results:
-        return {"activity": "greet", "arguments": arguments}
+        return {"activity": "greet", "arguments": arguments, "heartbeat_timeout": 10,
+                "retry_policy": {"max_attempts": 3, "backoff_seconds": [1, 10]}}
     return {"complete": results[0]}
 
 
 # --- Nothing to edit below ---------------------------------------------------
 
+CHANGED = ("A run keeps the steps it started with. Put the old steps back and restart this script. "
+           "For new steps, wait until the open runs have finished, or use another workflow type.")
 FAILED = ("ActivityFailed", "ActivityTimedOut", "ActivityCancelled")
 STEPS = {"ActivityScheduled": "activity", "SignalWaitOpened": "signal", "TimerScheduled": "timer"}
 
@@ -94,7 +100,9 @@ def do_task(worker, task):
             step = {"fail": payload.get("message") or (payload.get("exception") or {}).get("message")
                     or failed[0]["event_type"]}
         else:
-            step = handle(arguments_of(task), [result_of(event) for event in ended])
+            arguments, results = arguments_of(task), [result_of(event) for event in ended]
+            same_steps(arguments, results, steps)
+            step = next_step(arguments, results)
         command = command_for(step)
     except (Exception, SystemExit) as error:
         # The workflow keeps its place, and the Server offers the task again, so
@@ -113,6 +121,26 @@ def do_task(worker, task):
         retry_task(path, fence, task, f"The Server refused the step: {problem(status, answer)}")
     else:
         log(f"The step wasn't recorded: {problem(status, answer)}")
+
+
+def next_step(arguments, results):
+    # handle() may change what it gets.
+    return handle(copy.deepcopy(arguments), copy.deepcopy(results))
+
+
+def same_steps(arguments, results, steps):
+    """Stops a run that started with other steps. Going on would give a result to
+    the wrong step, and could do work twice."""
+    for number, event in enumerate(steps):
+        payload = event["payload"]
+        was = {"ActivityScheduled": f"activity {payload.get('activity_type')}",
+               "SignalWaitOpened": f"signal {payload.get('signal_name')}"}.get(event["event_type"], "sleep_seconds")
+        command = command_for(next_step(arguments, results[:number]))
+        now = {"schedule_activity": f"activity {command.get('activity_type')}",
+               "open_signal_wait": f"signal {command.get('signal_name')}", "start_timer": "sleep_seconds",
+               "complete_workflow": "complete", "fail_workflow": "fail"}[command["type"]]
+        if was != now:
+            raise ValueError(f"step {number + 1} of this run was {was}, and handle() now gives {now}. {CHANGED}")
 
 
 def signal_hint(worker):

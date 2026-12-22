@@ -20,39 +20,79 @@ struct Template {
     executable: bool,
 }
 
-const BASH_LIBRARY: Template = Template {
-    file: "avro_json.sh",
-    text: include_str!("../scaffold/bash/avro_json.sh"),
-    executable: false,
+struct Language {
+    library: Template,
+    activity: Template,
+    workflow: Template,
+    client: Template,
+    /// Between the words of a file name.
+    separator: &'static str,
+    quote: fn(&str) -> String,
+}
+
+const BASH: Language = Language {
+    library: Template {
+        file: "avro_json.sh",
+        text: include_str!("../scaffold/bash/avro_json.sh"),
+        executable: false,
+    },
+    activity: Template {
+        file: "activity-worker.sh",
+        text: include_str!("../scaffold/bash/activity_worker.sh"),
+        executable: true,
+    },
+    workflow: Template {
+        file: "workflow-worker.sh",
+        text: include_str!("../scaffold/bash/workflow_worker.sh"),
+        executable: true,
+    },
+    client: Template {
+        file: "client.sh",
+        text: include_str!("../scaffold/bash/client.sh"),
+        executable: true,
+    },
+    separator: "-",
+    quote: shell_quote,
 };
-const BASH_ACTIVITY: Template = Template {
-    file: "activity-worker.sh",
-    text: include_str!("../scaffold/bash/activity_worker.sh"),
-    executable: true,
-};
-const BASH_WORKFLOW: Template = Template {
-    file: "workflow-worker.sh",
-    text: include_str!("../scaffold/bash/workflow_worker.sh"),
-    executable: true,
-};
-const BASH_CLIENT: Template = Template {
-    file: "client.sh",
-    text: include_str!("../scaffold/bash/client.sh"),
-    executable: true,
+const PYTHON: Language = Language {
+    library: Template {
+        file: "avro_json.py",
+        text: include_str!("../scaffold/python/avro_json.py"),
+        executable: false,
+    },
+    activity: Template {
+        file: "activity_worker.py",
+        text: include_str!("../scaffold/python/activity_worker.py"),
+        executable: true,
+    },
+    workflow: Template {
+        file: "workflow_worker.py",
+        text: include_str!("../scaffold/python/workflow_worker.py"),
+        executable: true,
+    },
+    client: Template {
+        file: "client.py",
+        text: include_str!("../scaffold/python/client.py"),
+        executable: true,
+    },
+    separator: "_",
+    quote: python_quote,
 };
 
 pub fn run(input: &Input) -> Result<i32, CliError> {
     let invalid = |message: &str| Err(CliError::Invalid(message.into()));
     let what = input.arg("what").unwrap_or_default();
-    let (library, activity, workflow, client) = match input.opt_str("lang") {
-        Some("bash") => (BASH_LIBRARY, BASH_ACTIVITY, BASH_WORKFLOW, BASH_CLIENT),
-        _ => return invalid("--lang must be bash."),
+    let language = match input.opt_str("lang") {
+        Some("bash") => BASH,
+        Some("python") => PYTHON,
+        _ => return invalid("--lang must be bash or python."),
     };
+    let library = language.library;
     let script = match (what, input.opt_str("kind")) {
-        ("worker", Some("activity")) => activity,
-        ("worker", Some("workflow")) => workflow,
+        ("worker", Some("activity")) => language.activity,
+        ("worker", Some("workflow")) => language.workflow,
         ("worker", _) => return invalid("A worker needs --kind=activity or --kind=workflow."),
-        ("client", None) => client,
+        ("client", None) => language.client,
         ("client", Some(_)) => return invalid("--kind applies only to a worker."),
         _ => return invalid("Choose what to write: dw scaffold worker or dw scaffold client."),
     };
@@ -71,10 +111,10 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
     }
 
     let directory = PathBuf::from(input.opt_str("out").unwrap_or("."));
-    let script_file = match (what, slug(name)) {
+    let script_file = match (what, slug(name, language.separator)) {
         ("client", _) => script.file.to_owned(),
         (_, slug) if slug.is_empty() => script.file.to_owned(),
-        (_, slug) => format!("{slug}-{}", script.file),
+        (_, slug) => format!("{slug}{}{}", language.separator, script.file),
     };
     let render = |template: &Template| {
         fill(
@@ -83,8 +123,8 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
             &[
                 ("server", MINIMUM_SERVER),
                 ("file", &script_file),
-                ("type", &shell_quote(name)),
-                ("queue", &shell_quote(queue)),
+                ("type", &(language.quote)(name)),
+                ("queue", &(language.quote)(queue)),
                 ("comment_type", &display_text(name)),
             ],
         )
@@ -164,16 +204,21 @@ fn write(path: &Path, text: &str, executable: bool) -> std::io::Result<()> {
 
 /// The type as the start of a file name: `Orders\ChargeCard` is
 /// `orders-chargecard`.
-fn slug(name: &str) -> String {
+fn slug(name: &str, separator: &str) -> String {
     name.split(|character: char| !character.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join("-")
+        .join(separator)
         .to_ascii_lowercase()
 }
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// A JSON string without control characters is also a Python string.
+fn python_quote(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
 }
 
 /// Replaces each `{{name}}` in one pass, so a value is never read as a
@@ -222,14 +267,22 @@ mod tests {
 
     #[test]
     fn a_type_becomes_a_plain_file_name() {
-        assert_eq!(slug(r"Orders\ChargeCard"), "orders-chargecard");
-        assert_eq!(slug("../../etc/passwd"), "etc-passwd");
-        assert_eq!(slug("注文"), "");
+        assert_eq!(slug(r"Orders\ChargeCard", "_"), "orders_chargecard");
+        assert_eq!(slug("../../etc/passwd", "-"), "etc-passwd");
+        assert_eq!(slug("注文", "-"), "");
     }
 
     #[test]
     fn templates_have_no_unknown_placeholders() {
-        for template in [BASH_LIBRARY, BASH_ACTIVITY, BASH_WORKFLOW, BASH_CLIENT] {
+        let templates = [BASH, PYTHON].map(|language| {
+            [
+                language.library,
+                language.activity,
+                language.workflow,
+                language.client,
+            ]
+        });
+        for template in templates.as_flattened() {
             for piece in template.text.split("{{").skip(1) {
                 let name = piece.split("}}").next().unwrap();
                 assert!(

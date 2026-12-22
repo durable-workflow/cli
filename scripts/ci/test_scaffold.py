@@ -11,6 +11,7 @@ or the one built into dw.
 import argparse
 import contextlib
 import http.server
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -34,25 +35,110 @@ OPTIONS = argparse.Namespace(dw=None, server=None)
 LEASE_SECONDS = 15
 
 
-def scaffold(directory, *arguments):
-    return subprocess.run([OPTIONS.dw, "scaffold", *arguments, "--lang=bash", f"--out={directory}"],
+class Bash:
+    lang = "bash"
+    library = "avro_json.sh"
+    activity = "greet-activity-worker.sh"
+    workflow = "greeting-workflow-worker.sh"
+    client = "client.sh"
+    handle = r"(?ms)^handle\(\) \{\n.*?^\}\n"
+    signature = {"activity": "handle() {\n%s\n}\n", "workflow": "handle() {\n%s\n}\n"}
+
+    # An activity whose argument names what it does, and a workflow whose
+    # argument lists the activities. "opt" goes on the step.
+    actions = '''case $(jq -r '.[0].do' <<<"$1") in
+      echo) jq -c '.[0].value' <<<"$1" ;;
+      text) jq -c '.[0].value | tojson' <<<"$1" ;;
+      types) echo '[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]' ;;
+      fail) echo "card declined" >&2; false; echo 1 ;;
+      invalid) echo "1 2" ;;
+      large) head -c 1000000 /dev/zero | tr '\\0' x | jq -Rsc . ;;
+      sleep) sleep "$(jq '.[0].seconds' <<<"$1")"; echo '"slept"' ;;
+    esac'''
+    invalid = "must print one JSON value"
+    steps = '''jq -c '.arguments[0] as $steps | (.results | length) as $done
+      | if $done < ($steps | length) then {activity: "greet", arguments: [$steps[$done]]} + ($steps[$done].opt // {})
+        else {complete: .results} end' <<<"$1"'''
+    relay = '''case $(jq '.results | length' <<<"$1") in
+          0) echo '{"activity": "greet", "arguments": [{"do": "types"}]}' ;;
+          1) jq -c '{activity: "greet", arguments: [{do: "text", value: .results[0]}]}' <<<"$1" ;;
+          *) jq -c '{complete: .results[1]}' <<<"$1" ;;
+        esac'''
+    broken = "echo oops >&2; return 1"
+    broken_message = "handle() failed with status 1."
+
+    @staticmethod
+    def touch(path):
+        return f"touch '{path}'; echo 1"
+
+
+class Python:
+    lang = "python"
+    library = "avro_json.py"
+    activity = "greet_activity_worker.py"
+    workflow = "greeting_workflow_worker.py"
+    client = "client.py"
+    handle = r"(?ms)^def handle\(.*?\n\n\n"
+    signature = {"activity": "def handle(argument):\n%s\n\n\n", "workflow": "def handle(arguments, results):\n%s\n\n\n"}
+    actions = '''    import json, time
+    types = [7, 7.0, True, 1, [], {}, "AP8=", b"\\0\\xff", 9007199254740993, {"z": 1, "a": 2}]
+    if argument["do"] == "echo":
+        return argument["value"]
+    if argument["do"] == "text":
+        assert argument["value"] == types and argument["value"][6:8] == ["AP8=", b"\\0\\xff"]
+        argument["value"][7] = {"$type": "bytes", "base64": "AP8="}
+        return json.dumps(argument["value"], separators=(",", ":"))
+    if argument["do"] == "types":
+        return types
+    if argument["do"] == "fail":
+        raise RuntimeError("card declined")
+    if argument["do"] == "invalid":
+        return float("nan")
+    if argument["do"] == "large":
+        return "x" * 1000000
+    time.sleep(argument["seconds"])
+    return "slept"'''
+    invalid = "nan can't be sent"
+    steps = '''    steps = arguments[0]
+    if len(results) == len(steps):
+        return {"complete": results}
+    step = steps[len(results)]
+    return {"activity": "greet", "arguments": [step], **step.get("opt", {})}'''
+    relay = '''    if not results:
+        return {"activity": "greet", "arguments": [{"do": "types"}]}
+    if len(results) == 1:
+        return {"activity": "greet", "arguments": [{"do": "text", "value": results[0]}]}
+    return {"complete": results[1]}'''
+    broken = "    raise RuntimeError('oops')"
+    broken_message = "RuntimeError: oops"
+
+    @staticmethod
+    def touch(path):
+        return f"    open({str(path)!r}, 'w').close()"
+
+
+LANGUAGES = (Bash, Python)
+
+
+def scaffold(language, directory, *arguments):
+    return subprocess.run([OPTIONS.dw, "scaffold", *arguments, f"--lang={language.lang}", f"--out={directory}"],
                           capture_output=True, text=True, timeout=30)
 
 
-def generate(directory, activity="greet", workflow="greeting", queue="demo"):
+def generate(language, directory, activity="greet", workflow="greeting", queue="demo"):
     for arguments in (["worker", "--kind=activity", f"--type={activity}", f"--queue={queue}"],
                       ["worker", "--kind=workflow", f"--type={workflow}", f"--queue={queue}"],
                       ["client", f"--type={workflow}", f"--queue={queue}"]):
-        result = scaffold(directory, *arguments)
+        result = scaffold(language, directory, *arguments)
         if result.returncode:
             raise AssertionError(result.stderr)
 
 
-def with_handle(directory, script, name, body):
-    """A copy of a generated script with another handle(), as a user edits it."""
-    source = (directory / script).read_text()
-    edited, count = re.subn(r"(?ms)^handle\(\) \{\n.*?^\}\n", lambda _: f"handle() {{\n{body}\n}}\n", source)
-    assert count == 1, script
+def with_handle(language, kind, directory, name, body):
+    """A copy of a generated worker with another handle(), as a user edits it."""
+    source = (directory / getattr(language, kind)).read_text()
+    edited, count = re.subn(language.handle, lambda _: language.signature[kind] % body, source)
+    assert count == 1, (language, kind)
     path = directory / name
     path.write_text(edited)
     path.chmod(0o700)
@@ -102,44 +188,56 @@ def until(condition, timeout, explain):
 
 
 class Files(unittest.TestCase):
+    AWKWARD = "it's $(touch pwned) `id` \\ \"\"\" {{queue}} {ü}"
+
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def test_shellcheck_passes(self):
+    def test_the_scripts_are_clean(self):
         # The awkward names check the quoting too.
-        for names in ({}, {"activity": "it's $(touch pwned) `id`", "workflow": 'a "b" \\ {{queue}}', "queue": "q q"}):
-            directory = self.directory / str(len(names))
-            generate(directory, **names)
-            for script in sorted(directory.glob("*.sh")):
-                # SC2016 warns about the $ inside the awkward name itself.
-                excluded = ["--exclude=SC2016"] if names else []
-                result = subprocess.run(["shellcheck", "--external-sources", *excluded, script.name], cwd=directory,
-                                        capture_output=True, text=True, timeout=60)
-                self.assertEqual(0, result.returncode, result.stdout)
-                syntax = subprocess.run(["bash", "-n", script.name], cwd=directory, capture_output=True, text=True)
-                self.assertEqual(("", 0), (syntax.stderr, syntax.returncode))
-                self.assertEqual(script.name != "avro_json.sh", os.access(script, os.X_OK), script.name)
+        awkward = {"activity": self.AWKWARD, "workflow": self.AWKWARD, "queue": self.AWKWARD}
+        for language in LANGUAGES:
+            for names in ({}, awkward):
+                directory = self.directory / language.lang / str(len(names))
+                generate(language, directory, **names)
+                self.assertEqual(4, len(list(directory.iterdir())))
+                for script in sorted(directory.iterdir()):
+                    self.assertEqual(script.name != language.library, os.access(script, os.X_OK), script.name)
+                    if language is Python:
+                        commands = [[sys.executable, "-W", "error", "-m", "py_compile", script.name]]
+                    else:
+                        # SC2016 warns about the $ inside the awkward name itself.
+                        excluded = ["--exclude=SC2016"] if names else []
+                        commands = [["shellcheck", "--external-sources", *excluded, script.name],
+                                    ["bash", "-n", script.name]]
+                    for command in commands:
+                        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=60)
+                        self.assertEqual((0, ""), (result.returncode, result.stdout + result.stderr))
 
     def test_awkward_names_reach_the_script_unchanged(self):
-        name = "it's $(touch pwned) `id` \\ {{queue}}"
-        generate(self.directory, activity=name)
-        script = next(self.directory.glob("it-s-*-activity-worker.sh"))
-        line = next(line for line in script.read_text().splitlines() if line.startswith("TYPE="))
-        shown = subprocess.run(["bash", "-c", line + '\nprintf %s "$TYPE"'], cwd=self.directory,
-                               capture_output=True, text=True, check=True)
-        self.assertEqual(name, shown.stdout)
-        self.assertFalse((self.directory / "pwned").exists())
+        for language in LANGUAGES:
+            with self.subTest(language.lang):
+                directory = self.directory / language.lang
+                generate(language, directory, activity=self.AWKWARD)
+                script = next(directory.glob("it*activity?worker.*"))
+                line = next(line for line in script.read_text().splitlines() if line.startswith("TYPE"))
+                command = ([sys.executable, "-c", line + "\nprint(TYPE, end='')"] if language is Python
+                           else ["bash", "-c", line + '\nprintf %s "$TYPE"'])
+                shown = subprocess.run(command, cwd=directory, capture_output=True, text=True, check=True)
+                self.assertEqual(self.AWKWARD, shown.stdout)
+                self.assertFalse((directory / "pwned").exists())
 
     def test_a_changed_file_is_kept(self):
-        generate(self.directory)
+        generate(Bash, self.directory)
         client = self.directory / "client.sh"
         original = client.read_text()
         client.write_text(original + "# mine\n")
-        refused = scaffold(self.directory, "client", "--type=greeting", "--queue=demo")
+        arguments = (Bash, self.directory, "client", "--type=greeting", "--queue=demo")
+        refused = scaffold(*arguments)
         self.assertEqual(2, refused.returncode)
         self.assertIn("client.sh", refused.stderr)
         self.assertEqual(original + "# mine\n", client.read_text())
-        self.assertEqual(0, scaffold(self.directory, "client", "--type=greeting", "--queue=demo", "--force").returncode)
+        self.assertEqual(0, scaffold(*arguments, "--force").returncode)
         self.assertEqual(original, client.read_text())
 
     def test_usage_mistakes_write_nothing(self):
@@ -147,18 +245,26 @@ class Files(unittest.TestCase):
                           ["client", "--kind=activity"], ["worker", "--kind=activity", "--type=a\nb"],
                           ["worker", "--kind=activity", "--type="]):
             with self.subTest(arguments):
-                result = scaffold(self.directory / "none", *arguments)
+                result = scaffold(Bash, self.directory / "none", *arguments)
                 self.assertEqual(2, result.returncode, result.stderr)
                 self.assertFalse((self.directory / "none").exists())
 
 
-class Values(unittest.TestCase):
+def exact(text):
+    """Parsed so that 7 and 7.0 differ, and member order counts."""
+    def pairs(members):
+        # The Avro type decides here, so {"double": 7} is 7.0.
+        return ("object", [(key, float(value)) if key == "double" else (key, value) for key, value in members])
+    return repr(json.loads(text, object_pairs_hook=pairs))
+
+
+class BashValues(unittest.TestCase):
     """The jq functions against the shared Avro JSON Value vectors."""
 
     @classmethod
     def setUpClass(cls):
         cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        generate(cls.directory)
+        generate(Bash, cls.directory)
 
     def jq(self, program, text):
         result = subprocess.run(["bash", "-c", '. ./avro_json.sh; jq -c "$AVRO_JSON$1"', "-", program],
@@ -167,14 +273,6 @@ class Values(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         return result.stdout
 
-    @staticmethod
-    def exact(text):
-        """Parsed so that 7 and 7.0 differ, and member order counts."""
-        def pairs(members):
-            # The Avro type decides here, so {"double": 7} is 7.0.
-            return ("object", [(key, float(value)) if key == "double" else (key, value) for key, value in members])
-        return repr(json.loads(text, object_pairs_hook=pairs))
-
     def test_every_shared_vector_survives_decoding_and_encoding(self):
         vectors = json.loads(VECTORS.read_text())["valid"]
         self.assertGreater(len(vectors), 20)
@@ -182,7 +280,7 @@ class Values(unittest.TestCase):
         self.assertEqual(len(vectors), len(returned))
         for vector, text in zip(vectors, returned):
             with self.subTest(vector["id"]):
-                self.assertEqual(self.exact(vector["avro_json"]), self.exact(text))
+                self.assertEqual(exact(vector["avro_json"]), exact(text))
 
     def test_similar_values_keep_their_types(self):
         values = ('[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,-0.0,null,'
@@ -204,6 +302,33 @@ class Values(unittest.TestCase):
             value = json.loads(self.jq('{"$type": "bytes", base64: .} | encode', json.dumps(text)))
             self.assertEqual(raw.decode("latin-1"), value["value"]["durable_workflow.protocol.BytesValue"]["bytes"])
             self.assertEqual(text, json.loads(self.jq("decode | .base64", json.dumps(value))))
+
+
+class PythonValues(unittest.TestCase):
+    """The Python functions against the same vectors."""
+
+    @classmethod
+    def setUpClass(cls):
+        directory = cls.enterClassContext(tempfile.TemporaryDirectory())
+        generate(Python, Path(directory))
+        specification = importlib.util.spec_from_file_location("avro_json", Path(directory) / "avro_json.py")
+        cls.library = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(cls.library)
+
+    def test_every_shared_vector_survives_decoding_and_encoding(self):
+        for vector in json.loads(VECTORS.read_text())["valid"]:
+            with self.subTest(vector["id"]):
+                value = self.library.decode(json.loads(vector["avro_json"]))
+                self.assertEqual(exact(vector["avro_json"]), exact(json.dumps(self.library.encode(value))))
+
+    def test_similar_values_keep_their_types(self):
+        for value in (7, 7.0, -0.0, True, 1, [], {}, "AP8=", b"\0\xff", 2**63 - 1, -2**63, None, {"z": 1, "a": [b""]}):
+            self.assertEqual(repr(value), repr(self.library.decode(self.library.encode(value))))
+
+    def test_values_without_an_avro_type_are_refused(self):
+        for value in (float("nan"), float("inf"), 2**63, {1: 2}, {"a": object()}):
+            with self.subTest(repr(value)), self.assertRaises(ValueError):
+                self.library.encode(value)
 
 
 class Stub:
@@ -228,6 +353,8 @@ class Stub:
                 data = json.dumps(document).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
+                if status == 302:
+                    self.send_header("Location", stub.url + "/elsewhere")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -255,15 +382,14 @@ def confirmed(token, kind="activity"):
     return 201, {"registration_token": token, "avro_json_strict": {"capability": "avro_json_strict_v1", "phase": kind}}
 
 
-class Protocol(unittest.TestCase):
+class ProtocolCases:
     """What a worker does with answers a healthy, current Server never gives."""
 
     @classmethod
     def setUpClass(cls):
         cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        generate(cls.directory)
-        cls.workers = {"activity": cls.directory / "greet-activity-worker.sh",
-                       "workflow": cls.directory / "greeting-workflow-worker.sh"}
+        generate(cls.language, cls.directory)
+        cls.workers = {kind: cls.directory / getattr(cls.language, kind) for kind in ("activity", "workflow")}
 
     def run_worker(self, stub, kind="activity"):
         worker = Script(self.workers[kind], stub.url)
@@ -377,7 +503,7 @@ class Protocol(unittest.TestCase):
                 return 200, {"task": task if len(stub.bodies("/poll")) == 1 else None, "poll_status": "empty"}
             return 200, {}
         ran = self.directory / "ran"
-        script = with_handle(self.directory, "greet-activity-worker.sh", "never.sh", f"touch '{ran}'; echo 1")
+        script = with_handle(self.language, "activity", self.directory, "never", self.language.touch(ran))
         with Stub(answer) as stub:
             worker = Script(script, stub.url)
             self.addCleanup(worker.close)
@@ -389,7 +515,7 @@ class Protocol(unittest.TestCase):
         answer = (200, {"workflow_id": "w", "status": "completed", "is_terminal": True, "output": None,
                         "output_envelope": {"codec": "avro", "external_payload": {"uri": "s3://bucket/key"}}})
         with Stub(lambda *_: answer) as stub:
-            result = subprocess.run([str(self.directory / "client.sh"), "result", "w"], env=environment(stub.url),
+            result = subprocess.run([str(self.directory / self.language.client), "result", "w"], env=environment(stub.url),
                                     capture_output=True, text=True, timeout=30)
         self.assertEqual((1, ""), (result.returncode, result.stdout))
         self.assertIn("external payload storage", result.stderr)
@@ -405,19 +531,33 @@ class Protocol(unittest.TestCase):
             worker = Script(self.workers["activity"], stub.url, DURABLE_WORKFLOW_AUTH_TOKEN="secret-in-argv")
             self.addCleanup(worker.close)
             self.assertEqual(1, worker.exit_code())
-        requests = [line for line in seen[0].splitlines() if line.startswith("curl ") and stub.url in line]
-        self.assertTrue(requests)
-        self.assertNotIn("secret-in-argv", "".join(requests))
+        own = [line for line in seen[0].splitlines() if str(self.directory) in line or line.startswith("curl ")]
+        self.assertTrue(own)
+        self.assertNotIn("secret-in-argv", "".join(own))
+
+    def test_the_token_follows_no_redirect(self):
+        with Stub(lambda path, _: (302, {}) if path.endswith("/info") else (200, {})) as stub:
+            worker = self.run_worker(stub)
+            worker.wait_for("Registering again in 1s: HTTP 302")
+            self.assertEqual({"/api/cluster/info"}, {path for _, path, _ in stub.requests})
 
 
-class EndToEnd(unittest.TestCase):
+class BashProtocol(ProtocolCases, unittest.TestCase):
+    language = Bash
+
+
+class PythonProtocol(ProtocolCases, unittest.TestCase):
+    language = Python
+
+
+class EndToEndCases:
     """Every template against a real Server."""
 
     @classmethod
     def setUpClass(cls):
         os.umask(0o022)
         cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        generate(cls.directory)
+        generate(cls.language, cls.directory)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
@@ -466,12 +606,11 @@ class EndToEnd(unittest.TestCase):
         return worker
 
     def edited(self, kind, name, body):
-        with_handle(self.directory, {"activity": "greet-activity-worker.sh", "workflow": "greeting-workflow-worker.sh"}[kind],
-                    name, body)
+        with_handle(self.language, kind, self.directory, name, body)
         return self.worker(name)
 
     def client(self, *arguments, code=0, **extra):
-        result = subprocess.run([str(self.directory / "client.sh"), *arguments], env=environment(self.url, **extra),
+        result = subprocess.run([str(self.directory / self.language.client), *arguments], env=environment(self.url, **extra),
                                 capture_output=True, text=True, timeout=120)
         self.assertEqual(code, result.returncode, result.stderr + "\n" + result.stdout)
         return result
@@ -484,8 +623,8 @@ class EndToEnd(unittest.TestCase):
         return [event["event_type"] for event in self.events(workflow)]
 
     def test_the_templates_work_as_generated(self):
-        self.worker("greet-activity-worker.sh")
-        self.worker("greeting-workflow-worker.sh")
+        self.worker(self.language.activity)
+        self.worker(self.language.workflow)
         self.client("start", "hello", '["Ada"]')
         self.assertEqual('"Hello, Ada!"\n', self.client("result", "hello").stdout)
         workers = self.api("GET", "/workers")["workers"]
@@ -493,30 +632,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(workers), len({worker["worker_id"] for worker in workers}))
         self.assertIn("instance_already_started", self.client("start", "hello", "[]", code=1).stderr)
 
-    # Each step's arguments name what the activity does. "opt" goes on the step.
-    STEPS = '''jq -c '.arguments[0] as $steps | (.results | length) as $done
-      | if $done < ($steps | length) then {activity: "greet", arguments: [$steps[$done]]} + ($steps[$done].opt // {})
-        else {complete: .results} end' <<<"$1"'''
-    ACTIONS = '''case $(jq -r '.[0].do' <<<"$1") in
-      echo) jq -c '.[0].value' <<<"$1" ;;
-      text) jq -c '.[0].value | tojson' <<<"$1" ;;
-      types) echo '[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]' ;;
-      fail) echo "card declined" >&2; false; echo 1 ;;
-      two) echo "1 2" ;;
-      large) head -c 1000000 /dev/zero | tr '\\0' x | jq -Rsc . ;;
-      sleep) sleep "$(jq '.[0].seconds' <<<"$1")"; echo '"slept"' ;;
-    esac'''
-
     def start_edited(self):
-        return self.edited("activity", "actions.sh", self.ACTIONS), self.edited("workflow", "steps.sh", self.STEPS)
+        return (self.edited("activity", "actions", self.language.actions),
+                self.edited("workflow", "steps", self.language.steps))
 
     def test_values_keep_their_types_and_order_between_steps(self):
-        self.edited("activity", "actions.sh", self.ACTIONS)
-        self.edited("workflow", "relay.sh", '''case $(jq '.results | length' <<<"$1") in
-          0) echo '{"activity": "greet", "arguments": [{"do": "types"}]}' ;;
-          1) jq -c '{activity: "greet", arguments: [{do: "text", value: .results[0]}]}' <<<"$1" ;;
-          *) jq -c '{complete: .results[1]}' <<<"$1" ;;
-        esac''')
+        self.edited("activity", "actions", self.language.actions)
+        self.edited("workflow", "relay", self.language.relay)
         self.client("start", "types")
         self.assertEqual('[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]',
                          json.loads(self.client("result", "types").stdout))
@@ -530,17 +652,17 @@ class EndToEnd(unittest.TestCase):
 
     def test_failures_carry_their_message(self):
         self.start_edited()
-        for number, (do, message) in enumerate((("fail", "card declined"), ("two", "must print one JSON value"))):
+        for number, (do, message) in enumerate((("fail", "card declined"), ("invalid", self.language.invalid))):
             self.client("start", f"fails-{number}", json.dumps([[{"do": do}]]))
             self.assertIn(message, self.client("result", f"fails-{number}", code=1).stderr)
             self.assertEqual(1, self.kinds(f"fails-{number}").count("ActivityStarted"))
 
     def test_a_corrected_workflow_script_continues(self):
-        broken = self.edited("workflow", "broken.sh", "echo oops >&2; return 1")
+        broken = self.edited("workflow", "broken", self.language.broken)
         self.client("start", "corrected", "[[]]")
-        broken.wait_for("handle() failed with status 1.")
+        broken.wait_for(self.language.broken_message)
         broken.close()
-        self.edited("workflow", "steps.sh", self.STEPS)
+        self.edited("workflow", "steps", self.language.steps)
         self.assertEqual("[]", self.client("result", "corrected").stdout.strip())
 
     def test_a_worker_killed_mid_activity(self):
@@ -551,7 +673,7 @@ class EndToEnd(unittest.TestCase):
         # Not reaped here, as in a container whose first process never does. The
         # dead worker's claim must still lapse.
         os.kill(killed.process.pid, signal.SIGKILL)
-        self.worker("actions.sh")
+        self.worker("actions")
         self.assertEqual(["slept"], json.loads(self.client("result", "retried").stdout))
         self.assertEqual(2, self.kinds("retried").count("ActivityStarted"))
 
@@ -560,7 +682,7 @@ class EndToEnd(unittest.TestCase):
         self.client("start", "once", json.dumps([[{"do": "sleep", "seconds": 5}]]))
         killed.wait_for("attempt 1.")
         os.kill(killed.process.pid, signal.SIGKILL)
-        self.worker("actions.sh")
+        self.worker("actions")
         self.client("result", "once", code=1)
         self.assertEqual(1, self.kinds("once").count("ActivityStarted"))
 
@@ -604,8 +726,8 @@ class EndToEnd(unittest.TestCase):
                 "update_contracts": [{"name": "set", "parameters": [{"name": "limit", "type": "int"}]}]}},
             "capability_manifest": {name: {"supported": False, "minimum_protocol_version": "1.18"}
                                     for name in ("local_activities", "worker_sessions", "sticky_execution")}})
-        generate(self.directory / "orders", workflow="orders", queue="client")
-        client = self.directory / "orders/client.sh"
+        generate(self.language, self.directory / "orders", workflow="orders", queue="client")
+        client = self.directory / "orders" / self.language.client
 
         def run(*arguments, code=0, **extra):
             result = subprocess.run([str(client), *arguments], env=environment(self.url, **extra),
@@ -626,10 +748,28 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(2, kinds.count("SignalReceived"), kinds)  # one signal and one stream message
         self.assertEqual(1, kinds.count("UpdateAccepted"), kinds)
         for arguments, message in ((("start", "x", "{}"), "must be a JSON array"),
-                                   (("start", "x", '[{"$type":"bytes","base64":""}]'), "can not carry bytes"),
+                                   (("start", "x", '[{"$type":"bytes","base64":""}]'), "bytes"),
                                    (("signal", workflow, "go", "{}"), "must be a JSON array")):
             self.assertIn(message, run(*arguments, code=2))
-        self.assertIn("./client.sh start", run(code=2))
+        self.assertIn(f"./{self.language.client} start", run(code=2))
+
+
+class BashEndToEnd(EndToEndCases, unittest.TestCase):
+    language = Bash
+
+
+class PythonEndToEnd(EndToEndCases, unittest.TestCase):
+    language = Python
+
+    def test_a_bash_workflow_uses_a_python_activity(self):
+        generate(Bash, self.directory)
+        self.edited("activity", "actions", Python.actions)
+        with_handle(Bash, "workflow", self.directory, "relay", Bash.relay)
+        self.worker("relay")
+        self.client("start", "mixed")
+        # The Python activity checks the values that came back through bash.
+        self.assertIn('"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]',
+                      json.loads(self.client("result", "mixed").stdout))
 
 
 def main():
@@ -639,7 +779,7 @@ def main():
     options, rest = parser.parse_known_args()
     OPTIONS.dw = str(options.dw.resolve(strict=True))
     OPTIONS.server = options.server and str(options.server.resolve(strict=True))
-    for tool in ("bash", "curl", "jq", "shellcheck"):
+    for tool in ("bash", "curl", "jq", "python3", "shellcheck"):
         if not shutil.which(tool):
             sys.exit(f"{tool} is required")
     unittest.main(argv=[sys.argv[0], *rest])

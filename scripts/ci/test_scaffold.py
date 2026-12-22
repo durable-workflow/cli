@@ -3,10 +3,10 @@
 
 The protocol tests answer the scripts from a small HTTP stub, to check what a
 real Server can't be made to do on request. The end-to-end tests run every
-template against a real Server: the Native Server binary given with --server,
-or the one built into dw.
+template against the Server built into dw. The settings tests run a published
+Server image with Docker, because the built-in one has every setting on.
 
-  python3 scripts/ci/test_scaffold.py --dw target/debug/dw [--server PATH] [unittest options]
+  python3 scripts/ci/test_scaffold.py --dw target/debug/dw [--server-image IMAGE] [unittest options]
 """
 import argparse
 import contextlib
@@ -30,7 +30,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "tests/fixtures/avro-json/value-v2.json"
 TOKEN = "dev-token"
-OPTIONS = argparse.Namespace(dw=None, server=None)
+OPTIONS = argparse.Namespace(dw=None, server_image=None)
 # Short enough that a killed worker's activity comes back within the test.
 LEASE_SECONDS = 15
 
@@ -552,12 +552,12 @@ def start_server(test, avro_json):
     settings = {"DW_ACTIVITY_TASK_TIMEOUT": str(LEASE_SECONDS), "DW_CONFIG_HOME": str(directory / "config"),
                 # A few events a page, so that short runs have several pages.
                 "DW_HISTORY_PAGE_SIZE_DEFAULT": "3"}
-    if OPTIONS.server:
-        command = [OPTIONS.server]
-        settings |= {"DW_AUTH_DRIVER": "token", "DW_AUTH_TOKEN": TOKEN, "DB_CONNECTION": "sqlite",
-                     "DB_DATABASE": str(directory / "server.sqlite"), "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
-                     "DW_RUST_EXPERIMENTAL": "1"}
-        settings |= {f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in avro_json}
+    if avro_json != AVRO_JSON_SETTINGS:
+        # server:start-dev has all of them on, so this needs the published Server.
+        variables = {"DW_AUTH_TOKEN": TOKEN, "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
+                     **{f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in avro_json}}
+        command = ["docker", "run", "--rm", "--network=host",
+                   *(f"--env={name}={value}" for name, value in variables.items()), OPTIONS.server_image]
     else:
         command = [OPTIONS.dw, "server:start-dev", f"--port={port}", f"--data-dir={directory / 'data'}"]
     log = test.enterClassContext((directory / "server.log").open("w"))
@@ -569,7 +569,7 @@ def start_server(test, avro_json):
         with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
             return True
         return server.poll() is not None
-    until(listening, 60, lambda: "the Server didn't start")
+    until(listening, 120, lambda: "the Server didn't start")
     if server.poll() is not None:
         raise AssertionError((directory / "server.log").read_text())
     return f"http://127.0.0.1:{port}"
@@ -582,8 +582,8 @@ class Settings(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not OPTIONS.server:
-            raise unittest.SkipTest("server:start-dev always has these settings on")
+        if not OPTIONS.server_image:
+            raise unittest.SkipTest("needs --server-image")
         os.umask(0o022)
         cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for language in LANGUAGES:
@@ -824,10 +824,10 @@ class PythonEndToEnd(EndToEndCases, unittest.TestCase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dw", required=True, type=Path)
-    parser.add_argument("--server", type=Path)
+    parser.add_argument("--server-image")
     options, rest = parser.parse_known_args()
     OPTIONS.dw = str(options.dw.resolve(strict=True))
-    OPTIONS.server = options.server and str(options.server.resolve(strict=True))
+    OPTIONS.server_image = options.server_image
     for tool in ("bash", "curl", "jq", "python3", "shellcheck"):
         if not shutil.which(tool):
             sys.exit(f"{tool} is required")

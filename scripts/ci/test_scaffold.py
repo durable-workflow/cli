@@ -404,18 +404,6 @@ class ProtocolCases:
                 self.assertIn(f"needs Durable Workflow Server 3.74.0 or later. {stub.url} runs 3.73.0.", worker.log())
                 self.assertEqual(["/api/cluster/info"], [path for _, path, _ in stub.requests])
 
-    def test_switches_that_are_off_are_named(self):
-        def answer(path, _):
-            return (200, Stub.INFO) if path.endswith("/info") else (
-                409, {"reason": "avro_json_strict_unavailable", "detail": "strict_switch_off"})
-        for kind, switch in (("activity", "DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true"),
-                             ("workflow", "DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true")):
-            with self.subTest(kind), Stub(answer) as stub:
-                worker = self.run_worker(stub, kind)
-                self.assertEqual(1, worker.exit_code())
-                self.assertIn("strict_switch_off", worker.log())
-                self.assertIn(switch, worker.log())
-
     def test_no_poll_without_the_strict_confirmation(self):
         def answer(path, _):
             return (200, Stub.INFO) if path.endswith("/info") else (
@@ -550,6 +538,96 @@ class PythonProtocol(ProtocolCases, unittest.TestCase):
     language = Python
 
 
+AVRO_JSON_SETTINGS = ("ACTIVITY_ARGUMENTS", "ACTIVITY_WORKER_INPUT", "STRICT_ACTIVITY_WORKERS",
+                      "WORKFLOW_WORKER_INPUT", "WORKFLOW_TASK_RESPONSES", "STRICT_WORKFLOW_WORKERS",
+                      "SIGNAL_INPUT", "UPDATE_INPUT", "MESSAGE_STREAM_INPUT")
+
+
+def start_server(test, avro_json):
+    """Runs a real Server with these Avro JSON settings until the test class ends, and returns its URL."""
+    directory = Path(test.enterClassContext(tempfile.TemporaryDirectory()))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    settings = {"DW_ACTIVITY_TASK_TIMEOUT": str(LEASE_SECONDS), "DW_CONFIG_HOME": str(directory / "config"),
+                # A few events a page, so that short runs have several pages.
+                "DW_HISTORY_PAGE_SIZE_DEFAULT": "3"}
+    if OPTIONS.server:
+        command = [OPTIONS.server]
+        settings |= {"DW_AUTH_DRIVER": "token", "DW_AUTH_TOKEN": TOKEN, "DB_CONNECTION": "sqlite",
+                     "DB_DATABASE": str(directory / "server.sqlite"), "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
+                     "DW_RUST_EXPERIMENTAL": "1"}
+        settings |= {f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in avro_json}
+    else:
+        command = [OPTIONS.dw, "server:start-dev", f"--port={port}", f"--data-dir={directory / 'data'}"]
+    log = test.enterClassContext((directory / "server.log").open("w"))
+    server = subprocess.Popen(command, env={**os.environ, **settings}, stdout=log, stderr=log)
+    test.addClassCleanup(server.wait)
+    test.addClassCleanup(server.terminate)
+
+    def listening():
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
+            return True
+        return server.poll() is not None
+    until(listening, 60, lambda: "the Server didn't start")
+    if server.poll() is not None:
+        raise AssertionError((directory / "server.log").read_text())
+    return f"http://127.0.0.1:{port}"
+
+
+class Settings(unittest.TestCase):
+    """Real Servers with the Avro JSON settings off, as they are by default, or partly on."""
+
+    ACTIVITY, WORKFLOW = AVRO_JSON_SETTINGS[:3], AVRO_JSON_SETTINGS[3:6]
+
+    @classmethod
+    def setUpClass(cls):
+        if not OPTIONS.server:
+            raise unittest.SkipTest("server:start-dev always has these settings on")
+        os.umask(0o022)
+        cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        for language in LANGUAGES:
+            generate(language, cls.directory)
+
+    def refusals(self, url, kind):
+        for language in LANGUAGES:
+            worker = Script(self.directory / getattr(language, kind), url)
+            self.addCleanup(worker.close)
+            self.assertEqual(1, worker.exit_code(), worker.log())
+            yield worker.log()
+
+    def test_a_worker_names_exactly_the_settings_that_are_missing(self):
+        # A Server doesn't start with a setting whose prerequisites are off.
+        for on in ((), self.ACTIVITY[:1], self.ACTIVITY[1:2], self.ACTIVITY[:2], self.ACTIVITY,
+                   self.WORKFLOW[:1], self.WORKFLOW[:2], self.WORKFLOW):
+            url = start_server(type(self), on)
+            for kind, needed in (("activity", self.ACTIVITY), ("workflow", self.WORKFLOW)):
+                missing = [f"DW_AVRO_JSON_{name}_ENABLED=true" for name in needed if name not in on]
+                if missing:
+                    with self.subTest(on=on, kind=kind):
+                        for log in self.refusals(url, kind):
+                            self.assertIn(f"settings for {kind} workers aren't all on.", log)
+                            self.assertEqual(missing, re.findall(r"DW_\S+", log))
+
+    def test_a_client_names_exactly_the_setting_that_is_missing(self):
+        sends = {"SIGNAL_INPUT": ("signal", "go", "[1]"), "UPDATE_INPUT": ("update", "set", "[1]"),
+                 "MESSAGE_STREAM_INPUT": ("message", "inbox", "1")}
+        for on in ((), *((name,) for name in sends)):
+            url = start_server(type(self), on)
+            for language in LANGUAGES:
+                def run(*arguments):
+                    return subprocess.run([str(self.directory / language.client), *arguments], env=environment(url),
+                                          capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, run("start", language.lang).returncode)
+                for name, (command, *arguments) in sends.items():
+                    with self.subTest(on=on, language=language.lang, command=command):
+                        result = run(command, language.lang, *arguments)
+                        missing = [] if name in on else [f"DW_AVRO_JSON_{name}_ENABLED=true"]
+                        self.assertEqual(missing, re.findall(r"DW_\S+=true", result.stderr), result.stderr)
+                        # No worker declared the update, so it's refused either way.
+                        self.assertEqual(name not in on or command == "update", result.returncode != 0)
+
+
 class EndToEndCases:
     """Every template against a real Server."""
 
@@ -558,36 +636,7 @@ class EndToEndCases:
         os.umask(0o022)
         cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         generate(cls.language, cls.directory)
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        cls.url = f"http://127.0.0.1:{port}"
-        settings = {"DW_ACTIVITY_TASK_TIMEOUT": str(LEASE_SECONDS), "DW_CONFIG_HOME": str(cls.directory / "config"),
-                    # A few events a page, so that short runs have several pages.
-                    "DW_HISTORY_PAGE_SIZE_DEFAULT": "3"}
-        if OPTIONS.server:
-            command = [OPTIONS.server]
-            settings |= {"DW_AUTH_DRIVER": "token", "DW_AUTH_TOKEN": TOKEN, "DB_CONNECTION": "sqlite",
-                         "DB_DATABASE": str(cls.directory / "server.sqlite"), "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
-                         "DW_RUST_EXPERIMENTAL": "1"}
-            settings |= {f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in (
-                "ACTIVITY_ARGUMENTS", "ACTIVITY_WORKER_INPUT", "STRICT_ACTIVITY_WORKERS", "WORKFLOW_WORKER_INPUT",
-                "WORKFLOW_TASK_RESPONSES", "STRICT_WORKFLOW_WORKERS", "SIGNAL_INPUT", "UPDATE_INPUT",
-                "MESSAGE_STREAM_INPUT")}
-        else:
-            command = [OPTIONS.dw, "server:start-dev", f"--port={port}", f"--data-dir={cls.directory / 'data'}"]
-        cls.server_log = cls.enterClassContext((cls.directory / "server.log").open("w+"))
-        server = subprocess.Popen(command, env={**os.environ, **settings}, stdout=cls.server_log, stderr=cls.server_log)
-        cls.addClassCleanup(server.wait)
-        cls.addClassCleanup(server.terminate)
-        until(lambda: cls.reachable() or server.poll() is not None, 60, lambda: "the Server didn't start")
-        if server.poll() is not None:
-            raise AssertionError((cls.directory / "server.log").read_text())
-
-    @classmethod
-    def reachable(cls):
-        with contextlib.suppress(OSError):
-            return cls.api("GET", "/cluster/info")
+        cls.url = start_server(cls, AVRO_JSON_SETTINGS)
 
     @classmethod
     def api(cls, method, path, body=None, worker=False):

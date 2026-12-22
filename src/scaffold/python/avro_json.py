@@ -106,7 +106,9 @@ def open_envelope(payload):
 
 def arguments_of(task):
     arguments = open_envelope(task.get("arguments"))
-    return [] if arguments is None else arguments if isinstance(arguments, list) else [arguments]
+    if arguments is None:
+        return []
+    return arguments if isinstance(arguments, list) else [arguments]
 
 
 def has_binary(value):
@@ -178,12 +180,22 @@ def problem(status, answer):
 
 # --- Workers -----------------------------------------------------------------
 
-SWITCHES = {
-    "activity": "DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED=true, DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED=true "
-                "and DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true",
-    "workflow": "DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED=true, DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED=true "
-                "and DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true",
-}
+def strict_refusal(kind, info, status, answer):
+    """Why the Server refused strict Avro JSON, from its answer to the registration."""
+    if answer.get("detail") in ("strict_switch_off", "workflow_phase_reserved"):
+        # The Server lists the settings that are on, except the strict one.
+        inputs = info.get("capabilities") or {}
+        answers = (info.get("worker_protocol") or {}).get("server_capabilities") or {}
+        settings = {
+            "activity": {"ACTIVITY_ARGUMENTS": "avro_json_activity_arguments_v2" in answers,
+                         "ACTIVITY_WORKER_INPUT": "avro_json_activity_worker_input_v1" in inputs,
+                         "STRICT_ACTIVITY_WORKERS": False},
+            "workflow": {"WORKFLOW_WORKER_INPUT": "avro_json_workflow_worker_input_v1" in inputs,
+                         "WORKFLOW_TASK_RESPONSES": "avro_json_workflow_task_responses_v2" in answers,
+                         "STRICT_WORKFLOW_WORKERS": False}}[kind]
+        missing = " ".join(f"DW_AVRO_JSON_{name}_ENABLED=true" for name, on in settings.items() if not on)
+        return f"The Server's Avro JSON settings for {kind} workers aren't all on. Restart the Server with: {missing}"
+    return f"The Server doesn't offer strict Avro JSON to this worker: {problem(status, answer)}"
 
 
 class Worker:
@@ -229,15 +241,15 @@ class Worker:
 
     def register(self):
         """Returns None, or why the worker has to try again later."""
-        status, answer = call("GET", "/cluster/info")
+        status, info = call("GET", "/cluster/info")
         if status in (401, 403):
-            die(f"The Server refused DURABLE_WORKFLOW_AUTH_TOKEN: {problem(status, answer)}")
+            die(f"The Server refused DURABLE_WORKFLOW_AUTH_TOKEN: {problem(status, info)}")
         if status != 200:
-            return problem(status, answer)
-        runtimes = (answer.get("worker_protocol") or {}).get("worker_runtimes") or {}
+            return problem(status, info)
+        runtimes = (info.get("worker_protocol") or {}).get("worker_runtimes") or {}
         if runtimes.get("neutral") != "other":
             die(f"This worker needs Durable Workflow Server {{server}} or later. "
-                f"{SERVER} runs {answer.get('version') or 'an earlier version'}.")
+                f"{SERVER} runs {info.get('version') or 'an earlier version'}.")
 
         # The strict flag asks the Server never to send binary Avro.
         capabilities = {"activity": ["avro_json_activity_arguments_v2", "activity_delivery_release_v1"],
@@ -253,8 +265,7 @@ class Worker:
             "capability_manifest": {"local_activities": unsupported, "worker_sessions": unsupported,
                                     "sticky_execution": unsupported}})
         if status == 409 and answer.get("reason") == "avro_json_strict_unavailable":
-            die(f"The Server doesn't offer strict Avro JSON to {self.kind} workers: "
-                f"{problem(status, answer)}. Start it with {SWITCHES[self.kind]}.")
+            die(strict_refusal(self.kind, info, status, answer))
         if unavailable(status):
             return problem(status, answer)
         if status != 201:

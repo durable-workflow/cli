@@ -128,7 +128,7 @@ new_id() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
 # work KIND TYPE QUEUE serves tasks until the script is stopped. It passes each
 # one to do_task, which reads $task and $token.
 work() {
-  kind=$1 type=$2 queue=$3 token='' poll_id='' task='' stopping=''
+  kind=$1 type=$2 queue=$3 info='' token='' poll_id='' task='' stopping=''
   # One ID per process. Two processes that share an ID take each other's work.
   worker_id="$(hostname)-$$-$(new_id)"
   # A task in progress is finished and reported before the worker stops.
@@ -163,6 +163,8 @@ register() {
     die "This worker needs Durable Workflow Server {{server}} or later. $DURABLE_WORKFLOW_SERVER_URL runs $(
       jq -r '.version // "an earlier version"' <<<"$answer")."
 
+  info=$answer
+
   # The strict flag asks the Server never to send binary Avro, which jq can't read.
   call POST /worker/register < <(jq -nc --arg id "$worker_id" --arg queue "$queue" \
     --arg type "$type" --arg kind "$kind" --arg pid "$$" --arg host "$(hostname)" \
@@ -179,7 +181,7 @@ register() {
             ["avro_json_strict_v1", "avro_json_workflow_task_responses_v2"]}
         end')
   if [ "$status" = 409 ] && jq -e '.reason == "avro_json_strict_unavailable"' <<<"$answer" >/dev/null; then
-    die "The Server doesn't offer strict Avro JSON to $kind workers: $(problem). Start it with $(switches)."
+    die "$(strict_refusal)"
   fi
   ! unavailable || return 1
   [ "$status" = 201 ] || die "The Server refused this worker: $(problem)"
@@ -191,13 +193,22 @@ register() {
   log "Registered $worker_id for $kind $type on queue $queue."
 }
 
-switches() {
-  case $kind in
-    activity) echo "DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED=true, DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED=true" \
-      "and DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true" ;;
-    workflow) echo "DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED=true, DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED=true" \
-      "and DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true" ;;
-  esac
+# Why the Server refused strict Avro JSON, from its answer to the registration.
+strict_refusal() {
+  local missing
+  if ! jq -e '.detail | IN("strict_switch_off", "workflow_phase_reserved")' <<<"$answer" >/dev/null; then
+    echo "The Server doesn't offer strict Avro JSON to this worker: $(problem)"
+    return
+  fi
+  # The Server lists the settings that are on, except the strict one.
+  missing=$(jq -r --arg kind "$kind" '.capabilities as $inputs | .worker_protocol.server_capabilities as $answers
+    | {activity: {ACTIVITY_ARGUMENTS: $answers.avro_json_activity_arguments_v2,
+                  ACTIVITY_WORKER_INPUT: $inputs.avro_json_activity_worker_input_v1, STRICT_ACTIVITY_WORKERS: null},
+       workflow: {WORKFLOW_WORKER_INPUT: $inputs.avro_json_workflow_worker_input_v1,
+                  WORKFLOW_TASK_RESPONSES: $answers.avro_json_workflow_task_responses_v2,
+                  STRICT_WORKFLOW_WORKERS: null}}[$kind]
+    | to_entries | map(select(.value == null) | "DW_AVRO_JSON_\(.key)_ENABLED=true") | join(" ")' <<<"$info")
+  echo "The Server's Avro JSON settings for $kind workers aren't all on. Restart the Server with: $missing"
 }
 
 # Sets $task, or leaves it empty when there is no work. Fails when the worker

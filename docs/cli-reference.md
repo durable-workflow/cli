@@ -936,8 +936,8 @@ Server 3.74.0 or later. A worker that finds an earlier Server says so
 and stops. They connect with `DURABLE_WORKFLOW_SERVER_URL`,
 `DURABLE_WORKFLOW_AUTH_TOKEN` and `DURABLE_WORKFLOW_NAMESPACE`, and without
 these to `dw server:start-dev`. That Server has the Avro JSON settings on.
-Turn them on yourself on any other Server, which also needs token
-authentication:
+On any other Server they're off until you turn them on. A script names the ones
+it misses:
 
 | Script | Server settings, each `true` |
 | --- | --- |

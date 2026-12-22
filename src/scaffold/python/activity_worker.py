@@ -7,6 +7,7 @@
 # Needs Durable Workflow Server {{server}} or later, and Python 3.9 or later with
 # nothing installed. Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN
 # and DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
+# That Server needs its Avro JSON settings on. This script names any it misses.
 #
 # Retries: the workflow that starts the activity decides them, not this worker.
 # Without a retry policy an activity gets ONE attempt. If this worker is killed
@@ -19,8 +20,8 @@ import traceback
 
 from avro_json import Worker, arguments_of, call, die, envelope, has_binary, log, persist, problem
 
-TYPE = {{type}}
-QUEUE = {{queue}}
+TYPE = "{{type}}"
+QUEUE = "{{queue}}"
 
 
 def handle(name):

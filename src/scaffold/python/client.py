@@ -14,6 +14,7 @@ and return Python values, including bytes.
 Needs Durable Workflow Server {{server}} or later, and Python 3.9 or later with
 nothing installed. Set DURABLE_WORKFLOW_SERVER_URL, DURABLE_WORKFLOW_AUTH_TOKEN
 and DURABLE_WORKFLOW_NAMESPACE to connect to a Server other than the local one.
+That Server needs its Avro JSON settings on. This script names any it misses.
 """
 import base64
 import json
@@ -25,8 +26,8 @@ from urllib.parse import quote
 
 from avro_json import call, envelope, persist, problem, unavailable
 
-TYPE = {{type}}
-QUEUE = {{queue}}
+TYPE = "{{type}}"
+QUEUE = "{{queue}}"
 
 
 class Refused(Exception):

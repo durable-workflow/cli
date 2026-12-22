@@ -27,7 +27,8 @@ struct Language {
     client: Template,
     /// Between the words of a file name.
     separator: &'static str,
-    quote: fn(&str) -> String,
+    /// Makes text safe between the quotes the templates put around it.
+    escape: fn(&str) -> String,
 }
 
 const BASH: Language = Language {
@@ -52,7 +53,7 @@ const BASH: Language = Language {
         executable: true,
     },
     separator: "-",
-    quote: shell_quote,
+    escape: shell_escape,
 };
 const PYTHON: Language = Language {
     library: Template {
@@ -76,7 +77,7 @@ const PYTHON: Language = Language {
         executable: true,
     },
     separator: "_",
-    quote: python_quote,
+    escape: python_escape,
 };
 
 pub fn run(input: &Input) -> Result<i32, CliError> {
@@ -123,8 +124,8 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
             &[
                 ("server", MINIMUM_SERVER),
                 ("file", &script_file),
-                ("type", &(language.quote)(name)),
-                ("queue", &(language.quote)(queue)),
+                ("type", &(language.escape)(name)),
+                ("queue", &(language.escape)(queue)),
                 ("comment_type", &display_text(name)),
             ],
         )
@@ -212,13 +213,14 @@ fn slug(name: &str, separator: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+/// For single quotes, which end only at the next single quote.
+fn shell_escape(text: &str) -> String {
+    text.replace('\'', r"'\''")
 }
 
-/// A JSON string without control characters is also a Python string.
-fn python_quote(text: &str) -> String {
-    serde_json::Value::from(text).to_string()
+/// For double quotes. The text has no control characters.
+fn python_escape(text: &str) -> String {
+    text.replace('\\', r"\\").replace('"', r#"\""#)
 }
 
 /// Replaces each `{{name}}` in one pass, so a value is never read as a
@@ -252,7 +254,7 @@ mod tests {
     #[test]
     fn values_are_quoted_and_never_expanded_again() {
         let values = [
-            ("type", shell_quote("it's {{queue}} $(id)")),
+            ("type", shell_escape("it's {{queue}} $(id)")),
             ("queue", "q".into()),
         ];
         let values: Vec<_> = values
@@ -260,7 +262,7 @@ mod tests {
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
         assert_eq!(
-            fill("T={{type}} Q={{queue}} {{other}} {{", &values),
+            fill("T='{{type}}' Q={{queue}} {{other}} {{", &values),
             r"T='it'\''s {{queue}} $(id)' Q=q {{other}} {{"
         );
     }

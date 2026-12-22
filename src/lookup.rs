@@ -269,6 +269,7 @@ pub fn find(name: &str, terminal_width: usize) -> Result<String, LookupError> {
                     .then_with(|| levenshtein(name, left).cmp(&levenshtein(name, right)))
                     .then_with(|| natural_case_cmp(left, right))
             });
+            visible.truncate(3);
         }
         let message = format!(
             "Command \"{name}\" is not defined.{}",
@@ -387,6 +388,7 @@ mod tests {
             };
             assert_eq!(alternatives.first().map(String::as_str), Some(wanted));
             assert!(alternatives.iter().all(|name| !canonical(name).hidden));
+            assert!(alternatives.len() <= 3, "{alternatives:?}");
         }
         // Suggesting a command must never silently dispatch it.
         assert_eq!(find("e:li", 80).unwrap(), "env:list");

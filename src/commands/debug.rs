@@ -121,6 +121,15 @@ fn render_debug(context: &Context, result: &Value) {
                 or(php::get(finding, "message"), "-"),
             ));
         }
+        if php::values(findings)
+            .into_iter()
+            .any(|finding| php::get(finding, "code") == Some(&json!("workflow_replay_blocked")))
+        {
+            out(&format!(
+                "  Next step: run a worker whose code fits this history, then dw workflow:repair {}",
+                or(result.get("workflow_id"), "-"),
+            ));
+        }
         out("");
     }
     out("Task Queue:");
@@ -153,7 +162,10 @@ fn render_debug(context: &Context, result: &Value) {
     out("");
     cancellation_cascade(result);
     pending_workflow_tasks(result.get("pending_workflow_tasks"));
-    pending_activities(result.get("pending_activities"));
+    pending_activities(
+        result.get("pending_activities"),
+        php::get(execution, "next_scheduled_event"),
+    );
     recent_failures(result.get("recent_failures"));
 }
 
@@ -253,13 +265,17 @@ fn pending_workflow_tasks(tasks: Option<&Value>) {
     out("");
 }
 
-fn pending_activities(activities: Option<&Value>) {
+fn pending_activities(activities: Option<&Value>, next: Option<&Value>) {
     let Some(activities) = rows_of(activities) else {
         out("Pending Activities: none");
         out("");
         return;
     };
     let empty = json!([]);
+    let retries = activities
+        .iter()
+        .filter_map(|activity| retry_line(activity, next))
+        .collect::<Vec<_>>();
     let rows = activities
         .into_iter()
         .map(|activity| {
@@ -283,7 +299,31 @@ fn pending_activities(activities: Option<&Value>) {
         ],
         &rows,
     ));
+    for retry in retries {
+        out(&retry);
+    }
     out("");
+}
+
+/// An activity between two attempts looks idle, so say that its last attempt
+/// failed and when the Server offers the next one.
+fn retry_line(activity: &Value, next: Option<&Value>) -> Option<String> {
+    let attempt = php::get(activity, "current_attempt")?;
+    if php::get(activity, "status") != Some(&json!("pending"))
+        || php::get(attempt, "status") != Some(&json!("failed"))
+    {
+        return None;
+    }
+    let due = next
+        .filter(|next| php::get(next, "task_type") == Some(&json!("activity")))
+        .and_then(|next| php::get(next, "available_at"))
+        .map(|at| format!(" at {}", or(Some(at), "-")))
+        .unwrap_or_default();
+    Some(format!(
+        "  {} failed on attempt {} and will be tried again{due}.",
+        or(php::get(activity, "activity_type"), "-"),
+        or(php::get(attempt, "attempt_number"), "-"),
+    ))
 }
 
 fn recent_failures(failures: Option<&Value>) {
@@ -703,5 +743,30 @@ fn scalar(value: Option<&Value>) -> String {
         Some(Value::String(text)) if text.is_empty() => "-".into(),
         Some(Value::Bool(flag)) => if *flag { "true" } else { "false" }.into(),
         Some(other) => formatter::display_text(&php::to_string(Some(other))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_activity_between_attempts_shows_its_retry() {
+        let mut activity = json!({
+            "activity_type": "orders.charge",
+            "status": "pending",
+            "current_attempt": {"attempt_number": 2, "status": "failed"},
+        });
+        let next = json!({"task_type": "activity", "available_at": "2026-12-22T20:29:53Z"});
+        assert_eq!(
+            retry_line(&activity, Some(&next)).unwrap(),
+            "  orders.charge failed on attempt 2 and will be tried again at 2026-12-22T20:29:53Z."
+        );
+        assert_eq!(
+            retry_line(&activity, Some(&json!({"task_type": "timer"}))).unwrap(),
+            "  orders.charge failed on attempt 2 and will be tried again."
+        );
+        activity["current_attempt"]["status"] = json!("running");
+        assert_eq!(retry_line(&activity, None), None);
     }
 }

@@ -246,7 +246,19 @@ fn timeout(value: Option<&Value>) -> Result<String, CliError> {
 pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
     context.preflight(false)?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
-    let run_id = input.arg("run-id").unwrap_or_default();
+    let current;
+    let run_id = match input.arg("run-id") {
+        Some(run_id) => run_id,
+        None => {
+            let run = context.workflow_get(
+                &["workflows", workflow_id],
+                &[],
+                &format!("/workflows/{workflow_id}"),
+            )?;
+            current = php::to_string(run.get("run_id"));
+            &current
+        }
+    };
     let mut query = vec![(
         "wait_new_event".to_string(),
         if input.flag("follow") { "1" } else { "0" }.to_string(),
@@ -324,18 +336,22 @@ pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
             payload::project_operator_payloads(details);
         }
     }
+    // A row's JSON can have thousands of characters. A pipe gets all of it.
+    let room = formatter::terminal_columns().map(|columns| columns.saturating_sub(90).max(40));
+    let mut cut = false;
     let rows = events
         .iter()
         .map(|event| {
             let field = |name: &str| formatter::display_text(&php::or(php::get(event, name), "-"));
+            let details = php::json_encode(php::get(event, "payload").unwrap_or(&Value::Null));
+            let shown = room.map_or_else(|| details.clone(), |room| shorten(&details, room));
+            cut |= shown != details;
             vec![
                 field("sequence"),
                 field("event_type"),
                 field("timestamp"),
                 formatter::display_text(&principal(php::get(event, "principal"))),
-                formatter::display_text(&php::json_encode(
-                    php::get(event, "payload").unwrap_or(&Value::Null),
-                )),
+                formatter::display_text(&shown),
             ]
         })
         .collect::<Vec<_>>();
@@ -343,7 +359,17 @@ pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
         &["#", "Event Type", "Time", "Principal", "Details"],
         &rows,
     ));
+    if cut {
+        formatter::writeln_out("Details are shortened. Show them with --output=json.");
+    }
     Ok(0)
+}
+
+fn shorten(text: &str, room: usize) -> String {
+    if text.chars().count() <= room {
+        return text.to_string();
+    }
+    text.chars().take(room - 1).chain(['…']).collect()
 }
 
 fn php_type(value: &Value) -> &'static str {
@@ -411,6 +437,12 @@ pub fn history_export(context: &Context, input: &Input) -> Result<i32, CliError>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn long_details_are_shortened_by_characters() {
+        assert_eq!(shorten("äbcde", 5), "äbcde");
+        assert_eq!(shorten("äbcdef", 5), "äbcd…");
+    }
 
     #[test]
     fn a_failed_run_says_why() {

@@ -14039,10 +14039,10 @@
   {
    "name": "workflow:history",
    "description": "Show event history for a workflow run",
-   "synopsis": "workflow:history [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [-f|--follow] [--page-size PAGE-SIZE] [--json] [--] <workflow-id> <run-id>",
+   "synopsis": "workflow:history [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [-f|--follow] [--page-size PAGE-SIZE] [--json] [--] <workflow-id> [<run-id>]",
    "aliases": [],
    "hidden": false,
-   "help": "Print every history event for a specific run. Use\n<comment>--follow</comment> to long-poll for new events as they arrive;\nthe command exits when the run reaches a terminal state.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:history chk-42 01HZ...</info>\n  <info>dw workflow:history chk-42 01HZ... --follow</info>\n\n  # Single JSON document (pagination cursor preserved as part of the envelope)\n  <info>dw workflow:history chk-42 01HZ... --output=json | jq '.events[].event_type'</info>\n\n  # Stream one event per line as each history page arrives\n  <info>dw workflow:history chk-42 01HZ... --output=jsonl | jq '.event_type'</info>",
+   "help": "Print every history event of a run: the current one, or the one whose ID you\ngive. In a terminal, long details are cut to the width of the window. Use\n<comment>--follow</comment> to long-poll for new events as they arrive;\nthe command exits when the run reaches a terminal state.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:history chk-42</info>\n  <info>dw workflow:history chk-42 01HZ...</info>\n  <info>dw workflow:history chk-42 01HZ... --follow</info>\n\n  # Single JSON document (pagination cursor preserved as part of the envelope)\n  <info>dw workflow:history chk-42 01HZ... --output=json | jq '.events[].event_type'</info>\n\n  # Stream one event per line as each history page arrives\n  <info>dw workflow:history chk-42 01HZ... --output=jsonl | jq '.event_type'</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -14054,9 +14054,9 @@
      },
      "run-id": {
       "name": "run-id",
-      "is_required": true,
+      "is_required": false,
       "is_array": false,
-      "description": "Run ID",
+      "description": "Run ID (default: the current run)",
       "default": null
      }
     },

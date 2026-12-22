@@ -414,7 +414,15 @@
    "argv": [
     "server:health",
     "--server=http://127.0.0.1:1"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stderr"
+     ],
+     "reason": "A first user who has no Server on this machine is told to start one with dw server:start-dev (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health unreachable json",
@@ -422,7 +430,17 @@
     "server:health",
     "--server=http://127.0.0.1:1",
     "--output=json"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json",
+      "stdout_text",
+      "stderr"
+     ],
+     "reason": "A first user who has no Server on this machine is told to start one with dw server:start-dev (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health unreachable via env var",
@@ -432,7 +450,17 @@
    "argv": [
     "server:health",
     "--output=json"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json",
+      "stdout_text",
+      "stderr"
+     ],
+     "reason": "A first user who has no Server on this machine is told to start one with dw server:start-dev (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health unknown --env json",
@@ -473,7 +501,15 @@
    ],
    "argv": [
     "server:health"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json"
+     ],
+     "reason": "When no Server answers on this machine, the next step is `dw server:start-dev` (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health explicit output overrides profile",
@@ -489,7 +525,15 @@
    "argv": [
     "server:health",
     "--output=table"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stderr"
+     ],
+     "reason": "When no Server answers on this machine, the next step is `dw server:start-dev` (cli#246)."
+    }
+   }
   },
   {
    "name": "server:health json",
@@ -752,7 +796,17 @@
     "server:info",
     "--server=http://127.0.0.1:1",
     "--output=json"
-   ]
+   ],
+   "expected_difference": {
+    "*": {
+     "fields": [
+      "stdout_json",
+      "stdout_text",
+      "stderr"
+     ],
+     "reason": "A first user who has no Server on this machine is told to start one with dw server:start-dev (cli#246)."
+    }
+   }
   },
   {
    "name": "compatible mock server:info",

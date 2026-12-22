@@ -393,6 +393,26 @@ fn human_history_labels_protected_envelopes_and_preserves_machine_payloads() {
 }
 
 #[test]
+fn history_without_a_run_id_reads_the_current_run() {
+    let scratch = Scratch::new();
+    let events = json!([{"sequence": 1, "event_type": "WorkflowStarted", "payload": {}}]);
+    let server = Server::new(
+        info(),
+        vec![ok(run_body("running")), history_page(events, None)],
+    );
+    let output = scratch.run(&server.url, &["workflow:history", "chk-42"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("WorkflowStarted"));
+    let requests = server.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/workflows/chk-42/runs/run-7/history")),
+        "{requests:?}"
+    );
+}
+
+#[test]
 fn history_jsonl_streams_each_event_and_follow_asks_for_new_events() {
     let scratch = Scratch::new();
     let server = Server::new(

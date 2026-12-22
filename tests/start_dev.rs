@@ -314,6 +314,53 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
     );
 }
 
+/// The scripts from `dw scaffold` register as strict Avro JSON workers and
+/// send Avro JSON. The development Server accepts both without any settings.
+#[test]
+fn accepts_avro_json_workers_and_clients() {
+    let project = Project::new();
+    let server = DevServer::start(&project, &[]);
+    for (types, answers, phase) in [
+        (
+            "--activity-type=greet",
+            "--capability=avro_json_activity_arguments_v2",
+            "activity",
+        ),
+        (
+            "--workflow-type=greeting",
+            "--capability=avro_json_workflow_task_responses_v2",
+            "workflow",
+        ),
+    ] {
+        let registered = project.client(
+            &server,
+            &[
+                "worker:register",
+                phase,
+                types,
+                answers,
+                "--capability=avro_json_strict_v1",
+                "--capability=activity_delivery_release_v1",
+            ],
+        );
+        assert_eq!(
+            registered["avro_json_strict"]["phase"], phase,
+            "{registered}"
+        );
+    }
+    let cluster = project.client(&server, &["server:info"]);
+    for capability in [
+        "avro_json_signal_input_v1",
+        "avro_json_update_input_v1",
+        "avro_json_message_stream_input_v1",
+    ] {
+        assert!(
+            cluster["capabilities"].get(capability).is_some(),
+            "{capability}: {cluster}"
+        );
+    }
+}
+
 #[test]
 fn restart_preserves_workflow_data_and_releases_the_directory_lock() {
     let project = Project::new();

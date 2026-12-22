@@ -895,6 +895,80 @@ not work is still pinned to it, retirement waits for that work. Both commands
 need a Server that advertises `capabilities.worker_build_retirement`; on any
 other Server `dw` refuses with exit 8 before sending the request.
 
+### Workers and Clients Without an SDK
+
+`dw scaffold` writes a small bash worker or client for a place where an SDK
+doesn't fit, such as a cron job, a CI step or a minimal container:
+
+```bash
+# A worker for the activity type greet
+dw scaffold worker --kind=activity --type=greet --queue=demo
+
+# A worker for the workflow type greeting, which runs greet and returns its result
+dw scaffold worker --kind=workflow --type=greeting --queue=demo
+
+# A script that starts greeting, reads its result, and sends signals, updates and messages
+dw scaffold client --type=greeting --queue=demo
+```
+
+Start both workers, then run the workflow:
+
+```bash
+dw server:start-dev            # in its own terminal
+./greet-activity-worker.sh     # in its own terminal
+./greeting-workflow-worker.sh  # in its own terminal
+
+./client.sh start hello-1 '["Ada"]'
+./client.sh result hello-1     # "Hello, Ada!"
+```
+
+`--out` chooses the directory, and `--lang=bash` is the default. Each script
+reads `avro_json.sh`, which is written beside it, so copy the two together.
+They're yours to edit. `dw` never replaces a file you changed unless you pass
+`--force`.
+
+**Requirements.** The scripts need bash, curl and jq 1.7 or later, and Durable
+Workflow Server 3.74.0 or later. A worker that finds an earlier Server says so
+and stops. They connect with `DURABLE_WORKFLOW_SERVER_URL`,
+`DURABLE_WORKFLOW_AUTH_TOKEN` and `DURABLE_WORKFLOW_NAMESPACE`, and without
+these to `dw server:start-dev`. That Server has the Avro JSON settings on.
+Turn them on yourself on any other Server, which also needs token
+authentication:
+
+| Script | Server settings, each `true` |
+| --- | --- |
+| Activity worker | `DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED`, `DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED`, `DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED` |
+| Workflow worker | `DW_AVRO_JSON_WORKFLOW_WORKER_INPUT_ENABLED`, `DW_AVRO_JSON_WORKFLOW_TASK_RESPONSES_ENABLED`, `DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED` |
+| Client: `signal`, `update`, `message` | `DW_AVRO_JSON_SIGNAL_INPUT_ENABLED`, `DW_AVRO_JSON_UPDATE_INPUT_ENABLED`, `DW_AVRO_JSON_MESSAGE_STREAM_INPUT_ENABLED` |
+
+**The one function you edit.** An activity worker's `handle()` gets the
+arguments as a JSON array in `$1` and prints the result as JSON. The activity
+fails when a command in it fails, with stderr as the message. A workflow
+worker's `handle()` gets the arguments and the results so far, and prints the
+next step: an activity, a result or a failure.
+
+**Retries.** The workflow decides how often an activity is tried, not the
+worker. Without a `retry_policy` an activity gets one attempt, so an activity
+whose worker is killed fails. The generated workflow worker shows how to allow
+more. While `handle()` runs, the worker renews its claim on the activity.
+Ctrl+C or SIGTERM lets it finish and report first.
+
+**Value types.** JSON values keep their type and the order of their members:
+
+- `7` is a whole number and `7.0` a decimal one. jq drops the `.0` when it
+  calculates, so `14 / 2` is the whole number `7`. Use the `double` function
+  from `avro_json.sh` to keep a result decimal:
+  `jq "$AVRO_JSON .[0] / 2 | double"`.
+- Bytes are written as `{"$type": "bytes", "base64": "AP8="}`.
+- `client.sh start` sends plain JSON. It can't carry bytes, and `{}` reaches
+  the workflow as an empty array.
+
+**When to use an SDK instead.** A generated workflow worker suits a fixed
+series of activities. It doesn't replay workflow code, so signals, timers,
+parallel steps, child workflows and versioned changes need an SDK. So do
+values larger than the namespace's external payload storage threshold, which
+these scripts can't read. They stop with a message when they meet one.
+
 ### Worker Protocol Diagnostics
 
 These commands drive the worker protocol by hand, for smoke tests and

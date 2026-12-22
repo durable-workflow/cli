@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""Run the scripts `dw scaffold` writes (cli#219).
+
+The protocol tests answer the scripts from a small HTTP stub, to check what a
+real Server can't be made to do on request. The end-to-end tests run every
+template against a real Server: the Native Server binary given with --server,
+or the one built into dw.
+
+  python3 scripts/ci/test_scaffold.py --dw target/debug/dw [--server PATH] [unittest options]
+"""
+import argparse
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+VECTORS = ROOT / "tests/fixtures/avro-json/value-v2.json"
+TOKEN = "dev-token"
+OPTIONS = argparse.Namespace(dw=None, server=None)
+# Short enough that a killed worker's activity comes back within the test.
+LEASE_SECONDS = 15
+
+
+def scaffold(directory, *arguments):
+    return subprocess.run([OPTIONS.dw, "scaffold", *arguments, "--lang=bash", f"--out={directory}"],
+                          capture_output=True, text=True, timeout=30)
+
+
+def generate(directory, activity="greet", workflow="greeting", queue="demo"):
+    for arguments in (["worker", "--kind=activity", f"--type={activity}", f"--queue={queue}"],
+                      ["worker", "--kind=workflow", f"--type={workflow}", f"--queue={queue}"],
+                      ["client", f"--type={workflow}", f"--queue={queue}"]):
+        result = scaffold(directory, *arguments)
+        if result.returncode:
+            raise AssertionError(result.stderr)
+
+
+def with_handle(directory, script, name, body):
+    """A copy of a generated script with another handle(), as a user edits it."""
+    source = (directory / script).read_text()
+    edited, count = re.subn(r"(?ms)^handle\(\) \{\n.*?^\}\n", lambda _: f"handle() {{\n{body}\n}}\n", source)
+    assert count == 1, script
+    path = directory / name
+    path.write_text(edited)
+    path.chmod(0o700)
+    return path
+
+
+def environment(url, **extra):
+    return {**os.environ, "DURABLE_WORKFLOW_SERVER_URL": url, "DURABLE_WORKFLOW_AUTH_TOKEN": TOKEN, **extra}
+
+
+class Script:
+    """A running worker, with its log in a file."""
+
+    def __init__(self, path, url, **extra):
+        self.log_path = Path(f"{path}.{time.monotonic_ns()}.log")
+        self.log_file = self.log_path.open("w")
+        self.process = subprocess.Popen([str(path)], stdout=self.log_file, stderr=self.log_file,
+                                        stdin=subprocess.DEVNULL, env=environment(url, **extra), start_new_session=True)
+
+    def log(self):
+        return self.log_path.read_text()
+
+    def wait_for(self, text, timeout=30):
+        until(lambda: text in self.log(), timeout, lambda: f"no {text!r} in:\n{self.log()}")
+
+    def exit_code(self, timeout=30):
+        try:
+            return self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"still running:\n{self.log()}") from None
+
+    def close(self):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, signal.SIGKILL)
+        self.process.wait()
+        self.log_file.close()
+
+
+def until(condition, timeout, explain):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.1)
+    raise AssertionError(explain())
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_shellcheck_passes(self):
+        # The awkward names check the quoting too.
+        for names in ({}, {"activity": "it's $(touch pwned) `id`", "workflow": 'a "b" \\ {{queue}}', "queue": "q q"}):
+            directory = self.directory / str(len(names))
+            generate(directory, **names)
+            for script in sorted(directory.glob("*.sh")):
+                # SC2016 warns about the $ inside the awkward name itself.
+                excluded = ["--exclude=SC2016"] if names else []
+                result = subprocess.run(["shellcheck", "--external-sources", *excluded, script.name], cwd=directory,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout)
+                syntax = subprocess.run(["bash", "-n", script.name], cwd=directory, capture_output=True, text=True)
+                self.assertEqual(("", 0), (syntax.stderr, syntax.returncode))
+                self.assertEqual(script.name != "avro_json.sh", os.access(script, os.X_OK), script.name)
+
+    def test_awkward_names_reach_the_script_unchanged(self):
+        name = "it's $(touch pwned) `id` \\ {{queue}}"
+        generate(self.directory, activity=name)
+        script = next(self.directory.glob("it-s-*-activity-worker.sh"))
+        line = next(line for line in script.read_text().splitlines() if line.startswith("TYPE="))
+        shown = subprocess.run(["bash", "-c", line + '\nprintf %s "$TYPE"'], cwd=self.directory,
+                               capture_output=True, text=True, check=True)
+        self.assertEqual(name, shown.stdout)
+        self.assertFalse((self.directory / "pwned").exists())
+
+    def test_a_changed_file_is_kept(self):
+        generate(self.directory)
+        client = self.directory / "client.sh"
+        original = client.read_text()
+        client.write_text(original + "# mine\n")
+        refused = scaffold(self.directory, "client", "--type=greeting", "--queue=demo")
+        self.assertEqual(2, refused.returncode)
+        self.assertIn("client.sh", refused.stderr)
+        self.assertEqual(original + "# mine\n", client.read_text())
+        self.assertEqual(0, scaffold(self.directory, "client", "--type=greeting", "--queue=demo", "--force").returncode)
+        self.assertEqual(original, client.read_text())
+
+    def test_usage_mistakes_write_nothing(self):
+        for arguments in (["worker"], ["worker", "--kind=activity"], ["worker", "--kind=other", "--type=a"], ["other"],
+                          ["client", "--kind=activity"], ["worker", "--kind=activity", "--type=a\nb"],
+                          ["worker", "--kind=activity", "--type="]):
+            with self.subTest(arguments):
+                result = scaffold(self.directory / "none", *arguments)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertFalse((self.directory / "none").exists())
+
+
+class Values(unittest.TestCase):
+    """The jq functions against the shared Avro JSON Value vectors."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        generate(cls.directory)
+
+    def jq(self, program, text):
+        result = subprocess.run(["bash", "-c", '. ./avro_json.sh; jq -c "$AVRO_JSON$1"', "-", program],
+                                input=text, capture_output=True, text=True, cwd=self.directory, timeout=60)
+        self.assertEqual("", result.stderr)
+        self.assertEqual(0, result.returncode)
+        return result.stdout
+
+    @staticmethod
+    def exact(text):
+        """Parsed so that 7 and 7.0 differ, and member order counts."""
+        def pairs(members):
+            # The Avro type decides here, so {"double": 7} is 7.0.
+            return ("object", [(key, float(value)) if key == "double" else (key, value) for key, value in members])
+        return repr(json.loads(text, object_pairs_hook=pairs))
+
+    def test_every_shared_vector_survives_decoding_and_encoding(self):
+        vectors = json.loads(VECTORS.read_text())["valid"]
+        self.assertGreater(len(vectors), 20)
+        returned = self.jq("decode | encode", "\n".join(vector["avro_json"] for vector in vectors)).splitlines()
+        self.assertEqual(len(vectors), len(returned))
+        for vector, text in zip(vectors, returned):
+            with self.subTest(vector["id"]):
+                self.assertEqual(self.exact(vector["avro_json"]), self.exact(text))
+
+    def test_similar_values_keep_their_types(self):
+        values = ('[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,-0.0,null,'
+                  '{"z":1,"b":2,"a":{"y":1,"x":2}}]')
+        self.assertEqual(values, self.jq("encode | decode", values).strip())
+        encoded = [next(iter(item["value"])).rsplit(".", 1)[-1] if item["value"] else None for item in
+                   json.loads(self.jq("map(encode)", values))]
+        self.assertEqual(["LongValue", "DoubleValue", "BooleanValue", "LongValue", "ArrayValue", "MapValue",
+                          "StringValue", "BytesValue", "LongValue", "DoubleValue", None, "MapValue"], encoded)
+
+    def test_double_forces_a_decimal_number(self):
+        self.assertEqual("[7,7.0,2.5]\n", self.jq("[14 / 2, (14 / 2 | double), (2.5 | double)]", "null"))
+
+    def test_bytes_of_every_length(self):
+        import base64
+        for length in (0, 1, 2, 3, 4, 255, 256):
+            raw = bytes(range(256))[:length]
+            text = base64.b64encode(raw).decode()
+            value = json.loads(self.jq('{"$type": "bytes", base64: .} | encode', json.dumps(text)))
+            self.assertEqual(raw.decode("latin-1"), value["value"]["durable_workflow.protocol.BytesValue"]["bytes"])
+            self.assertEqual(text, json.loads(self.jq("decode | .base64", json.dumps(value))))
+
+
+class Stub:
+    """A Server that answers from a list and records every request."""
+
+    INFO = {"version": "3.74.0", "worker_protocol": {"worker_runtimes": {"neutral": "other"}}}
+
+    def __init__(self, answer):
+        stub = self
+        self.requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def respond(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = json.loads(raw) if raw else None
+                stub.requests.append((time.monotonic(), self.path, body))
+                reply = answer(self.path, body)
+                if reply is None:
+                    self.connection.close()  # a lost answer
+                    return
+                status, document = reply
+                data = json.dumps(document).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = respond
+
+            def log_message(self, *_):
+                """Keeps each request out of the test's output."""
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def bodies(self, ending):
+        return [body for _, path, body in self.requests if path.endswith(ending)]
+
+
+def confirmed(token, kind="activity"):
+    return 201, {"registration_token": token, "avro_json_strict": {"capability": "avro_json_strict_v1", "phase": kind}}
+
+
+class Protocol(unittest.TestCase):
+    """What a worker does with answers a healthy, current Server never gives."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        generate(cls.directory)
+        cls.workers = {"activity": cls.directory / "greet-activity-worker.sh",
+                       "workflow": cls.directory / "greeting-workflow-worker.sh"}
+
+    def run_worker(self, stub, kind="activity"):
+        worker = Script(self.workers[kind], stub.url)
+        self.addCleanup(worker.close)
+        return worker
+
+    def test_an_earlier_server_gets_a_clear_message(self):
+        for kind in self.workers:
+            with self.subTest(kind), Stub(lambda *_: (200, {"version": "3.73.0", "worker_protocol": {}})) as stub:
+                worker = self.run_worker(stub, kind)
+                self.assertEqual(1, worker.exit_code())
+                self.assertIn(f"needs Durable Workflow Server 3.74.0 or later. {stub.url} runs 3.73.0.", worker.log())
+                self.assertEqual(["/api/cluster/info"], [path for _, path, _ in stub.requests])
+
+    def test_switches_that_are_off_are_named(self):
+        def answer(path, _):
+            return (200, Stub.INFO) if path.endswith("/info") else (
+                409, {"reason": "avro_json_strict_unavailable", "detail": "strict_switch_off"})
+        for kind, switch in (("activity", "DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true"),
+                             ("workflow", "DW_AVRO_JSON_STRICT_WORKFLOW_WORKERS_ENABLED=true")):
+            with self.subTest(kind), Stub(answer) as stub:
+                worker = self.run_worker(stub, kind)
+                self.assertEqual(1, worker.exit_code())
+                self.assertIn("strict_switch_off", worker.log())
+                self.assertIn(switch, worker.log())
+
+    def test_no_poll_without_the_strict_confirmation(self):
+        def answer(path, _):
+            return (200, Stub.INFO) if path.endswith("/info") else (
+                201, {"registration_token": "a" * 32, "capabilities": ["avro_json_strict_v1"]})
+        with Stub(answer) as stub:
+            worker = self.run_worker(stub)
+            self.assertEqual(1, worker.exit_code())
+            self.assertIn("didn't confirm strict Avro JSON", worker.log())
+            self.assertEqual([], stub.bodies("/poll"))
+
+    def test_registering_again_waits_longer_each_time(self):
+        tokens = iter(f"{number:032x}" for number in range(100))
+
+        def answer(path, _):
+            if path.endswith("/info"):
+                return 200, Stub.INFO
+            if path.endswith("/register"):
+                return confirmed(next(tokens))
+            if path.endswith("/poll"):
+                return 200, {"task": None, "poll_status": "stale_worker_registration"}
+            return 200, {}
+        with Stub(answer) as stub:
+            worker = self.run_worker(stub)
+            until(lambda: len(stub.bodies("/register")) == 4, 40, worker.log)
+            times = [at for at, path, _ in stub.requests if path.endswith("/register")]
+            waits = [later - earlier for earlier, later in zip(times, times[1:])]
+            for wait, least in zip(waits, (1, 2, 4)):
+                self.assertGreaterEqual(wait, least, waits)
+            # The process keeps its ID, and each poll carries the newest token.
+            self.assertEqual(1, len({body["worker_id"] for body in stub.bodies("/register")}))
+            self.assertEqual([f"{number:032x}" for number in range(3)],
+                             [body["registration_token"] for body in stub.bodies("/poll")][:3])
+
+    def test_a_lost_poll_answer_is_asked_for_again(self):
+        def answer(path, _):
+            if path.endswith("/info"):
+                return 200, Stub.INFO
+            if path.endswith("/register"):
+                return confirmed("a" * 32)
+            if path.endswith("/poll"):
+                polls = len(stub.bodies("/poll"))
+                time.sleep(0.2)
+                return None if polls == 1 else (200, {"task": None, "poll_status": "empty"})
+            return 200, {}
+        with Stub(answer) as stub:
+            worker = self.run_worker(stub)
+            until(lambda: len(stub.bodies("/poll")) >= 3, 30, worker.log)
+            first, second, third = [body["poll_request_id"] for body in stub.bodies("/poll")][:3]
+            self.assertEqual(first, second)
+            self.assertNotEqual(second, third)
+            self.assertEqual(1, len(stub.bodies("/register")))
+
+    def test_binary_avro_is_given_back_unread(self):
+        task = {"task_id": "t1", "activity_attempt_id": "a1", "lease_owner": "w",
+                "arguments": {"codec": "avro", "blob": "wwE="}}
+
+        def answer(path, _):
+            if path.endswith("/info"):
+                return 200, Stub.INFO
+            if path.endswith("/register"):
+                return confirmed("a" * 32)
+            return 200, {"task": task} if path.endswith("/poll") else {}
+        with Stub(answer) as stub:
+            worker = self.run_worker(stub)
+            self.assertEqual(1, worker.exit_code())
+            self.assertIn("binary Avro", worker.log())
+            self.assertEqual([{"activity_attempt_id": "a1", "lease_owner": "w", "registration_token": "a" * 32}],
+                             stub.bodies("/t1/release"))
+            self.assertEqual([], stub.bodies("/admit"))
+
+    def test_an_activity_never_starts_without_admission(self):
+        text = {"durable_workflow.protocol.StringValue": {"string": "Ada"}}
+        arguments = {"value": {"durable_workflow.protocol.ArrayValue": {"items": [{"value": text}]}}}
+        task = {"task_id": "t1", "activity_attempt_id": "a1", "lease_owner": "w",
+                "arguments": {"codec": "avro-json", "value": arguments}}
+
+        def answer(path, _):
+            if path.endswith("/info"):
+                return 200, Stub.INFO
+            if path.endswith("/register"):
+                return confirmed("a" * 32)
+            if path.endswith("/admit"):
+                return 409, {"reason": "lease_expired"}
+            if path.endswith("/poll"):
+                return 200, {"task": task if len(stub.bodies("/poll")) == 1 else None, "poll_status": "empty"}
+            return 200, {}
+        ran = self.directory / "ran"
+        script = with_handle(self.directory, "greet-activity-worker.sh", "never.sh", f"touch '{ran}'; echo 1")
+        with Stub(answer) as stub:
+            worker = Script(script, stub.url)
+            self.addCleanup(worker.close)
+            worker.wait_for("Not started: HTTP 409 lease_expired")
+            self.assertFalse(ran.exists())
+            self.assertEqual([], stub.bodies("/complete") + stub.bodies("/fail"))
+
+    def test_the_client_refuses_a_result_in_external_storage(self):
+        answer = (200, {"workflow_id": "w", "status": "completed", "is_terminal": True, "output": None,
+                        "output_envelope": {"codec": "avro", "external_payload": {"uri": "s3://bucket/key"}}})
+        with Stub(lambda *_: answer) as stub:
+            result = subprocess.run([str(self.directory / "client.sh"), "result", "w"], env=environment(stub.url),
+                                    capture_output=True, text=True, timeout=30)
+        self.assertEqual((1, ""), (result.returncode, result.stdout))
+        self.assertIn("external payload storage", result.stderr)
+
+    def test_the_token_stays_out_of_the_process_list(self):
+        seen = []
+
+        def answer(path, _):
+            if path.endswith("/info"):
+                seen.append(subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout)
+            return 200, {"version": "3.73.0"}
+        with Stub(answer) as stub:
+            worker = Script(self.workers["activity"], stub.url, DURABLE_WORKFLOW_AUTH_TOKEN="secret-in-argv")
+            self.addCleanup(worker.close)
+            self.assertEqual(1, worker.exit_code())
+        requests = [line for line in seen[0].splitlines() if line.startswith("curl ") and stub.url in line]
+        self.assertTrue(requests)
+        self.assertNotIn("secret-in-argv", "".join(requests))
+
+
+class EndToEnd(unittest.TestCase):
+    """Every template against a real Server."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.umask(0o022)
+        cls.directory = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        generate(cls.directory)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        cls.url = f"http://127.0.0.1:{port}"
+        settings = {"DW_ACTIVITY_TASK_TIMEOUT": str(LEASE_SECONDS), "DW_CONFIG_HOME": str(cls.directory / "config"),
+                    # A few events a page, so that short runs have several pages.
+                    "DW_HISTORY_PAGE_SIZE_DEFAULT": "3"}
+        if OPTIONS.server:
+            command = [OPTIONS.server]
+            settings |= {"DW_AUTH_DRIVER": "token", "DW_AUTH_TOKEN": TOKEN, "DB_CONNECTION": "sqlite",
+                         "DB_DATABASE": str(cls.directory / "server.sqlite"), "DW_BIND_ADDRESS": f"127.0.0.1:{port}",
+                         "DW_RUST_EXPERIMENTAL": "1"}
+            settings |= {f"DW_AVRO_JSON_{name}_ENABLED": "true" for name in (
+                "ACTIVITY_ARGUMENTS", "ACTIVITY_WORKER_INPUT", "STRICT_ACTIVITY_WORKERS", "WORKFLOW_WORKER_INPUT",
+                "WORKFLOW_TASK_RESPONSES", "STRICT_WORKFLOW_WORKERS", "SIGNAL_INPUT", "UPDATE_INPUT",
+                "MESSAGE_STREAM_INPUT")}
+        else:
+            command = [OPTIONS.dw, "server:start-dev", f"--port={port}", f"--data-dir={cls.directory / 'data'}"]
+        cls.server_log = cls.enterClassContext((cls.directory / "server.log").open("w+"))
+        server = subprocess.Popen(command, env={**os.environ, **settings}, stdout=cls.server_log, stderr=cls.server_log)
+        cls.addClassCleanup(server.wait)
+        cls.addClassCleanup(server.terminate)
+        until(lambda: cls.reachable() or server.poll() is not None, 60, lambda: "the Server didn't start")
+        if server.poll() is not None:
+            raise AssertionError((cls.directory / "server.log").read_text())
+
+    @classmethod
+    def reachable(cls):
+        with contextlib.suppress(OSError):
+            return cls.api("GET", "/cluster/info")
+
+    @classmethod
+    def api(cls, method, path, body=None, worker=False):
+        headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+        headers |= {"X-Durable-Workflow-Protocol-Version": "1.20"} if worker else {
+            "X-Durable-Workflow-Control-Plane-Version": "2"}
+        request = urllib.request.Request(cls.url + "/api" + path, method=method, headers=headers,
+                                         data=None if body is None else json.dumps(body).encode())
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+
+    def worker(self, name, **extra):
+        worker = Script(self.directory / name, self.url, **extra)
+        self.addCleanup(worker.close)
+        worker.wait_for("Registered ")
+        return worker
+
+    def edited(self, kind, name, body):
+        with_handle(self.directory, {"activity": "greet-activity-worker.sh", "workflow": "greeting-workflow-worker.sh"}[kind],
+                    name, body)
+        return self.worker(name)
+
+    def client(self, *arguments, code=0, **extra):
+        result = subprocess.run([str(self.directory / "client.sh"), *arguments], env=environment(self.url, **extra),
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(code, result.returncode, result.stderr + "\n" + result.stdout)
+        return result
+
+    def events(self, workflow):
+        run = self.api("GET", f"/workflows/{workflow}")["run_id"]
+        return self.api("GET", f"/workflows/{workflow}/runs/{run}/history?page_size=200")["events"]
+
+    def kinds(self, workflow):
+        return [event["event_type"] for event in self.events(workflow)]
+
+    def test_the_templates_work_as_generated(self):
+        self.worker("greet-activity-worker.sh")
+        self.worker("greeting-workflow-worker.sh")
+        self.client("start", "hello", '["Ada"]')
+        self.assertEqual('"Hello, Ada!"\n', self.client("result", "hello").stdout)
+        workers = self.api("GET", "/workers")["workers"]
+        self.assertEqual({"other"}, {worker["runtime"] for worker in workers})
+        self.assertEqual(len(workers), len({worker["worker_id"] for worker in workers}))
+        self.assertIn("instance_already_started", self.client("start", "hello", "[]", code=1).stderr)
+
+    # Each step's arguments name what the activity does. "opt" goes on the step.
+    STEPS = '''jq -c '.arguments[0] as $steps | (.results | length) as $done
+      | if $done < ($steps | length) then {activity: "greet", arguments: [$steps[$done]]} + ($steps[$done].opt // {})
+        else {complete: .results} end' <<<"$1"'''
+    ACTIONS = '''case $(jq -r '.[0].do' <<<"$1") in
+      echo) jq -c '.[0].value' <<<"$1" ;;
+      text) jq -c '.[0].value | tojson' <<<"$1" ;;
+      types) echo '[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]' ;;
+      fail) echo "card declined" >&2; false; echo 1 ;;
+      two) echo "1 2" ;;
+      large) head -c 1000000 /dev/zero | tr '\\0' x | jq -Rsc . ;;
+      sleep) sleep "$(jq '.[0].seconds' <<<"$1")"; echo '"slept"' ;;
+    esac'''
+
+    def start_edited(self):
+        return self.edited("activity", "actions.sh", self.ACTIONS), self.edited("workflow", "steps.sh", self.STEPS)
+
+    def test_values_keep_their_types_and_order_between_steps(self):
+        self.edited("activity", "actions.sh", self.ACTIONS)
+        self.edited("workflow", "relay.sh", '''case $(jq '.results | length' <<<"$1") in
+          0) echo '{"activity": "greet", "arguments": [{"do": "types"}]}' ;;
+          1) jq -c '{activity: "greet", arguments: [{do: "text", value: .results[0]}]}' <<<"$1" ;;
+          *) jq -c '{complete: .results[1]}' <<<"$1" ;;
+        esac''')
+        self.client("start", "types")
+        self.assertEqual('[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]',
+                         json.loads(self.client("result", "types").stdout))
+
+    def test_long_runs_and_large_results(self):
+        self.start_edited()
+        steps = [{"do": "echo", "value": number} for number in range(6)] + [{"do": "large"}]
+        self.client("start", "long", json.dumps([steps]))
+        result = json.loads(self.client("result", "long").stdout)
+        self.assertEqual([*range(6), "x" * 1000000], result)
+
+    def test_failures_carry_their_message(self):
+        self.start_edited()
+        for number, (do, message) in enumerate((("fail", "card declined"), ("two", "must print one JSON value"))):
+            self.client("start", f"fails-{number}", json.dumps([[{"do": do}]]))
+            self.assertIn(message, self.client("result", f"fails-{number}", code=1).stderr)
+            self.assertEqual(1, self.kinds(f"fails-{number}").count("ActivityStarted"))
+
+    def test_a_corrected_workflow_script_continues(self):
+        broken = self.edited("workflow", "broken.sh", "echo oops >&2; return 1")
+        self.client("start", "corrected", "[[]]")
+        broken.wait_for("handle() failed with status 1.")
+        broken.close()
+        self.edited("workflow", "steps.sh", self.STEPS)
+        self.assertEqual("[]", self.client("result", "corrected").stdout.strip())
+
+    def test_a_worker_killed_mid_activity(self):
+        killed, _ = self.start_edited()
+        self.client("start", "retried", json.dumps([[{"do": "sleep", "seconds": 5,
+                                                      "opt": {"retry_policy": {"max_attempts": 2}}}]]))
+        killed.wait_for("attempt 1.")
+        # Not reaped here, as in a container whose first process never does. The
+        # dead worker's claim must still lapse.
+        os.kill(killed.process.pid, signal.SIGKILL)
+        self.worker("actions.sh")
+        self.assertEqual(["slept"], json.loads(self.client("result", "retried").stdout))
+        self.assertEqual(2, self.kinds("retried").count("ActivityStarted"))
+
+    def test_a_worker_killed_mid_activity_without_a_retry_policy(self):
+        killed, _ = self.start_edited()
+        self.client("start", "once", json.dumps([[{"do": "sleep", "seconds": 5}]]))
+        killed.wait_for("attempt 1.")
+        os.kill(killed.process.pid, signal.SIGKILL)
+        self.worker("actions.sh")
+        self.client("result", "once", code=1)
+        self.assertEqual(1, self.kinds("once").count("ActivityStarted"))
+
+    def test_an_activity_can_outlast_its_lease(self):
+        activity, _ = self.start_edited()
+        self.client("start", "outlasts", json.dumps([[{"do": "sleep", "seconds": LEASE_SECONDS + 10}]]))
+        self.assertEqual(["slept"], json.loads(self.client("result", "outlasts").stdout))
+        self.assertEqual(1, self.kinds("outlasts").count("ActivityStarted"))
+        self.assertNotIn("ActivityHeartbeatRecorded", self.kinds("outlasts"))
+        self.assertEqual(1, activity.log().count("Registered "), activity.log())
+
+    def test_a_heartbeat_timeout_is_kept(self):
+        self.start_edited()
+        self.client("start", "beats", json.dumps([[{"do": "sleep", "seconds": 14, "opt": {"heartbeat_timeout": 10}}]]))
+        self.assertEqual(["slept"], json.loads(self.client("result", "beats").stdout))
+        self.assertIn("ActivityHeartbeatRecorded", self.kinds("beats"))
+
+    def test_a_stopped_worker_finishes_its_activity(self):
+        for name, stop in (("term", lambda pid: os.kill(pid, signal.SIGTERM)),
+                           # Ctrl+C reaches the whole process group.
+                           ("interrupt", lambda pid: os.killpg(pid, signal.SIGINT))):
+            with self.subTest(name):
+                activity, workflow = self.start_edited()
+                self.client("start", name, json.dumps([[{"do": "sleep", "seconds": 4}]]))
+                activity.wait_for("attempt 1.")
+                stop(activity.process.pid)
+                self.assertEqual(0, activity.exit_code())
+                self.assertIn("Completed.", activity.log())
+                self.assertEqual(["slept"], json.loads(self.client("result", name).stdout))
+                self.assertNotIn(re.search(r"Registered (\S+)", activity.log())[1],
+                                 [worker["worker_id"] for worker in self.api("GET", "/workers")["workers"]])
+                workflow.close()
+
+    def test_the_client_sends_avro_json(self):
+        # A type of its own, whose worker declares an update and takes no task.
+        self.api("POST", "/worker/register", worker=True, body={
+            "worker_id": "declares", "task_queue": "client", "runtime": "other",
+            "supported_workflow_types": ["orders"], "supported_activity_types": [], "capabilities": ["workflow_updates"],
+            "workflow_command_contracts": {"orders": {
+                "signals": ["go"], "updates": ["set"], "update_validators": [],
+                "update_contracts": [{"name": "set", "parameters": [{"name": "limit", "type": "int"}]}]}},
+            "capability_manifest": {name: {"supported": False, "minimum_protocol_version": "1.18"}
+                                    for name in ("local_activities", "worker_sessions", "sticky_execution")}})
+        generate(self.directory / "orders", workflow="orders", queue="client")
+        client = self.directory / "orders/client.sh"
+
+        def run(*arguments, code=0, **extra):
+            result = subprocess.run([str(client), *arguments], env=environment(self.url, **extra),
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(code, result.returncode, result.stderr)
+            return result.stdout + result.stderr
+        workflow = "order:1"
+        run("start", workflow, "[]")
+        self.assertIn("Signal", run("signal", workflow, "go", '[7.0, {"z": 1, "a": 2}]', REQUEST_ID="s1"))
+        run("signal", workflow, "go", '[7.0, {"z": 1, "a": 2}]', REQUEST_ID="s1")
+        update = run("update", workflow, "set", "[5]", REQUEST_ID="u1")
+        self.assertEqual(update, run("update", workflow, "set", "[5]", REQUEST_ID="u1"))
+        self.assertIn("Message 1.", run("message", workflow, "inbox", '{"text": "hi"}', REQUEST_ID="m1"))
+        self.assertIn("Message 1.", run("message", workflow, "inbox", '{"text": "hi"}', REQUEST_ID="m1"))
+        self.assertIn("message_identity_conflict",
+                      run("message", workflow, "inbox", '{"text": "other"}', REQUEST_ID="m1", code=1))
+        kinds = self.kinds(workflow)
+        self.assertEqual(2, kinds.count("SignalReceived"), kinds)  # one signal and one stream message
+        self.assertEqual(1, kinds.count("UpdateAccepted"), kinds)
+        for arguments, message in ((("start", "x", "{}"), "must be a JSON array"),
+                                   (("start", "x", '[{"$type":"bytes","base64":""}]'), "can not carry bytes"),
+                                   (("signal", workflow, "go", "{}"), "must be a JSON array")):
+            self.assertIn(message, run(*arguments, code=2))
+        self.assertIn("./client.sh start", run(code=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dw", required=True, type=Path)
+    parser.add_argument("--server", type=Path)
+    options, rest = parser.parse_known_args()
+    OPTIONS.dw = str(options.dw.resolve(strict=True))
+    OPTIONS.server = options.server and str(options.server.resolve(strict=True))
+    for tool in ("bash", "curl", "jq", "shellcheck"):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is required")
+    unittest.main(argv=[sys.argv[0], *rest])
+
+
+if __name__ == "__main__":
+    main()

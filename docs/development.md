@@ -8,6 +8,7 @@ existing scripts and profiles keep working. The parity harness checks that.
 |---|---|
 | `src/` | The CLI. `src/php.rs` and `src/php_json.rs` reproduce the PHP conversions 2.x output depends on |
 | `src/catalog.json` | Every command's name, aliases, options and help text |
+| `src/scaffold/` | The scripts `dw scaffold` writes, with `{{placeholders}}` |
 | `schemas/` | The published JSON Schemas, embedded at build time |
 | `tests/` | Integration tests, and the fixtures other projects read ([conformance](conformance.md)) |
 | `parity/` | The comparison with 2.x |
@@ -22,6 +23,21 @@ cargo test --locked
 cargo build --locked
 python3 scripts/ci/test-installers.py
 ```
+
+To test a change in `src/scaffold/`, run the generated scripts. This needs
+bash, curl, jq 1.7 or later and ShellCheck, and takes about two minutes:
+
+```bash
+python3 scripts/ci/test_scaffold.py --dw target/debug/dw
+```
+
+The end-to-end cases use `dw server:start-dev`. While the embedded Native
+Server is older than the scripts need, pass `--server` with the path of a
+`durable-workflow-server` built from a commit that's new enough, as the
+`scaffold` job in `build.yml` does.
+
+`tests/fixtures/avro-json/value-v2.json` is a copy of the shared Avro JSON
+vectors in `durable-workflow/.github` (`conformance/payloads`).
 
 `.cargo/config.toml` sets the release version the embedded Native Server
 reports, so build from inside the repository. The tests need a umask that
@@ -169,6 +185,7 @@ Commands with no 2.x equivalent are added from
 
 - `batch:cancel`, `batch:resume`, `batch:show`, `batch:signal` and
   `batch:update` (cli#60);
+- `scaffold` (cli#219);
 - `namespace:retention-plan` and `namespace:retention-apply` (Server #522);
 - `task-queue:activity-dispatch`, `task-queue:pause-activities` and
   `task-queue:resume-activities` (Server #577);

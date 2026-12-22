@@ -187,10 +187,54 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/check-native-server-pin.sh
 
+  scaffold:
+    name: Scaffolded workers and clients
+    needs: [action-policy]
+    if: ${{ github.server_url == 'https://github.com' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.13'
+      - name: Bootstrap verified dependency trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@75587fc33ff40c34f32ef777293dad56bb6f48c7  # clean-trust
+        with:
+          clients: pip,python,cargo,curl,git
+      - name: Install Rust 1.99
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4  # stable
+        with:
+          toolchain: 1.99.0
+      - run: cargo build --locked
+      - name: Build a Server that accepts the scripts, unless dw embeds one
+        id: server
+        # The scripts need Server 3.74.0. While dw embeds an earlier release,
+        # they run against this commit. After that, against server:start-dev.
+        env:
+          SERVER_COMMIT: c29d5972cf6473b33d07e1a2cc8f91b7ec5458b6
+        run: |
+          embedded=$(sed -n 's/^release = "\(.*\)"$/\1/p' Cargo.toml)
+          echo "dw embeds Native Server $embedded"
+          if [ "$(printf '%s\n' 3.74.0 "$embedded" | sort -V | head -n 1)" != 3.74.0 ]; then
+            git init -q "$RUNNER_TEMP/server"
+            cd "$RUNNER_TEMP/server"
+            git fetch -q --depth 1 https://github.com/durable-workflow/server "$SERVER_COMMIT"
+            git checkout -q FETCH_HEAD
+            cargo build --locked --bin durable-workflow-server
+            echo "option=--server=$PWD/target/debug/durable-workflow-server" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run every scaffolded script against the Server
+        env:
+          SERVER_OPTION: ${{ steps.server.outputs.option }}
+        run: python3 scripts/ci/test_scaffold.py --dw target/debug/dw ${SERVER_OPTION:+"$SERVER_OPTION"} --verbose
+
   target-branch-qualification:
     name: Target branch qualification
     if: ${{ always() && github.server_url == 'https://github.com' }}
-    needs: [action-policy, release-contracts, rust, rust-live-parity, native-server-pin]
+    needs: [action-policy, release-contracts, rust, rust-live-parity, scaffold, native-server-pin]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -205,9 +249,11 @@ jobs:
           CONTRACTS_RESULT: ${{ needs.release-contracts.result }}
           RUST_RESULT: ${{ needs.rust.result }}
           RUST_LIVE_PARITY_RESULT: ${{ needs.rust-live-parity.result }}
+          SCAFFOLD_RESULT: ${{ needs.scaffold.result }}
           NATIVE_SERVER_PIN_RESULT: ${{ needs.native-server-pin.result }}
         run: |
           test "$CONTRACTS_RESULT" = success
           test "$RUST_RESULT" = success
           test "$RUST_LIVE_PARITY_RESULT" = success
+          test "$SCAFFOLD_RESULT" = success
           test "$NATIVE_SERVER_PIN_RESULT" = success

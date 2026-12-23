@@ -7838,13 +7838,13 @@
   },
   {
    "name": "server:info",
-   "description": "Display server version, capabilities, and role topology",
+   "description": "Display server version, capabilities, and limits",
    "synopsis": "server:info [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json]",
    "aliases": [
     "cluster:info"
    ],
    "hidden": false,
-   "help": "Print server version, role topology, negotiated control-plane and\nworker protocol versions, and the canonical enum values the server\naccepts (duplicate policies, wait policies, etc.).\n\n<comment>Examples:</comment>\n\n  <info>dw server:info</info>\n  <info>dw server:info --env=prod</info>\n  <info>dw cluster:info --env=prod</info>",
+   "help": "Print the version of the Server, the protocol versions it speaks and its\nlimits. With --json, print everything the Server says about itself.\n\n<comment>Examples:</comment>\n\n  <info>dw server:info</info>\n  <info>dw server:info --env=prod</info>\n  <info>dw cluster:info --env=prod</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -13325,180 +13325,6 @@
       "is_value_required": false,
       "is_multiple": false,
       "description": "Output as JSON",
-      "default": false
-     },
-     "help": {
-      "name": "--help",
-      "shortcut": "-h",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Display help for the given command. When no command is given display help for the <info>list</info> command",
-      "default": false
-     },
-     "silent": {
-      "name": "--silent",
-      "shortcut": "",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Do not output any message",
-      "default": false
-     },
-     "quiet": {
-      "name": "--quiet",
-      "shortcut": "-q",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Only errors are displayed. All other output is suppressed",
-      "default": false
-     },
-     "verbose": {
-      "name": "--verbose",
-      "shortcut": "-v|-vv|-vvv",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Increase the verbosity of messages: 1 for normal output, 2 for more verbose output and 3 for debug",
-      "default": false
-     },
-     "version": {
-      "name": "--version",
-      "shortcut": "-V",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Display this application version",
-      "default": false
-     },
-     "ansi": {
-      "name": "--ansi",
-      "shortcut": "",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Force (or disable --no-ansi) ANSI output",
-      "default": null
-     },
-     "no-ansi": {
-      "name": "--no-ansi",
-      "shortcut": "",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Negate the \"--ansi\" option",
-      "default": null
-     },
-     "no-interaction": {
-      "name": "--no-interaction",
-      "shortcut": "-n",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Do not ask any interactive question",
-      "default": false
-     }
-    }
-   }
-  },
-  {
-   "name": "workflow:migrate-v1",
-   "description": "Show a Workflow v1 run in the Server, read-only",
-   "synopsis": "workflow:migrate-v1 [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--source-id SOURCE-ID] [--dry-run] [--json] [--] <projection>",
-   "aliases": [],
-   "hidden": false,
-   "help": "Project one public Waterline v1 workflow detail response into the standalone\nserver. The operation creates read-only identity, status, task-queue context,\nand typed history visibility; it never transfers or advances v1 execution.\n\nExport the source through Waterline's public hybrid migration API, then pass\nthat JSON file (or - for stdin) with a deployment-stable source identifier.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:migrate-v1 waterline-v1-42.json --source-id=legacy-prod --json</info>\n  <info>curl .../waterline/api/flows/v1:42 | dw workflow:migrate-v1 - --source-id=legacy-prod --dry-run --json</info>",
-   "definition": {
-    "arguments": {
-     "projection": {
-      "name": "projection",
-      "is_required": true,
-      "is_array": false,
-      "description": "Waterline v1 detail JSON file; use - for stdin",
-      "default": null
-     }
-    },
-    "options": {
-     "server": {
-      "name": "--server",
-      "shortcut": "-s",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Server URL",
-      "default": null
-     },
-     "namespace": {
-      "name": "--namespace",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Target namespace",
-      "default": null
-     },
-     "token": {
-      "name": "--token",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Auth token",
-      "default": null
-     },
-     "tls-verify": {
-      "name": "--tls-verify",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": true,
-      "is_multiple": false,
-      "description": "Verify TLS certificates (true/false). Defaults to $DURABLE_WORKFLOW_TLS_VERIFY, then the selected profile, then true.",
-      "default": null
-     },
-     "env": {
-      "name": "--env",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": true,
-      "is_multiple": false,
-      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
-      "default": null
-     },
-     "output": {
-      "name": "--output",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": true,
-      "is_multiple": false,
-      "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
-      "default": "table"
-     },
-     "source-id": {
-      "name": "--source-id",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": true,
-      "is_multiple": false,
-      "description": "Stable identifier for the source Waterline deployment",
-      "default": null
-     },
-     "dry-run": {
-      "name": "--dry-run",
-      "shortcut": "",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Validate identity and report the mapped standalone IDs without writing",
-      "default": false
-     },
-     "json": {
-      "name": "--json",
-      "shortcut": "",
-      "accept_value": false,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Output the projection report as JSON",
       "default": false
      },
      "help": {

@@ -1,6 +1,6 @@
 //! Workflow run control: `workflow:cancel` (one run, or a bounded batch
 //! selected by a visibility query), `workflow:terminate`, `workflow:archive`,
-//! `workflow:redrive`, `workflow:repair` and `workflow:migrate-v1`.
+//! `workflow:redrive` and `workflow:repair`.
 //!
 //! Every mutation is one request. A redirect is refused rather than
 //! followed, and a mutation whose response is lost is reported as a
@@ -133,103 +133,6 @@ pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {
         or("resume_step_sequence", "-")
     ));
     Ok(0)
-}
-
-pub fn migrate_v1(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let source_id = input
-        .opt("source-id")
-        .flatten()
-        .map(str::trim)
-        .filter(|source| !source.is_empty())
-        .ok_or_else(|| CliError::Invalid("--source-id is required.".into()))?;
-    let projection = read_projection(input.arg("projection").unwrap_or_default())?;
-    context.preflight()?;
-    let body = json!({
-        "source_id": source_id,
-        "workflow": projection,
-        "dry_run": input.flag("dry-run"),
-    });
-    let result = post(
-        context,
-        &["workflows", "import", "waterline-v1"],
-        body,
-        "/workflows/import/waterline-v1",
-    )?;
-    if context.mode.machine_readable() {
-        output::print_json(&result);
-        return Ok(0);
-    }
-    let waterline = &result["identity"]["waterline"];
-    let standalone = &result["identity"]["standalone"];
-    let namespace = fields::get(standalone, "namespace").or(result.get("namespace"));
-    for line in [
-        "<info>Waterline v1 projection</info>".to_string(),
-        format!("  Status: {}", text_or(result.get("status"), "-")),
-        format!(
-            "  Source: {}",
-            text_or(fields::get(waterline, "source_id"), "-")
-        ),
-        format!(
-            "  Waterline ID: {}",
-            text_or(fields::get(waterline, "qualified_workflow_id"), "-")
-        ),
-        format!(
-            "  Workflow ID: {}",
-            text_or(fields::get(standalone, "workflow_id"), "-")
-        ),
-        format!(
-            "  Run ID: {}",
-            text_or(fields::get(standalone, "run_id"), "-")
-        ),
-        format!("  Namespace: {}", text_or(namespace, "-")),
-        "  Read Only: yes".to_string(),
-    ] {
-        formatter::writeln_out(&line);
-    }
-    let unsupported = fields::items(result.get("unsupported_fields"));
-    if !unsupported.is_empty() {
-        formatter::writeln_out("  Unsupported Fields:");
-        for field in unsupported {
-            formatter::writeln_out(&format!(
-                "    - {}: {} ({})",
-                text_or(fields::get(field, "field"), "-"),
-                text_or(fields::get(field, "reason"), "-"),
-                text_or(fields::get(field, "remediation"), "-"),
-            ));
-        }
-    }
-    Ok(0)
-}
-
-/// A Waterline v1 detail object, from a file or
-/// stdin, unwrapping a `data` envelope.
-fn read_projection(path: &str) -> Result<Value, CliError> {
-    use std::io::Read;
-    let contents = if path == "-" {
-        let mut contents = Vec::new();
-        std::io::stdin()
-            .read_to_end(&mut contents)
-            .map(|_| contents)
-    } else {
-        std::fs::read(path)
-    }
-    .map_err(|_| {
-        CliError::Invalid(format!(
-            "Unable to read Waterline projection from [{path}]."
-        ))
-    })?;
-    let value: Value = serde_json::from_slice(&contents).map_err(|error| {
-        CliError::Invalid(format!("Waterline projection must be valid JSON: {error}"))
-    })?;
-    if !value.is_object() {
-        return Err(CliError::Invalid(
-            "Waterline projection must be a JSON object.".into(),
-        ));
-    }
-    match value.get("data") {
-        Some(data) if data.is_object() => Ok(data.clone()),
-        _ => Ok(value),
-    }
 }
 
 fn post(context: &Context, segments: &[&str], body: Value, path: &str) -> Result<Value, CliError> {

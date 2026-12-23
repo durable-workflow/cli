@@ -1,6 +1,6 @@
 //! workflow:cancel (one run and bounded batches), terminate, archive,
-//! redrive, repair and migrate-v1 against a loopback Server that answers
-//! by request line and records every request.
+//! redrive and repair against a loopback Server that answers by
+//! request line and records every request.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -678,68 +678,6 @@ fn bodies_hold_only_the_given_options() {
     assert_eq!(server.body(2), json!({}));
     assert_eq!(server.body(3), json!({"request_id": "incident-42"}));
     assert_eq!(server.body(4), json!({}));
-}
-
-#[test]
-fn migrate_v1_sends_the_unwrapped_projection_from_stdin() {
-    let scratch = Scratch::new();
-    let server = Server::new(
-        info(),
-        Box::new(|_, _| {
-            Reply::Json(
-                200,
-                json!({"status": "dry_run", "control_plane": contract("import")}),
-            )
-        }),
-    );
-    let output = scratch.run_with_stdin(
-        &server.url,
-        &[
-            "workflow:migrate-v1",
-            "-",
-            "--source-id= legacy ",
-            "--dry-run",
-            "--json",
-        ],
-        r#"{"data":{"id":42,"logs":{},"0":"kept"}}"#,
-    );
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(
-        server.lines(),
-        ["POST /prefix/api/workflows/import/waterline-v1 HTTP/1.1"]
-    );
-    assert_eq!(
-        server.body(0),
-        json!({"source_id": "legacy", "workflow": {"id": 42, "logs": {}, "0": "kept"}, "dry_run": true})
-    );
-}
-
-#[test]
-fn migrate_v1_refuses_bad_input_before_any_request() {
-    let scratch = Scratch::new();
-    let server = Server::new(info(), Box::new(cancelled_any));
-    for (stdin, args, message) in [
-        (
-            "{}",
-            vec!["workflow:migrate-v1", "-", "--json"],
-            "--source-id is required.",
-        ),
-        (
-            "[1]",
-            vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be a JSON object.",
-        ),
-        (
-            "{",
-            vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be valid JSON: EOF while parsing an object at line 1 column 1",
-        ),
-    ] {
-        let output = scratch.run_with_stdin(&server.url, &args, stdin);
-        assert_eq!(output.status.code(), Some(2), "{stdin}: {output:?}");
-        assert_eq!(json_stdout(&output)["error"], message);
-    }
-    assert!(server.lines().is_empty());
 }
 
 #[test]

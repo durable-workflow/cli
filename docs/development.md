@@ -66,8 +66,7 @@ Contradictory identities or operations are refused.
 encoded path segment, and refuse empty, `.` and `..` IDs before any request.
 Human output prints Server values as text, never as console markup.
 
-`workflow:cancel`, `terminate`, `archive`, `redrive`, `repair` and
-`migrate-v1` make one request per target and refuse redirects. A lost
+`workflow:cancel`, `terminate`, `archive`, `redrive` and `repair` make one request per target and refuse redirects. A lost
 response is reported as a transport failure and is never submitted again.
 `workflow:cancel --all-matching` selects at most `--limit` workflows from the
 visibility list, pins each to the run the list reported, and cancels that run

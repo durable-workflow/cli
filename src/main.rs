@@ -84,7 +84,6 @@ fn handler(name: &str) -> Option<Handler> {
         "workflow:archive" => Handler::Server(workflow_control::archive),
         "workflow:redrive" => Handler::Server(workflow_control::redrive),
         "workflow:repair" => Handler::Server(workflow_control::repair),
-        "workflow:migrate-v1" => Handler::Server(workflow_control::migrate_v1),
         "schedule:list" => Handler::Server(schedule::list),
         "schedule:describe" => Handler::Server(schedule::describe),
         "schedule:history" => Handler::Server(schedule::history),
@@ -156,7 +155,6 @@ const NAMESPACE_SCOPED: &[&str] = &[
     "workflow:archive",
     "workflow:redrive",
     "workflow:repair",
-    "workflow:migrate-v1",
     "batch:cancel",
     "batch:resume",
     "batch:signal",
@@ -218,7 +216,6 @@ const GROUPED_ALIASES: &[(&[&str], GroupVerbs)] = &[
         &[
             ("list", "workflow:list"),
             ("version-usage", "workflow:version-usage"),
-            ("migrate-v1", "workflow:migrate-v1"),
         ],
     ),
     (

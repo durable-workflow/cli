@@ -143,18 +143,9 @@ fn receipt_lines(result: &Value) {
         ));
     }
     if let Some(Value::Bool(verified)) = result.get("intent_verified") {
-        // A legacy receipt is retained without a recorded intent, so the
-        // Server returned it without comparing this command to it.
-        let legacy = !*verified && result.get("retained") == Some(&Value::Bool(true));
         formatter::writeln_out(&format!(
             "  Intent Verified: {}",
-            if *verified {
-                "yes"
-            } else if legacy {
-                "no (legacy receipt; the Server did not compare this command's intent with it)"
-            } else {
-                "no"
-            }
+            if *verified { "yes" } else { "no" }
         ));
     }
 }
@@ -188,10 +179,7 @@ pub(crate) fn message_path<'a>(
 }
 
 /// 2.x waits at least this long for a query response.
-const QUERY_TIMEOUT: f64 = 35.0;
-/// Added to the Server's advertised query task timeout.
-const QUERY_TIMEOUT_GRACE: f64 = 10.0;
-const QUERY_TIMEOUT_MAX: f64 = 300.0;
+const QUERY_TIMEOUT: Duration = Duration::from_secs(35);
 
 pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
@@ -202,7 +190,7 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     if let Some(arguments) = &arguments {
         body.insert("input".into(), arguments.value.clone());
     }
-    let info = context.preflight(false)?;
+    context.preflight()?;
     let (segments, path) = message_path(
         workflow_id,
         input.opt("run-id").flatten(),
@@ -211,7 +199,7 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     );
     let body = payload::request_body(Value::Object(body), &[arguments.as_ref()])?;
     let result = with_namespace(
-        context.workflow_post(&segments, body, &path, Some(query_timeout(&info)))?,
+        context.workflow_post(&segments, body, &path, Some(QUERY_TIMEOUT))?,
         &context.connection.namespace,
         None,
     );
@@ -236,22 +224,6 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// 2.x `queryHttpTimeoutSeconds()`: at least 35 s, or the Server's query
-/// task timeout plus 10 s, at most 300 s.
-fn query_timeout(info: &Value) -> Duration {
-    let advertised = php::get(info, "worker_protocol")
-        .and_then(|value| php::get(value, "server_capabilities"))
-        .and_then(|value| php::get(value, "query_task_timeouts"))
-        .and_then(|value| php::get(value, "control_plane_timeout_seconds"))
-        .and_then(Value::as_f64)
-        .map(|seconds| seconds.max(0.0));
-    let mut seconds = QUERY_TIMEOUT;
-    if let Some(advertised) = advertised {
-        seconds = seconds.max(advertised + QUERY_TIMEOUT_GRACE);
-    }
-    Duration::from_secs_f64(seconds.min(QUERY_TIMEOUT_MAX))
-}
-
 pub fn signal(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let signal_name = input.arg("signal-name").unwrap_or_default();
@@ -268,7 +240,7 @@ pub fn signal(context: &Context, input: &Input) -> Result<i32, CliError> {
         "signal",
         signal_name,
     );
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(Value::Object(body), &[arguments.as_ref()])?;
     let mut result = php::array_map(with_namespace(
         context.workflow_post(&segments, body, &path, None)?,
@@ -300,7 +272,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let update_name = input.arg("update-name").unwrap_or_default();
     let run_id = input.opt("run-id").flatten();
-    let info = context.preflight(false)?;
+    let info = context.preflight()?;
     let wait_for = optional_string(input, "wait").unwrap_or("accepted");
     RequestContract::from_cluster_info(&info)
         .map_err(CliError::Invalid)?
@@ -351,10 +323,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     {
         formatter::writeln_out(&format!("  Result: {label}"));
     }
-    // Only a Server with the read route (native, Server #1131) gets the
-    // hint, so 2.x output is unchanged elsewhere.
-    if crate::compat::advertises_capability(&info, UPDATE_OUTCOME_READS)
-        && result.get("update_status").and_then(Value::as_str) == Some("accepted")
+    if result.get("update_status").and_then(Value::as_str) == Some("accepted")
         && nonempty_scalar(result.get("update_id"))
     {
         let timed_out = result.get("wait_timed_out") == Some(&Value::Bool(true));
@@ -376,15 +345,6 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// Cluster info capability for reading an update's outcome later by its id
-/// (Server #1131, durable-workflow/.github#212). Published PHP Server 2.x
-/// has no such route.
-const UPDATE_OUTCOME_READS: &str = "update_outcome_reads";
-
-const UPDATE_OUTCOME_UNSUPPORTED: &str = "Reading an update's outcome later needs a native Durable Workflow Server 3.6.0 or later; published PHP Server 2.x has no such route. dw never sends the update again in place of a read.";
-
-const UPDATE_OUTCOME_NEXT_STEP: &str = "Connect to a Server that advertises this capability, or inspect the update in the workflow history (dw workflow:history). Do not send the update again to learn its outcome.";
-
 /// Added to `--wait-timeout` so the Server answers before the request
 /// times out; the SDK default stays the floor.
 const UPDATE_READ_TIMEOUT_GRACE: u64 = 10;
@@ -395,15 +355,7 @@ const UPDATE_READ_TIMEOUT_FLOOR: u64 = 60;
 pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let update_id = input.arg("update-id").unwrap_or_default();
-    let info = context.preflight(false)?;
-    crate::compat::require_capability(
-        &info,
-        crate::build_info::version(),
-        UPDATE_OUTCOME_READS,
-        UPDATE_OUTCOME_UNSUPPORTED,
-        UPDATE_OUTCOME_NEXT_STEP,
-    )
-    .map_err(CliError::Compatibility)?;
+    let info = context.preflight()?;
     let wait_for = optional_string(input, "wait").unwrap_or("accepted");
     RequestContract::from_cluster_info(&info)
         .map_err(CliError::Invalid)?
@@ -1031,11 +983,12 @@ fn cli_fields(payload: &Map<String, Value>) -> Value {
 /// How often `--wait` polls, and how often JSON callers get a diagnostic.
 const WAIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const WAIT_DIAGNOSTIC_INTERVAL: Duration = Duration::from_secs(30);
+
 /// How long a run may wait before the text output looks for a missing worker.
 const WAIT_WORKER_GRACE: Duration = Duration::from_secs(4);
 
 pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let info = context.preflight(false)?;
+    let info = context.preflight()?;
     let duplicate_policy = optional_string(input, "duplicate-policy");
     if let Some(policy) = duplicate_policy {
         RequestContract::from_cluster_info(&info)

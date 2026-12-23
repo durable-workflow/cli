@@ -3,13 +3,10 @@
 use crate::cli::Input;
 use crate::client::Context;
 use crate::error::CliError;
-use crate::{compat, formatter, output};
+use crate::{formatter, output};
 use durable_workflow::RawRequest;
 use serde::Deserialize;
 use serde_json::Value;
-
-const CAPABILITY: &str = "workflow_version_usage";
-const NEXT_STEP: &str = "Connect to a Server that advertises workflow_version_usage. Missing markers or unavailable history must remain unknown; inspect retained history before retiring a branch.";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -333,15 +330,7 @@ impl Page {
 
 pub fn run(context: &Context, input: &Input) -> Result<i32, CliError> {
     let query = Query::parse(input, &context.connection.namespace)?;
-    let info = context.preflight(false)?;
-    compat::require_capability(
-        &info,
-        crate::build_info::version(),
-        CAPABILITY,
-        "Version usage is unavailable. No legacy/current/unknown counts have been established.",
-        NEXT_STEP,
-    )
-    .map_err(CliError::Compatibility)?;
+    context.preflight()?;
     let body = context
         .resource_request(query.request())
         .map_err(|error| match error {

@@ -1,21 +1,15 @@
-//! `worker:*` through the published SDK transport. Register and deregister
-//! are one request each; a redirect is refused and a lost response is never
-//! submitted again. `worker:register` speaks the worker protocol.
+//! `worker:list`, `worker:describe` and `worker:deregister`.
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::activity_task::{
-    add_registration_token, valid_registration_token, REGISTRATION_TOKEN_ENV,
-};
 use crate::commands::schedule::{status_cell, text, text_or, truthy, value_name, with_namespace};
 use crate::error::CliError;
 use crate::{formatter, output, php};
 use durable_workflow::RawRequest;
-use serde_json::{json, Map, Value};
-use std::time::Duration;
+use serde_json::Value;
 
 pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(true)?;
+    context.preflight()?;
     let mut request = RawRequest::get(["workers"]);
     for (option, name) in [("task-queue", "task_queue"), ("status", "status")] {
         if let Some(value) = input.opt(option).flatten() {
@@ -131,7 +125,7 @@ fn slots_summary(worker: &Value) -> String {
 }
 
 pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(true)?;
+    context.preflight()?;
     let worker_id = input.arg("worker-id").unwrap_or_default();
     let result = with_namespace(
         context.resource_request(RawRequest::get(["workers", worker_id]))?,
@@ -301,263 +295,8 @@ fn human_duration(seconds: i64) -> String {
     }
 }
 
-/// `RegisterCommand::DIAGNOSTIC_CAPABILITY_MANIFEST`.
-fn capability_manifest() -> Value {
-    json!({
-        "local_activities": {
-            "supported": false,
-            "minimum_protocol_version": "1.18",
-            "reason": "external_diagnostic_worker_does_not_execute_record_local_activity",
-        },
-        "worker_sessions": {
-            "supported": false,
-            "minimum_protocol_version": "1.18",
-            "reason": "external_diagnostic_worker_has_no_session_lifecycle",
-        },
-        "sticky_execution": {
-            "supported": false,
-            "minimum_protocol_version": "1.18",
-            "reason": "external_diagnostic_worker_uses_complete_durable_history_replay",
-        },
-    })
-}
-
-pub fn register(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let mut body = Map::new();
-    // `$argument ?: null`: "" and "0" let the Server assign an ID.
-    if let Some(worker_id) = input
-        .arg("worker-id")
-        .filter(|id| !id.is_empty() && *id != "0")
-    {
-        body.insert("worker_id".into(), json!(worker_id));
-    }
-    if let Some(task_queue) = input.opt("task-queue").flatten() {
-        body.insert("task_queue".into(), json!(task_queue));
-    }
-    let runtime = input
-        .opt("runtime")
-        .flatten()
-        .map(php::trim)
-        .filter(|runtime| !runtime.is_empty())
-        .unwrap_or("external");
-    body.insert("runtime".into(), json!(runtime));
-    for (option, field) in [("sdk-version", "sdk_version"), ("build-id", "build_id")] {
-        if let Some(value) = input.opt(option).flatten() {
-            body.insert(field.into(), json!(value));
-        }
-    }
-    body.insert("capability_manifest".into(), capability_manifest());
-    for (option, field) in [
-        ("workflow-type", "supported_workflow_types"),
-        ("activity-type", "supported_activity_types"),
-    ] {
-        let values = input
-            .opt_all(option)
-            .into_iter()
-            .map(php::trim)
-            .filter(|value| !value.is_empty())
-            .collect::<Vec<_>>();
-        if !values.is_empty() {
-            body.insert(field.into(), json!(values));
-        }
-    }
-    for (option, field) in [
-        ("max-workflow-tasks", "max_concurrent_workflow_tasks"),
-        ("max-activity-tasks", "max_concurrent_activity_tasks"),
-    ] {
-        if let Some(value) = positive_int_option(input, option)? {
-            body.insert(field.into(), json!(value));
-        }
-    }
-    // Rust-only: declared worker capabilities, such as query_tasks, which
-    // Native requires before it routes a workflow query to this worker.
-    let capabilities = input
-        .opt_all("capability")
-        .into_iter()
-        .map(php::trim)
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>();
-    if !capabilities.is_empty() {
-        body.insert("capabilities".into(), json!(capabilities));
-    }
-    context.preflight(true)?;
-    let result = context.worker_request(
-        RawRequest::post(["worker", "register"]).json(Value::Object(body.clone())),
-        "/worker/register",
-    )?;
-    if php::get(&result, "registered") != Some(&Value::Bool(true)) {
-        return Err(CliError::Failure(
-            "Worker registration was not confirmed by the server; expected registered=true in the /worker/register response."
-                .into(),
-        ));
-    }
-    if context.mode.machine_readable() {
-        output::print_json(&result);
-        return Ok(0);
-    }
-    formatter::writeln_out("<info>Worker registered</info>");
-    formatter::writeln_out(&format!(
-        "  Worker ID: {}",
-        text_or(php::get(&result, "worker_id"), "-")
-    ));
-    formatter::writeln_out(&format!(
-        "  Task Queue: {}",
-        text_or(body.get("task_queue"), "-")
-    ));
-    formatter::writeln_out(&format!("  Runtime: {}", text_or(body.get("runtime"), "-")));
-    formatter::writeln_out(&format!(
-        "  Build ID: {}",
-        text_or(body.get("build_id"), "(unversioned)")
-    ));
-    // Native 3.50.0 and later refuse lease requests without it.
-    if let Some(token) = php::get(&result, "registration_token")
-        .and_then(Value::as_str)
-        .filter(|token| valid_registration_token(token))
-    {
-        formatter::writeln_out(&format!("  Registration Token: {token}"));
-        formatter::writeln_out(&format!(
-            "<comment>Pass it to the task commands with --registration-token or ${REGISTRATION_TOKEN_ENV}. Registering again replaces it.</comment>"
-        ));
-    }
-    Ok(0)
-}
-
-/// 2.x `positiveIntOption()`.
-pub(crate) fn positive_int_option(input: &Input, option: &str) -> Result<Option<i64>, CliError> {
-    let Some(value) = input
-        .opt(option)
-        .flatten()
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(None);
-    };
-    if !php::ctype_digit(value) || php::string_to_int(value) < 1 {
-        return Err(CliError::Invalid(format!(
-            "--{option} must be a positive integer."
-        )));
-    }
-    Ok(Some(php::string_to_int(value)))
-}
-
-/// The longest `--interval` the Server records as a worker's cadence.
-const MAX_HEARTBEAT_INTERVAL: i64 = 3600;
-
-/// `worker:heartbeat`: report a registered worker alive, so the Server keeps
-/// offering it tasks. The Server stops offering tasks to a registration that
-/// has not reported within its stale window (30 seconds by default). Native
-/// verifies the registration token here as on a lease request.
-///
-/// With `--interval` the heartbeat repeats every that many seconds until the
-/// command is interrupted or a heartbeat is refused; the interval is sent as
-/// the worker's reported cadence.
-///
-/// A heartbeat reports this host as the worker's process identity. Native
-/// matches a held poll to its registration by that identity when a worker
-/// reports one, and otherwise by the registration's heartbeat time, so
-/// without it every heartbeat would end a poll waiting for a task with
-/// `stale_worker_registration`. The host stays the same across the separate
-/// `dw` processes that drive one diagnostic worker; a process ID would not.
-///
-/// Every heartbeat is one request. Human output shows the first
-/// acknowledgement only, so a heartbeat running in the background of a
-/// terminal stays quiet until one is refused; `--json` prints every
-/// acknowledgement, one JSON document per line.
-pub fn heartbeat(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let worker_id = input.arg("worker-id").unwrap_or_default();
-    let interval = positive_int_option(input, "interval")?;
-    if interval.is_some_and(|seconds| seconds > MAX_HEARTBEAT_INTERVAL) {
-        return Err(CliError::Invalid(format!(
-            "--interval must be at most {MAX_HEARTBEAT_INTERVAL} seconds."
-        )));
-    }
-    let mut body = Map::new();
-    body.insert("worker_id".into(), json!(worker_id));
-    if let Some(seconds) = interval {
-        body.insert("heartbeat_interval_seconds".into(), json!(seconds));
-    }
-    if let Some(host) = host_name() {
-        body.insert("process_metrics".into(), json!({"host": host}));
-    }
-    add_registration_token(&mut body, input)?;
-    context.preflight(true)?;
-    let mut first = true;
-    loop {
-        let result = context.worker_request(
-            RawRequest::post(["worker", "heartbeat"]).json(Value::Object(body.clone())),
-            "/worker/heartbeat",
-        )?;
-        if context.mode.machine_readable() {
-            output::print_json(&result);
-        } else if first {
-            render_heartbeat(&result, worker_id, interval);
-        }
-        let Some(seconds) = interval else {
-            return Ok(0);
-        };
-        first = false;
-        std::thread::sleep(Duration::from_secs(seconds.unsigned_abs()));
-    }
-}
-
-/// This machine's host name, as the Server accepts it (at most 255
-/// characters), when the system reports one.
-fn host_name() -> Option<String> {
-    #[cfg(unix)]
-    let name = {
-        let mut buffer = [0u8; 256];
-        // SAFETY: gethostname writes at most `buffer.len()` bytes into it.
-        let written = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
-        written.then(|| {
-            let end = buffer
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(buffer.len());
-            String::from_utf8_lossy(&buffer[..end]).into_owned()
-        })
-    };
-    #[cfg(not(unix))]
-    let name = std::env::var("COMPUTERNAME").ok();
-    name.map(|name| name.trim().chars().take(255).collect::<String>())
-        .filter(|name| !name.is_empty())
-}
-
-fn render_heartbeat(result: &Value, worker_id: &str, interval: Option<i64>) {
-    let seconds = |name: &str| {
-        php::get(result, name)
-            .filter(|value| php::is_int(Some(value)))
-            .map(|value| php::int_cast(Some(value)))
-    };
-    let stale_after = seconds("stale_after_seconds");
-    formatter::writeln_out("<info>Worker heartbeat acknowledged</info>");
-    formatter::writeln_out(&format!(
-        "  Worker ID: {}",
-        match php::get(result, "worker_id").filter(|value| !value.is_null()) {
-            Some(value) => text(Some(value)),
-            None => formatter::display_text(worker_id),
-        }
-    ));
-    let label =
-        |value: Option<i64>| value.map_or_else(|| "-".to_string(), |value| format!("{value}s"));
-    formatter::writeln_out(&format!("  Stale After: {}", label(stale_after)));
-    formatter::writeln_out(&format!(
-        "  Server Heartbeat Interval: {}",
-        label(seconds("heartbeat_interval_seconds"))
-    ));
-    if let Some(interval) = interval {
-        formatter::writeln_out(&format!(
-            "<comment>Sending a heartbeat every {interval}s until interrupted.</comment>"
-        ));
-        if stale_after.is_some_and(|stale_after| interval >= stale_after) {
-            formatter::writeln_out(&format!(
-                "<comment>--interval is not shorter than the {}s stale window, so the worker can go stale between heartbeats.</comment>",
-                stale_after.unwrap_or_default()
-            ));
-        }
-    }
-}
-
 pub fn deregister(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(true)?;
+    context.preflight()?;
     let worker_id = input.arg("worker-id").unwrap_or_default();
     let result = context.resource_request(RawRequest::delete(["workers", worker_id]))?;
     if context.mode.machine_readable() {
@@ -578,6 +317,7 @@ pub fn deregister(context: &Context, input: &Input) -> Result<i32, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn numbers_bytes_and_durations_match_2x() {

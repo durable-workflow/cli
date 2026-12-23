@@ -86,7 +86,6 @@ jobs:
           pwsh -NoProfile -File scripts/ci/test-windows-installer-path.ps1
           node --test scripts/ci/test-cli-release-channel.js
           node --test scripts/ci/test-cli-upgrade-result.js
-          node --test scripts/ci/test-maintenance-advisories.js
 
   rust:
     name: Rust CLI (unit tests)

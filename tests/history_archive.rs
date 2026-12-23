@@ -511,7 +511,7 @@ impl Mock {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed = requests.clone();
         let info = std::sync::Arc::new(
-            include_bytes!("../src/compat/fixtures/cluster-info-php-2.11.8.json").to_vec(),
+            include_bytes!("../src/compat/fixtures/cluster-info.json").to_vec(),
         );
         let routes = std::sync::Arc::new(routes);
         std::thread::spawn(move || {

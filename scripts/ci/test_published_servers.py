@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Run dw against published Servers: an old one, one in between and the current one.
+"""Run dw against the current published Server and the release before it.
 
-A Server is often older or newer than the dw that talks to it. This test starts
+A Server can be one release older than the dw that talks to it. This test starts
 each image with Docker, then runs the everyday commands and the batch commands.
 
   python3 scripts/ci/test_published_servers.py --dw target/debug/dw [--server VERSION ...] [unittest options]
 
-The current version is the Server release in Cargo.toml.
+The current version is the Server release in Cargo.toml. PREVIOUS is the one before.
 """
 import argparse
 import json
@@ -24,17 +24,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "ghcr.io/durable-workflow/server"
 TOKEN = "dev-token"
-OLD = ["3.0.5", "3.5.0"]
+PREVIOUS = "3.74.0"
 OPTIONS = argparse.Namespace(dw=None, server=None)
-
 
 def current():
     return re.search(r'^release = "(.+)"$', (ROOT / "Cargo.toml").read_text(), re.M)[1]
 
-
 def docker(*args):
     return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout.strip()
-
 
 class PublishedServer:
     """The tests. One subclass per Server version is made in main()."""
@@ -140,7 +137,6 @@ class PublishedServer:
         resumed = self.json("batch:resume", manifest, "--yes")
         self.assertEqual((resumed["complete"], resumed["counts"]["acknowledged"]), (True, 6))
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dw", required=True)
@@ -148,11 +144,10 @@ def main():
     parser.parse_known_args(namespace=OPTIONS)
     _, rest = parser.parse_known_args()
     OPTIONS.dw = os.path.abspath(OPTIONS.dw)
-    for version in OPTIONS.server or [*OLD, current()]:
+    for version in OPTIONS.server or [PREVIOUS, current()]:
         name = "Server_" + version.replace(".", "_")
         globals()[name] = type(name, (PublishedServer, unittest.TestCase), {"version": version, "__module__": __name__})
     unittest.main(argv=[sys.argv[0], *rest])
-
 
 if __name__ == "__main__":
     main()

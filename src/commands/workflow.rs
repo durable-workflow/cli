@@ -8,7 +8,7 @@ use crate::{formatter, output, php};
 use serde_json::{json, Value};
 
 pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let info = context.preflight(false)?;
+    let info = context.preflight()?;
     if let Some(status) = input.opt("status").flatten() {
         RequestContract::from_cluster_info(&info)
             .map_err(CliError::Failure)?
@@ -83,7 +83,7 @@ fn nonempty_scalar(value: Option<&Value>) -> bool {
 }
 
 pub fn list_runs(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let result = with_namespace(
         context.workflow_runs(workflow_id)?,

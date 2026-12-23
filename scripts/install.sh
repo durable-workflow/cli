@@ -54,17 +54,6 @@ case "$uname_m" in
     *) err "unsupported architecture: $uname_m" ;;
 esac
 
-# Intel macOS binaries start with 2.5.0 (cli#135). An explicit older tag has
-# no dw-macos-x86_64 asset, so say so instead of failing on a missing download.
-if [ "$os" = "macos" ] && [ "$arch" = "x86_64" ]; then
-    case "${VERSION#v}" in
-        latest|stable|supported) ;;
-        0.*|1.*|2.[0-4]|2.[0-4].*|2.[0-4]-*)
-            err "dw-macos-x86_64 is published from 2.5.0; ${VERSION} has no Intel macOS binary. Install 2.5.0 or later." ;;
-        *) ;;
-    esac
-fi
-
 asset="dw-${os}-${arch}"
 command -v curl >/dev/null 2>&1 || err "curl is required"
 
@@ -138,7 +127,7 @@ if [ "$VERIFY_ATTESTATIONS" = "1" ]; then
     # Only the repository's release workflows, run from main or a release
     # tag on GitHub-hosted runners, can have signed a release asset.
     repo_pattern=$(printf '%s' "$REPO" | sed 's/[.]/\\./g')
-    signer="^https://github\\.com/${repo_pattern}/\\.github/workflows/(release|release-rust)\\.yml@refs/(heads/main|tags/v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)\$"
+    signer="^https://github\\.com/${repo_pattern}/\\.github/workflows/release-rust\\.yml@refs/(heads/main|tags/v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)\$"
     for subject in "$tmp" "$sums"; do
         if [ "$OUTPUT_MODE" = "json" ]; then
             gh attestation verify "$subject" --repo "$REPO" --cert-identity-regex "$signer" --deny-self-hosted-runners >&2

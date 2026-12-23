@@ -110,7 +110,7 @@ pub fn health(context: &client::Context, _input: &crate::cli::Input) -> Result<i
 
 /// `server:info`: cluster info after the compatibility preflight.
 pub fn info(context: &client::Context, _input: &crate::cli::Input) -> Result<i32, CliError> {
-    let cluster_info = context.preflight(false)?;
+    let cluster_info = context.preflight()?;
     if context.mode.machine_readable() {
         print_json(&cluster_info);
         return Ok(0);

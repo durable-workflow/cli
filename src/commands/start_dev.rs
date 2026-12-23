@@ -11,12 +11,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const DEVELOPMENT_TOKEN: &str = "dev-token";
+
 /// The Native Server release this runtime is built from
 /// (`[package.metadata.native-server]` in Cargo.toml).
 const NATIVE_SERVER_RELEASE: &str = env!("DW_NATIVE_SERVER_RELEASE");
 // Relative to the held data directory, which `Data::enter` made current.
 const DATABASE: &str = "database.sqlite";
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
 /// A bearer token file is one short line; refuse anything much larger.
 const TOKEN_FILE_LIMIT: u64 = 4096;
 

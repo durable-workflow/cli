@@ -159,10 +159,7 @@ impl Drop for Server {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn body() -> Value {
@@ -235,7 +232,6 @@ fn list_uses_published_sdk_transport_filters_and_exact_server_envelope() {
     for header in [
         "x-namespace: orders",
         "authorization: bearer fixture-token",
-        "x-durable-workflow-protocol-version: 1.0",
         "x-durable-workflow-control-plane-version: 2",
     ] {
         assert!(request.contains(header), "missing {header}: {request}");
@@ -459,7 +455,6 @@ fn runs_encodes_one_identifier_with_sdk_auth_and_preserves_the_exact_envelope() 
     for header in [
         "x-namespace: orders",
         "authorization: bearer fixture-token",
-        "x-durable-workflow-protocol-version: 1.0",
         "x-durable-workflow-control-plane-version: 2",
     ] {
         assert!(request.contains(header), "missing {header}: {request}");

@@ -33,8 +33,7 @@ enum Handler {
     Server(RunWithServer),
 }
 
-/// Commands ported so far. Every other catalog command is recognized and
-/// reported as not yet available.
+/// What runs a command. `help` and `list` are answered in `run`.
 fn handler(name: &str) -> Option<Handler> {
     use commands::{
         activity_task, batch, completion, debug, doctor, env, history_archive, namespace,
@@ -115,21 +114,9 @@ fn handler(name: &str) -> Option<Handler> {
         "task-queue:retirement" => Handler::Server(task_queue::retirement),
         "worker:list" => Handler::Server(worker::list),
         "worker:describe" => Handler::Server(worker::describe),
-        "worker:register" => Handler::Server(worker::register),
-        "worker:heartbeat" => Handler::Server(worker::heartbeat),
         "worker:deregister" => Handler::Server(worker::deregister),
         "activity:list" => Handler::Server(activity_task::activity_list),
         "activity:describe" => Handler::Server(activity_task::activity_describe),
-        "activity:complete" => Handler::Server(activity_task::activity_complete),
-        "activity:fail" => Handler::Server(activity_task::activity_fail),
-        "activity-task:poll" => Handler::Server(activity_task::activity_task_poll),
-        "workflow-task:poll" => Handler::Server(activity_task::workflow_task_poll),
-        "workflow-task:complete" => Handler::Server(activity_task::workflow_task_complete),
-        "workflow-task:fail" => Handler::Server(activity_task::workflow_task_fail),
-        "workflow-task:history" => Handler::Server(activity_task::workflow_task_history),
-        "query-task:poll" => Handler::Server(activity_task::query_task_poll),
-        "query-task:complete" => Handler::Server(activity_task::query_task_complete),
-        "query-task:fail" => Handler::Server(activity_task::query_task_fail),
         "system:repair-status" => Handler::Server(system::repair_status),
         "system:repair-pass" => Handler::Server(system::repair_pass),
         "system:retention-status" => Handler::Server(system::retention_status),
@@ -202,21 +189,9 @@ const NAMESPACE_SCOPED: &[&str] = &[
     "task-queue:retirement",
     "worker:deregister",
     "worker:describe",
-    "worker:heartbeat",
     "worker:list",
-    "worker:register",
-    "activity:complete",
     "activity:describe",
-    "activity:fail",
     "activity:list",
-    "activity-task:poll",
-    "query-task:complete",
-    "query-task:fail",
-    "query-task:poll",
-    "workflow-task:complete",
-    "workflow-task:fail",
-    "workflow-task:history",
-    "workflow-task:poll",
     "bridge:webhook",
     "debug",
     "service-call:describe",
@@ -379,8 +354,8 @@ pub(crate) fn command_usage_error(command: &str, message: &str) -> i32 {
     exit::FAILURE
 }
 
-/// Writes a description in its format: txt is styled for the stream, md
-/// passes through the formatter undecorated, json and xml are raw.
+/// Writes a description in its format: txt is styled for the stream, json
+/// is raw.
 fn write_description(text: &str, format: Format, to_stderr: bool) {
     if formatter::verbosity() != formatter::Verbosity::Normal {
         return;
@@ -394,10 +369,7 @@ fn write_description(text: &str, format: Format, to_stderr: bool) {
                 &formatter::format(text, formatter::decorated(stream)),
             )
         }
-        (Format::Md, _) => {
-            formatter::emit(formatter::Stream::Stdout, &formatter::format(text, false))
-        }
-        (Format::Json | Format::Xml, _) => formatter::emit(formatter::Stream::Stdout, text),
+        (Format::Json, _) => formatter::emit(formatter::Stream::Stdout, text),
     }
 }
 
@@ -656,7 +628,7 @@ fn print_version(tokens: &[String]) {
         .and_then(|connection| client::Context::with_connection(connection, Mode::Table))
         .and_then(|context| context.cluster_info(Some(client::PREFLIGHT_TIMEOUT)));
     if let Ok(info) = info {
-        client::warn_first(&info, true);
+        client::warn_first(&info);
     }
 }
 
@@ -735,12 +707,7 @@ fn run(raw: Vec<String>) -> i32 {
         return run_list(&input, &spec.synopsis);
     }
 
-    let Some(handler) = handler(&command) else {
-        formatter::writeln_err(&format!(
-            "<error>Command \"{command}\" is not available in this dw build yet. Use the 2.x dw for it.</error>"
-        ));
-        return exit::FAILURE;
-    };
+    let handler = handler(&command).expect("every command in the catalog has a handler");
     let server_command = matches!(handler, Handler::Server(_));
     let result = match handler {
         Handler::Local(run) => run(&input),
@@ -752,7 +719,6 @@ fn run(raw: Vec<String>) -> i32 {
                 "doctor" | "server:start-dev" | "workflow:version-usage"
             ) {
                 context.warn_if_incompatible(
-                    client::uses_worker_protocol(&command),
                     NAMESPACE_SCOPED.contains(&command.as_str())
                         || matches!(
                             command.as_str(),
@@ -790,6 +756,19 @@ mod tests {
 
     fn tokens(raw: &[&str]) -> Vec<String> {
         raw.iter().map(|token| token.to_string()).collect()
+    }
+
+    #[test]
+    fn every_command_in_the_catalog_has_a_handler() {
+        for entry in catalog::all() {
+            let answered_in_run = matches!(entry.name.as_str(), "help" | "list");
+            assert_ne!(
+                handler(&entry.name).is_some(),
+                answered_in_run,
+                "{}",
+                entry.name
+            );
+        }
     }
 
     #[test]

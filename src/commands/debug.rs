@@ -32,7 +32,7 @@ pub fn debug(context: &Context, input: &Input) -> Result<i32, CliError> {
     }
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let run_id = input.opt("run-id").flatten().filter(|id| !id.is_empty());
-    context.preflight(false)?;
+    context.preflight()?;
     let result = match run_id {
         Some(run_id) => context.workflow_get(
             &["workflows", workflow_id, "runs", run_id, "debug"],
@@ -663,7 +663,7 @@ pub fn watch(context: &Context, input: &Input) -> Result<i32, CliError> {
             ))
         }
     };
-    context.preflight(false)?;
+    context.preflight()?;
     let fetch = || match run_id {
         Some(run_id) => context.workflow_get(
             &["workflows", workflow_id, "runs", run_id],

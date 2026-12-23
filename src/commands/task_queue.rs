@@ -14,7 +14,7 @@ use durable_workflow::RawRequest;
 use serde_json::{json, Value};
 
 pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let result = with_namespace(
         context.resource_request(RawRequest::get(["task-queues"]))?,
         &context.connection.namespace,
@@ -153,7 +153,7 @@ fn admission_status(queue: &Value, kind: &str) -> String {
 }
 
 pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let task_queue = input.arg("task-queue").unwrap_or_default();
     let result = with_namespace(
         context.resource_request(RawRequest::get(["task-queues", task_queue]))?,
@@ -490,7 +490,7 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
 }
 
 pub fn build_ids(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let task_queue = input.arg("task-queue").unwrap_or_default();
     let result = with_namespace(
         context.resource_request(RawRequest::get(["task-queues", task_queue, "build-ids"]))?,
@@ -668,7 +668,7 @@ fn build_id_change(
         Ok(build_id) => build_id,
         Err(message) => return Ok(crate::command_usage_error(&input.command, message)),
     };
-    context.preflight(false)?;
+    context.preflight()?;
     let result = with_namespace(
         context.resource_request(
             RawRequest::post(["task-queues", task_queue, "build-ids", action])
@@ -720,15 +720,6 @@ fn target_build_id(input: &Input) -> Result<Option<&str>, &'static str> {
     }
 }
 
-/// Cluster info capability for the activity dispatch pause routes. Native
-/// Server advertises it (Server #577); published PHP Server 2.x has no such
-/// routes.
-const ACTIVITY_DISPATCH_PAUSE: &str = "task_queue_activity_dispatch_pause";
-
-const ACTIVITY_DISPATCH_UNSUPPORTED: &str = "Pausing activity dispatch on a task queue needs a native Durable Workflow Server 3.8.0 or later; published PHP Server 2.x has no such route.";
-
-const ACTIVITY_DISPATCH_NEXT_STEP: &str = "Connect to a Server that advertises this capability. To stop one build's workers from claiming tasks instead, use dw task-queue:drain.";
-
 /// `task-queue:activity-dispatch`: one read of the queue's pause state.
 pub fn activity_dispatch(context: &Context, input: &Input) -> Result<i32, CliError> {
     activity_dispatch_request(context, input, None)
@@ -756,15 +747,7 @@ fn activity_dispatch_request(
         Some("pause") => input.opt_str("reason"),
         _ => None,
     };
-    let info = context.preflight(false)?;
-    crate::compat::require_capability(
-        &info,
-        crate::build_info::version(),
-        ACTIVITY_DISPATCH_PAUSE,
-        ACTIVITY_DISPATCH_UNSUPPORTED,
-        ACTIVITY_DISPATCH_NEXT_STEP,
-    )
-    .map_err(CliError::Compatibility)?;
+    context.preflight()?;
     let request = match action {
         None => RawRequest::get(["task-queues", task_queue, "activity-dispatch"]),
         Some(action) => {
@@ -906,20 +889,10 @@ fn principal_label(principal: &Value) -> Option<String> {
     }
 }
 
-/// The queue's `activity_dispatch` object when the Server reports one
-/// (native Server with the pause capability); `None` leaves 2.x output
-/// unchanged.
+/// The queue's `activity_dispatch` object when the Server reports one.
 fn reported_dispatch(queue: &Value) -> Option<&Value> {
     php::get(queue, "activity_dispatch").filter(|value| value.is_object())
 }
-
-/// Cluster info capability for the guarded build and queue retirement
-/// routes (Server #519, native Server 3.14.0).
-const WORKER_BUILD_RETIREMENT: &str = "worker_build_retirement";
-
-const RETIREMENT_UNSUPPORTED: &str = "Guarded worker build and task queue retirement needs a native Durable Workflow Server 3.14.0 or later; published PHP Server 2.x has no such route.";
-
-const RETIREMENT_NEXT_STEP: &str = "Connect to a Server that advertises this capability. Without it, inspect the build with dw task-queue:build-ids and stop its workers only after its pinned runs close; dw task-queue:drain stops a build's polls immediately, whether or not work is still pinned to it.";
 
 /// `task-queue:retirement`: one read of the live dependencies that block
 /// retiring one build (`--build-id`, `--unversioned`) or the whole queue.
@@ -966,15 +939,7 @@ fn retirement_request(context: &Context, input: &Input, retire: bool) -> Result<
     } else {
         None
     };
-    let info = context.preflight(false)?;
-    crate::compat::require_capability(
-        &info,
-        crate::build_info::version(),
-        WORKER_BUILD_RETIREMENT,
-        RETIREMENT_UNSUPPORTED,
-        RETIREMENT_NEXT_STEP,
-    )
-    .map_err(CliError::Compatibility)?;
+    context.preflight()?;
     let action = if retire { "retire" } else { "retirement" };
     let namespace = context.connection.namespace.as_str();
     let segments: Vec<String> = match target {

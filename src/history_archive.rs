@@ -100,8 +100,10 @@ impl Reference {
         })
     }
 }
+
 /// A runtime reference stored as text, as native stores it in a column.
 const NATIVE_STORED_PREFIX: &str = "dw-native-external-payload-v1:";
+
 /// A published PHP stored reference: a provider object, not fetchable
 /// through the runtime transport.
 const PHP_STORED_PREFIX: &str = "dw-external-payload:v1:";

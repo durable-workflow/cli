@@ -3,8 +3,8 @@
 
 use crate::compat::RequestContract;
 use crate::php::{
-    entries, is_array, is_list, non_empty_array, number_format, optional_bool, or, string_key_list,
-    string_list, string_value, ucfirst, Key,
+    entries, is_array, is_list, non_empty_array, number_format, optional_bool, or, string_list,
+    string_value, ucfirst, Key,
 };
 use serde_json::Value;
 
@@ -40,11 +40,8 @@ pub fn render(info: &Value, request_contract: Option<&RequestContract>) -> Strin
             render_capability(&mut out, &key_text(&key), value, 2);
         }
     }
-    render_worker_fleet(&mut out, get(info, "worker_fleet"));
     render_limits(&mut out, get(info, "limits"));
     render_client_compatibility(&mut out, get(info, "client_compatibility"));
-    render_topology(&mut out, get(info, "topology"));
-    render_coordination_health(&mut out, get(info, "coordination_health"));
     render_control_plane(&mut out, get(info, "control_plane"), request_contract);
     render_worker_protocol(&mut out, get(info, "worker_protocol"));
     out.join("\n")
@@ -95,35 +92,6 @@ fn render_capability(out: &mut Lines, name: &str, value: &Value, indent: usize) 
             "{pad}{name}: <info>{}</info>",
             crate::php::to_string(Some(other))
         )),
-    }
-}
-
-fn render_worker_fleet(out: &mut Lines, fleet: Option<&Value>) {
-    let Some(fleet) = fleet.filter(|fleet| non_empty_array(fleet)) else {
-        return;
-    };
-    out.push(String::new());
-    out.push("Worker Fleet:".into());
-    out.push(format!(
-        "  Namespace: {}",
-        or(get(fleet, "namespace"), "unknown")
-    ));
-    out.push(format!(
-        "  Active Workers: {}",
-        or(get(fleet, "active_workers"), "0")
-    ));
-    out.push(format!(
-        "  Active Scopes: {}",
-        or(get(fleet, "active_worker_scopes"), "0")
-    ));
-    for (key, label) in [("build_ids", "Build IDs"), ("queues", "Queues")] {
-        if let Some(items) = get(fleet, key).filter(|items| non_empty_array(items)) {
-            let joined: Vec<String> = entries(items)
-                .into_iter()
-                .map(|(_, item)| crate::php::to_string(Some(item)))
-                .collect();
-            out.push(format!("  {label}: {}", joined.join(", ")));
-        }
     }
 }
 
@@ -248,232 +216,6 @@ fn push_value(out: &mut Lines, label: &str, value: Option<String>) {
     }
 }
 
-fn push_block(out: &mut Lines, heading: &str, lines: Vec<String>) {
-    if !lines.is_empty() {
-        out.push(format!("  {heading}:"));
-        out.extend(lines);
-    }
-}
-
-fn render_topology(out: &mut Lines, topology: Option<&Value>) {
-    let Some(topology) = topology.filter(|value| non_empty_array(value)) else {
-        return;
-    };
-    out.push(String::new());
-    out.push("Topology:".into());
-    out.push(format!(
-        "  Manifest: {} v{}",
-        text_or_unknown(get(topology, "schema")),
-        text_or_unknown(get(topology, "version"))
-    ));
-    push_list(
-        out,
-        "Supported Shapes",
-        &string_list(get(topology, "supported_shapes")),
-    );
-    push_value(
-        out,
-        "Current Shape",
-        string_value(get(topology, "current_shape")),
-    );
-    push_value(
-        out,
-        "Current Process Class",
-        string_value(get(topology, "current_process_class")),
-    );
-    let roles = string_list(get(topology, "current_roles"));
-    push_list(out, "Current Roles", &roles);
-    push_value(
-        out,
-        "Execution Mode",
-        string_value(get(topology, "execution_mode")),
-    );
-    if let Some(matching) = get(topology, "matching_role").filter(|value| is_array(value)) {
-        render_matching_role(out, matching);
-    }
-    push_block(
-        out,
-        "Current Role Traits",
-        role_trait_lines(array_field(topology, "role_catalog"), &roles),
-    );
-    push_block(
-        out,
-        "Current Write Boundaries",
-        write_boundary_lines(array_field(topology, "authority_boundaries"), &roles),
-    );
-    push_block(
-        out,
-        "Scaling Boundaries",
-        scaling_lines(array_field(topology, "scaling_boundaries")),
-    );
-    push_block(
-        out,
-        "Failure Domains",
-        failure_lines(array_field(topology, "failure_domains")),
-    );
-}
-
-fn render_matching_role(out: &mut Lines, matching: &Value) {
-    out.push(format!(
-        "  Matching Role: {} (queue_wake_enabled={}, wake_owner={}, task_dispatch_mode={})",
-        text_or_unknown(get(matching, "shape")),
-        optional_bool(get(matching, "queue_wake_enabled")),
-        text_or_unknown(get(matching, "wake_owner")),
-        text_or_unknown(get(matching, "task_dispatch_mode")),
-    ));
-    push_list(
-        out,
-        "Matching Partitions",
-        &string_list(get(matching, "partition_primitives")),
-    );
-    push_value(
-        out,
-        "Matching Backpressure",
-        string_value(get(matching, "backpressure_model")),
-    );
-}
-
-/// The definition a PHP array holds under `$array[$role]`.
-fn role_entry<'a>(map: Option<&'a Value>, role: &str) -> Option<&'a Value> {
-    map?.get(role).filter(|value| is_array(value))
-}
-
-fn role_trait_lines(catalog: Option<&Value>, roles: &[String]) -> Vec<String> {
-    roles
-        .iter()
-        .filter_map(|role| {
-            let definition = role_entry(catalog, role)?;
-            Some(format!(
-                "    {role}: plane={}, external_http={}, runs_user_code={}, interface={}",
-                text_or_unknown(get(definition, "plane")),
-                optional_bool(get(definition, "accepts_external_http")),
-                optional_bool(get(definition, "runs_user_code")),
-                text_or_unknown(get(definition, "steady_state_interface")),
-            ))
-        })
-        .collect()
-}
-
-fn write_boundary_lines(boundaries: Option<&Value>, roles: &[String]) -> Vec<String> {
-    roles
-        .iter()
-        .filter_map(|role| {
-            let writes = string_list(get(role_entry(boundaries, role)?, "writes"));
-            (!writes.is_empty()).then(|| format!("    {role}: {}", writes.join(", ")))
-        })
-        .collect()
-}
-
-fn scaling_lines(boundaries: Option<&Value>) -> Vec<String> {
-    boundaries
-        .map(|boundaries| {
-            entries(boundaries)
-                .into_iter()
-                .filter_map(|(key, boundary)| match key {
-                    Key::Str(role) => {
-                        string_value(Some(boundary)).map(|value| format!("    {role}: {value}"))
-                    }
-                    Key::Int(_) => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn failure_lines(domains: Option<&Value>) -> Vec<String> {
-    domains
-        .map(|domains| {
-            entries(domains)
-                .into_iter()
-                .filter_map(|(key, definition)| {
-                    let Key::Str(failure) = key else {
-                        return None;
-                    };
-                    if !is_array(definition) {
-                        return None;
-                    }
-                    let mut parts = Vec::new();
-                    if let Some(signal) = string_value(get(definition, "operator_signal")) {
-                        parts.push(format!("signal={signal}"));
-                    }
-                    if let Some(effect) = string_value(get(definition, "effect")) {
-                        parts.push(format!("effect={effect}"));
-                    }
-                    (!parts.is_empty()).then(|| format!("    {failure}: {}", parts.join(", ")))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn render_coordination_health(out: &mut Lines, health: Option<&Value>) {
-    let Some(health) = health.filter(|value| non_empty_array(value)) else {
-        return;
-    };
-    out.push(String::new());
-    out.push("Coordination Health:".into());
-    out.push(format!(
-        "  Manifest: {} v{}",
-        text_or_unknown(get(health, "schema")),
-        text_or_unknown(get(health, "version"))
-    ));
-    push_value(
-        out,
-        "Namespace Scope",
-        string_value(get(health, "namespace_scope")),
-    );
-    out.push(format!(
-        "  Status: {} (http {})",
-        text_or_unknown(get(health, "status")),
-        text_or_unknown(get(health, "http_status"))
-    ));
-    push_value(
-        out,
-        "Generated At",
-        string_value(get(health, "generated_at")),
-    );
-    push_value(out, "Categories", scalar_map(get(health, "categories")));
-    for (key, label) in [
-        ("warning_checks", "Warning Checks"),
-        ("error_checks", "Error Checks"),
-    ] {
-        let checks = string_list(get(health, key));
-        out.push(format!(
-            "  {label}: {}",
-            if checks.is_empty() {
-                "none".into()
-            } else {
-                checks.join(", ")
-            }
-        ));
-    }
-    let checks: Vec<String> = array_field(health, "checks")
-        .map(|checks| {
-            entries(checks)
-                .into_iter()
-                .filter(|(_, check)| is_array(check))
-                .map(|(_, check)| check_line(check))
-                .collect()
-        })
-        .unwrap_or_default();
-    push_block(out, "Checks", checks);
-}
-
-fn check_line(check: &Value) -> String {
-    let mut parts = vec![format!("status={}", text_or_unknown(get(check, "status")))];
-    if let Some(category) = string_value(get(check, "category")) {
-        parts.push(format!("category={category}"));
-    }
-    if let Some(message) = string_value(get(check, "message")) {
-        parts.push(format!("message={message}"));
-    }
-    format!(
-        "    {}: {}",
-        text_or_unknown(get(check, "name")),
-        parts.join(", ")
-    )
-}
-
 fn render_control_plane(
     out: &mut Lines,
     control_plane: Option<&Value>,
@@ -488,29 +230,6 @@ fn render_control_plane(
         "  Version: {}",
         or(get(control_plane, "version"), "unknown")
     ));
-    out.push(format!(
-        "  Header: {}",
-        or(get(control_plane, "header"), "unknown")
-    ));
-    if let Some(response) = get(control_plane, "response_contract").filter(|value| is_array(value))
-    {
-        out.push(format!(
-            "  Response Contract: {} v{}",
-            or(get(response, "schema"), "unknown"),
-            or(get(response, "version"), "unknown")
-        ));
-        if let Some(nested) = get(response, "contract").filter(|value| is_array(value)) {
-            out.push(format!(
-                "  Nested Contract: {} v{}",
-                or(get(nested, "schema"), "unknown"),
-                or(get(nested, "version"), "unknown")
-            ));
-            out.push(format!(
-                "  Legacy Field Policy: {}",
-                or(get(nested, "legacy_field_policy"), "unknown")
-            ));
-        }
-    }
     match request_contract {
         Some(contract) => render_request_contract(out, contract),
         None if control_plane.get("request_contract").is_some() => {
@@ -537,7 +256,6 @@ fn render_request_contract(out: &mut Lines, contract: &RequestContract) {
         if let Some(fields) = get(definition, "fields").filter(|value| is_array(value)) {
             render_operation_fields(out, operation, fields);
         }
-        render_removed_fields(out, operation, get(definition, "removed_fields"));
     }
 }
 
@@ -585,33 +303,6 @@ fn render_operation_fields(out: &mut Lines, operation: &str, fields: &Value) {
     }
 }
 
-fn render_removed_fields(out: &mut Lines, operation: &str, removed: Option<&Value>) {
-    let Some(removed) = removed.filter(|value| non_empty_array(value)) else {
-        return;
-    };
-    let fields: Vec<String> = entries(removed)
-        .into_iter()
-        .filter_map(|(key, guidance)| {
-            let Key::Str(field) = key else {
-                return None;
-            };
-            if field.trim().is_empty() {
-                return None;
-            }
-            Some(match guidance {
-                Value::String(text) if !text.trim().is_empty() => format!("{field} ({text})"),
-                _ => field.to_string(),
-            })
-        })
-        .collect();
-    if !fields.is_empty() {
-        out.push(format!(
-            "  Removed {operation} fields: {}",
-            fields.join(", ")
-        ));
-    }
-}
-
 fn render_worker_protocol(out: &mut Lines, protocol: Option<&Value>) {
     let Some(protocol) = protocol.filter(|value| non_empty_array(value)) else {
         return;
@@ -625,29 +316,6 @@ fn render_worker_protocol(out: &mut Lines, protocol: Option<&Value>) {
     if let Some(capabilities) = get(protocol, "server_capabilities").filter(|value| is_array(value))
     {
         render_server_capabilities(out, capabilities);
-    }
-    if let Some(contract) = array_field(protocol, "external_execution_surface_contract") {
-        render_surface_contract(out, contract);
-    }
-    if let Some(contract) = array_field(protocol, "external_executor_config_contract") {
-        render_executor_config_contract(out, contract);
-    }
-    if let Some(contract) = array_field(protocol, "invocable_carrier_contract") {
-        render_invocable_contract(out, contract);
-    }
-    for (key, label) in [
-        (
-            "external_task_input_contract",
-            "External Task Input Contract",
-        ),
-        (
-            "external_task_result_contract",
-            "External Task Result Contract",
-        ),
-    ] {
-        if let Some(contract) = array_field(protocol, key) {
-            render_external_task_contract(out, label, contract);
-        }
     }
 }
 
@@ -663,10 +331,6 @@ const CAPABILITY_FLAGS: &[(&str, &str)] = &[
 ];
 
 fn render_server_capabilities(out: &mut Lines, caps: &Value) {
-    out.push(format!(
-        "  Long Poll Timeout: {}",
-        text_or_unknown(get(caps, "long_poll_timeout"))
-    ));
     push_list(
         out,
         "Workflow Task Commands",
@@ -683,14 +347,6 @@ fn render_server_capabilities(out: &mut Lines, caps: &Value) {
             out.push(format!("  {label}: {}", optional_bool(Some(value))));
         }
     }
-    for (field, label) in [
-        ("history_page_size_default", "History Page Size (default)"),
-        ("history_page_size_max", "History Page Size (max)"),
-    ] {
-        if caps.get(field).is_some() {
-            out.push(format!("  {label}: {}", text_or_unknown(get(caps, field))));
-        }
-    }
     if caps.get("response_compression").is_some() {
         let compression = string_list(get(caps, "response_compression"));
         out.push(format!(
@@ -702,66 +358,12 @@ fn render_server_capabilities(out: &mut Lines, caps: &Value) {
             }
         ));
     }
-    render_history_compression(out, get(caps, "history_compression"));
     render_local_activities(out, get(caps, "local_activities"));
     render_worker_sessions(
         out,
         get(caps, "worker_sessions"),
         string_list(get(caps, "worker_session_verbs")),
     );
-    render_protocol_capabilities(out, caps);
-}
-
-fn render_protocol_capabilities(out: &mut Lines, caps: &Value) {
-    if let Some(surface) = array_field(caps, "external_execution_surface") {
-        let name = string_value(get(surface, "name")).map(|name| format!("name={name}"));
-        out.push(manifest_line("External Execution Surface", surface, name));
-    }
-    if let Some(config) = array_field(caps, "external_executor_config") {
-        let suffix = string_value(get(config, "config_schema")).map(|schema| {
-            format!(
-                "config={schema} v{}",
-                text_or_unknown(get(config, "config_schema_version"))
-            )
-        });
-        out.push(manifest_line("External Executor Config", config, suffix));
-    }
-    for (key, label) in [
-        ("external_task_input", "External Task Input"),
-        ("external_task_result", "External Task Result"),
-    ] {
-        if let Some(capability) = array_field(caps, key) {
-            out.push(manifest_line(label, capability, None));
-        }
-    }
-    if let Some(invocable) = array_field(caps, "invocable_carrier") {
-        out.push(format!(
-            "  Invocable Carrier: {} v{} ({})",
-            text_or_unknown(get(invocable, "schema")),
-            text_or_unknown(get(invocable, "version")),
-            text_or_unknown(get(invocable, "carrier_type")),
-        ));
-    }
-}
-
-fn render_history_compression(out: &mut Lines, compression: Option<&Value>) {
-    let Some(compression) = compression.filter(|value| is_array(value)) else {
-        return;
-    };
-    let encodings = string_list(get(compression, "supported_encodings"));
-    out.push(format!(
-        "  History Compression: {}",
-        if encodings.is_empty() {
-            "disabled".into()
-        } else {
-            encodings.join(", ")
-        }
-    ));
-    if let Some(threshold) = string_value(get(compression, "compression_threshold")) {
-        out.push(format!(
-            "  History Compression Threshold: {threshold} events"
-        ));
-    }
 }
 
 fn render_local_activities(out: &mut Lines, local: Option<&Value>) {
@@ -838,117 +440,6 @@ fn render_worker_sessions(out: &mut Lines, sessions: Option<&Value>, mut verbs: 
     );
 }
 
-fn render_surface_contract(out: &mut Lines, contract: &Value) {
-    out.push(manifest_line(
-        "External Execution Surface Contract",
-        contract,
-        None,
-    ));
-    let boundary = array_field(contract, "product_boundary");
-    push_value(
-        out,
-        "External Execution Surface Boundary",
-        boundary.and_then(|boundary| string_value(get(boundary, "name"))),
-    );
-    push_list(
-        out,
-        "External Execution Surface Entries",
-        &string_key_list(get(contract, "contract_seams")),
-    );
-}
-
-fn render_executor_config_contract(out: &mut Lines, contract: &Value) {
-    out.push(manifest_line(
-        "External Executor Config Contract",
-        contract,
-        None,
-    ));
-    if let Some(schema) =
-        array_field(contract, "config_schema").filter(|value| non_empty_array(value))
-    {
-        out.push(format!(
-            "  External Executor Config Schema: {} v{}",
-            text_or_unknown(get(schema, "schema")),
-            text_or_unknown(get(schema, "version"))
-        ));
-    }
-    push_value(
-        out,
-        "External Executor Config Surface",
-        string_value(get(contract, "steady_state_surface")),
-    );
-    let runtime = field_summary(
-        array_field(contract, "runtime"),
-        &["configured", "status", "overlay"],
-    );
-    push_list(out, "External Executor Config Runtime", &runtime);
-}
-
-fn render_invocable_contract(out: &mut Lines, contract: &Value) {
-    out.push(manifest_line("Invocable Carrier Contract", contract, None));
-    out.push(format!(
-        "  Invocable Carrier Type: {}",
-        text_or_unknown(get(contract, "carrier_type"))
-    ));
-    let kinds = get(contract, "scope")
-        .filter(|scope| is_array(scope))
-        .and_then(|scope| get(scope, "task_kinds"))
-        .filter(|kinds| is_array(kinds));
-    push_list(out, "Invocable Task Kinds", &string_list(kinds));
-    for (key, label) in [
-        ("request", "Invocable Request Content-Type"),
-        ("response", "Invocable Response Content-Type"),
-    ] {
-        if let Some(part) = array_field(contract, key) {
-            out.push(format!(
-                "  {label}: {}",
-                text_or_unknown(get(part, "content_type"))
-            ));
-        }
-    }
-}
-
-fn render_external_task_contract(out: &mut Lines, label: &str, contract: &Value) {
-    out.push(manifest_line(label, contract, None));
-    push_value(
-        out,
-        &format!("{label} Unknown Field Policy"),
-        string_value(get(contract, "unknown_field_policy")),
-    );
-    let scopes: Vec<String> = array_field(contract, "scope")
-        .map(|scope| {
-            entries(scope)
-                .into_iter()
-                .filter_map(|(key, definition)| {
-                    let Key::Str(name) = key else {
-                        return None;
-                    };
-                    let kinds =
-                        string_list(get(definition, "task_kinds").filter(|_| is_array(definition)));
-                    (!kinds.is_empty()).then(|| format!("{name}={}", kinds.join("|")))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    push_list(out, &format!("{label} Scope"), &scopes);
-    for (key, suffix) in [
-        ("envelopes", "Envelopes"),
-        ("fixtures", "Fixtures"),
-        ("payload_support", "Payload Support"),
-    ] {
-        push_list(
-            out,
-            &format!("{label} {suffix}"),
-            &string_key_list(get(contract, key)),
-        );
-    }
-    push_value(
-        out,
-        &format!("{label} Stderr Policy"),
-        string_value(get(contract, "stderr_policy")),
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,11 +468,11 @@ mod tests {
         let info = json!({"control_plane": {"version": "2", "request_contract": {
             "schema": "durable-workflow.v2.control-plane-request.contract",
             "version": 1,
-            "operations": {"list": {"fields": {"status": {"canonical_values": ["running", "completed"], "rejected_aliases": {"open": "running"}}}, "removed_fields": {"wait_policy": "use wait_for"}}},
+            "operations": {"list": {"fields": {"status": {"canonical_values": ["running", "completed"], "rejected_aliases": {"open": "running"}}}}},
         }}});
         let contract = RequestContract::from_cluster_info(&info).expect("valid contract");
         let text = render(&info, Some(&contract));
-        assert!(text.contains("  Request Contract: durable-workflow.v2.control-plane-request.contract v1\n  List status: running, completed\n  List rejected status aliases: open -> running\n  Removed list fields: wait_policy (use wait_for)"));
+        assert!(text.contains("  Request Contract: durable-workflow.v2.control-plane-request.contract v1\n  List status: running, completed\n  List rejected status aliases: open -> running"));
         let text = render(
             &json!({"control_plane": {"version": "2", "request_contract": {}}}),
             None,

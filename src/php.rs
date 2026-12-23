@@ -542,21 +542,6 @@ pub fn string_list(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The 2.x `stringKeyList()`: string keys that are not blank.
-pub fn string_key_list(value: Option<&Value>) -> Vec<String> {
-    value
-        .map(|value| {
-            entries(value)
-                .into_iter()
-                .filter_map(|(key, _)| match key {
-                    Key::Str(name) if !trim(name).is_empty() => Some(name.to_string()),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The 2.x `formatOptionalBool()`.
 pub fn optional_bool(value: Option<&Value>) -> &'static str {
     match value {
@@ -615,10 +600,6 @@ mod render_helper_tests {
     fn integer_like_object_keys_become_integers() {
         assert!(is_list(&json!({"0": "a", "1": "b"})));
         assert!(!is_list(&json!({"1": "a"})));
-        assert_eq!(
-            string_key_list(Some(&json!({"7": 1, "name": 2, " ": 3, "07": 4}))),
-            vec!["name", "07"]
-        );
     }
 
     #[test]

@@ -34,8 +34,7 @@ dw list
 ```
 
 See the [distribution guide](docs/distribution.md) for Homebrew, a specific
-version, direct downloads and attestation checks. If you still run `dw.phar`,
-follow the [2.5.0 notes](docs/release-notes/2.5.0.md) to switch.
+version, direct downloads and attestation checks.
 
 ## Start a local Server
 
@@ -209,9 +208,6 @@ cargo test
 ```
 
 The [development guide](docs/development.md) covers the layout and the tests.
-
-For security fixes to the earlier 2.3.x line, see
-[Maintaining 2.3.x](docs/maintaining-2.3.md).
 
 ## License
 

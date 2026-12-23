@@ -80,7 +80,7 @@ if [ "$VERIFY_ATTESTATIONS" = "1" ]; then
     # Only the repository's release workflows, run from main or a release
     # tag on GitHub-hosted runners, can have signed a release asset.
     repo_pattern=$(printf '%s' "$REPO" | sed 's/[.]/\\./g')
-    signer="^https://github\\.com/${repo_pattern}/\\.github/workflows/(release|release-rust)\\.yml@refs/(heads/main|tags/v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)\$"
+    signer="^https://github\\.com/${repo_pattern}/\\.github/workflows/release-rust\\.yml@refs/(heads/main|tags/v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)\$"
     awk '{print $2}' "$RELEASE_DIR/SHA256SUMS" | sed 's/^\*//' | while IFS= read -r asset; do
         [ -n "$asset" ] || continue
         [ "$asset" = "SHA256SUMS" ] && continue

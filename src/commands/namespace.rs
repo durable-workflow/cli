@@ -7,7 +7,7 @@ use crate::{formatter, output, php};
 use serde_json::{json, Value};
 
 pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let mut result = context.namespace_list()?;
     if let Some(items) = result
         .get_mut("namespaces")
@@ -76,7 +76,7 @@ pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let result = with_resource_context(context.namespace_describe(name)?, name);
     if context.mode.machine_readable() {
@@ -100,7 +100,7 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let body = json!({
         "name": name,
@@ -111,7 +111,7 @@ pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let mut fields = serde_json::Map::new();
     if let Some(description) = input.opt("description").flatten() {
@@ -138,7 +138,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn delete(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     resource_result(context, input, context.namespace_delete(name)?, "deleted")
 }

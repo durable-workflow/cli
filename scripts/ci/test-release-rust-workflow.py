@@ -9,7 +9,6 @@
   built or run, and it is read-only.
 - release-rust-dry-run.yml runs that build for pull requests with no secrets,
   environment or write permission.
-- Versions before 2.5.0 are refused; the 2.3.x branch releases them.
 """
 
 from pathlib import Path
@@ -23,7 +22,6 @@ import tempfile
 import unittest
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[2]
 RUST = ROOT / ".github/workflows/release-rust.yml"
@@ -42,18 +40,18 @@ CLEARED_VALIDATOR_SHA256 = "ce06e15b0e2592c8deb55ae4f410e020afb89a6d675d140b0c5b
 INSTALLERS = [ROOT / "scripts/install.sh", ROOT / "scripts/install.ps1", ROOT / "scripts/verify-release.sh"]
 # The exact signer identity, anchored at both ends, for durable-workflow/cli.
 SIGNER_REGEX = (
-    r"^https://github\.com/durable-workflow/cli/\.github/workflows/(release|release-rust)\.yml"
+    r"^https://github\.com/durable-workflow/cli/\.github/workflows/release-rust\.yml"
     r"@refs/(heads/main|tags/v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?)$"
 )
 _SHELL_SIGNER = (
-    'signer="^https://github\\\\.com/${repo_pattern}/\\\\.github/workflows/(release|release-rust)\\\\.yml'
+    'signer="^https://github\\\\.com/${repo_pattern}/\\\\.github/workflows/release-rust\\\\.yml'
     '@refs/(heads/main|tags/v?[0-9]+\\\\.[0-9]+\\\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)\\$"'
 )
 SIGNER_PATTERNS = {
     "install.sh": _SHELL_SIGNER,
     "verify-release.sh": _SHELL_SIGNER,
     "install.ps1": (
-        '$signer = "^https://github\\.com/$repoPattern/\\.github/workflows/(release|release-rust)\\.yml'
+        '$signer = "^https://github\\.com/$repoPattern/\\.github/workflows/release-rust\\.yml'
         '@refs/(heads/main|tags/v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?)$"'
     ),
 }
@@ -67,7 +65,6 @@ ALLOWED_ACTIONS = {
         "bundle": {"actions/download-artifact", "actions/upload-artifact"},
         "publish": {"actions/checkout", "actions/download-artifact", "actions/attest-build-provenance"},
         "verify-release": {"actions/checkout"},
-        "upgrade-from-2x": set(),
     },
     "build": {
         "build": {
@@ -108,26 +105,15 @@ JOB_PERMISSIONS = {
     "verify-release": {"attestations": "read", "contents": "read"},
 }
 TAGGED_TREE_JOBS = {"build", "verify", "assemble"}
-RELEASE_ONLY_JOBS = {"preflight", "build", "bundle", "publish", "verify-release", "upgrade-from-2x"}
-
+RELEASE_ONLY_JOBS = {"preflight", "build", "bundle", "publish", "verify-release"}
 
 ASSET_MUTATION = re.compile(r"gh release (upload|edit)|releases/(.*/)?assets|uploads\.github\.com")
-
 
 def json_text(value):
     return yaml.safe_dump(value)
 
-
 def compact(expression):
     return " ".join(str(expression).split())
-
-
-def version_gate(version):
-    return subprocess.run(
-        ["node", str(VERSION_SCRIPT), "implementation", version],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip()
-
 
 class ReleaseRustWorkflowTest(unittest.TestCase):
     def setUp(self):
@@ -169,13 +155,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
                 self.assertEqual(expected, job["permissions"], name)
             if name != "publish":
                 self.assertNotIn("environment", job, name)
-
-    def test_legacy_php_container_is_bound_to_an_exact_official_image(self):
-        image = self.jobs["upgrade-from-2x"]["env"]["LEGACY_PHP_IMAGE"]
-        self.assertRegex(image, r"^php:[0-9]+\.[0-9]+\.[0-9]+-cli-bookworm@sha256:[0-9a-f]{64}$")
-        run = "\n".join(step.get("run", "") for step in self.steps("upgrade-from-2x"))
-        self.assertIn('"$LEGACY_PHP_IMAGE" php "$@"', run)
-        self.assertNotIn("sudo", run)
 
     def test_no_secrets_anywhere(self):
         for path in (RUST, BUILD, DRY_RUN):
@@ -292,7 +271,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         for name in ("preflight", "verify-release"):
             refs = [s["with"]["ref"] for s in self.steps(name) if s.get("uses", "").startswith("actions/checkout@")]
             self.assertEqual(["${{ github.sha }}"], refs, name)
-        self.assertFalse(any(s.get("uses", "").startswith("actions/checkout@") for s in self.steps("upgrade-from-2x")))
 
     # Hygiene.
 
@@ -356,15 +334,16 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         self.assertEqual(SIGNER_REGEX, evaluated)
         pattern = re.compile(evaluated)
         base = "https://github.com/durable-workflow/cli/.github/workflows/"
-        for accepted in ("release-rust.yml@refs/tags/2.5.0", "release.yml@refs/heads/main", "release.yml@refs/tags/v2.3.5",
+        for accepted in ("release-rust.yml@refs/tags/2.5.0", "release-rust.yml@refs/heads/main",
                          "release-rust.yml@refs/tags/2.5.0-rc.1"):
             self.assertIsNotNone(pattern.search(base + accepted), accepted)
-        for refused in ("build.yml@refs/heads/main", "release.yml@refs/heads/main-x", "release-rust.yml@refs/tags/2.5.0\nx",
-                        "release.yml@refs/heads/topic", "xrelease.yml@refs/heads/main"):
+        for refused in ("build.yml@refs/heads/main", "release.yml@refs/heads/main", "release-rust.yml@refs/heads/main-x",
+                        "release-rust.yml@refs/tags/2.5.0\nx", "release-rust.yml@refs/heads/topic",
+                        "xrelease-rust.yml@refs/heads/main"):
             self.assertIsNone(pattern.search(base + refused), refused)
-        for refused in ("https://github.com/evil/cli/.github/workflows/release.yml@refs/heads/main",
-                        "https://github.com.evil/durable-workflow/cli/.github/workflows/release.yml@refs/heads/main",
-                        "x" + base + "release.yml@refs/heads/main"):
+        for refused in ("https://github.com/evil/cli/.github/workflows/release-rust.yml@refs/heads/main",
+                        "https://github.com.evil/durable-workflow/cli/.github/workflows/release-rust.yml@refs/heads/main",
+                        "x" + base + "release-rust.yml@refs/heads/main"):
             self.assertIsNone(pattern.search(refused), refused)
 
     # Concurrency and the latest marker.
@@ -500,31 +479,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
         self.assertIn("MAKE_LATEST=false", create["run"])
         self.assertIn('echo "observed_latest=$current_latest"', self.steps("resolve")[1]["run"])
 
-    # Version gates.
-
-    def test_versions_before_2_5_0_are_refused(self):
-        # A 2.3.x tag on main must fail loudly: only the 2.3.x branch can
-        # build it, and no other workflow here would pick it up.
-        run = self.steps("resolve")[1]["run"]
-        for event, tag in (("push", "2.3.10"), ("push", "v2.4.0-rc.1"), ("workflow_dispatch", "2.3.10")):
-            with tempfile.TemporaryDirectory(prefix="cli-resolve-") as directory:
-                output = Path(directory) / "output"
-                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF_NAME=tag, DISPATCH_TAG=tag,
-                           DISPATCH_COMMIT="a" * 40, EVENT_SHA="b" * 40, CONTROL_REF="refs/heads/main",
-                           GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(output))
-                result = subprocess.run(["bash", "-c", run], cwd=ROOT, env=env, capture_output=True, text=True, timeout=10)
-                self.assertEqual(1, result.returncode, (event, tag))
-                self.assertIn("2.3.x branch", result.stdout)
-                self.assertFalse(output.exists(), (event, tag))
-
-    def test_gate_splits_at_2_5_0(self):
-        cases = {
-            "2.3.5": "php", "2.4.99": "php", "1.9.0": "php", "2.4.0-rc.1": "php",
-            "2.5.0-rc.1": "rust", "2.5.0": "rust", "2.10.0": "rust", "3.0.0": "rust",
-        }
-        for version, implementation in cases.items():
-            self.assertEqual(implementation, version_gate(version), version)
-
     # The handoff producer.
 
     def test_bundle_hands_off_one_file_by_digest(self):
@@ -556,7 +510,7 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
             [found] = [s["run"] for s in job_steps if s.get("name") == name]
             return found
 
-        rust = js("RUST_REQUIRED_ASSETS")
+        rust = js("REQUIRED_ASSETS")
         published = names(step(self.steps("publish"), "Extract only the allowlisted release files"))
         verified = names(step(self.steps("verify-release"), "Verify downloads, checksums and attestations"))
         assembled = names(step(self.build["jobs"]["assemble"]["steps"], "Require exactly the published asset set"))
@@ -646,8 +600,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
             self.assertTrue((ROOT / f"docs/release-notes/{crate}.md").is_file(), crate)
 
     def test_install_sh_selects_the_intel_macos_binary(self):
-        # cli#135: 2.5.0 publishes dw-macos-x86_64 and no PHAR, so an Intel
-        # Mac gets the binary; an explicit pre-2.5.0 tag is refused clearly.
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = Path(directory, "bin")
             bin_dir.mkdir()
@@ -670,12 +622,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
             for version in (None, "stable", "2.5.0", "2.10.0"):
                 result, calls = run(version)
                 self.assertIn("dw-macos-x86_64", calls, version)
-                self.assertNotIn("PHAR", result.stderr, version)
-            for version in ("2.3.6", "v2.4.0-rc.1"):
-                result, calls = run(version)
-                self.assertNotEqual(0, result.returncode, version)
-                self.assertIn("published from 2.5.0", result.stderr, version)
-                self.assertEqual("", calls, version)
 
     def test_every_installer_run_puts_its_install_directory_on_path(self):
         # install.sh exits 1 ("not ready") when the install directory is not
@@ -691,13 +637,6 @@ class ReleaseRustWorkflowTest(unittest.TestCase):
                     self.assertNotEqual(-1, exported, f"{name}: {step.get('name')} never puts ${variable} on PATH")
                     self.assertLess(exported, match.start(), f"{name}: {step.get('name')} exports PATH after installing")
         self.assertGreaterEqual(runs, 1)
-
-    def test_no_phar_is_published(self):
-        assemble = "\n".join(s.get("run", "") for s in self.build["jobs"]["assemble"]["steps"])
-        publish = "\n".join(s.get("run", "") for s in self.steps("publish"))
-        for script in (assemble, publish):
-            self.assertNotIn("dw.phar", script)
-
 
 if __name__ == "__main__":
     unittest.main()

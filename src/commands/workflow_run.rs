@@ -13,7 +13,7 @@ use std::time::Duration;
 const FOLLOW_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     // 2.x tests the option for PHP truthiness: "" and "0" mean the current run.
     let run_id = input
@@ -35,7 +35,7 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn show_run(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let run_id = input.arg("run-id").unwrap_or_default();
     show(context, input, "Workflow Run", "run", || {
@@ -279,7 +279,7 @@ fn timeout(value: Option<&Value>) -> Result<String, CliError> {
 }
 
 pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let current;
     let run_id = match input.arg("run-id") {
@@ -442,7 +442,7 @@ fn principal(value: Option<&Value>) -> String {
 }
 
 pub fn history_export(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let run_id = input.arg("run-id").unwrap_or_default();
     let result = with_namespace(

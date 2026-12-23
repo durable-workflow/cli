@@ -4,8 +4,7 @@
 use crate::cli::Input;
 use crate::error::CliError;
 use crate::php_json;
-use durable_workflow::PayloadEnvelope;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::Read;
 
 /// The deepest body nesting PHP's encoder sends.
@@ -23,14 +22,6 @@ pub struct Payload {
 }
 
 impl Payload {
-    /// JSON `null`, for options 2.x sends as given even when null.
-    pub fn null() -> Self {
-        Payload {
-            value: Value::Null,
-            unencodable: None,
-        }
-    }
-
     fn text(bytes: Vec<u8>) -> Self {
         match String::from_utf8(bytes) {
             Ok(text) => Payload {
@@ -256,130 +247,6 @@ pub fn project_operator_payloads(value: &mut Value) {
     }
 }
 
-/// A worker-protocol payload as the SDKs send it: a `{codec, blob}` envelope
-/// holding the fixed Avro Value schema. The Rust SDK encodes it, so the
-/// bytes match every SDK's. Native and published PHP Server refuse a plain
-/// JSON workflow result, activity argument or activity result.
-///
-/// A value that already is a payload is sent unchanged: an object naming a
-/// `codec`, such as an envelope copied from a leased task or an external
-/// payload reference, which the Server reads as an envelope whatever else it
-/// holds. A string that is a complete base64 Avro Value blob, the 2.x form of
-/// `--complete-result`, is sent as that blob's envelope. Any other JSON value
-/// is encoded.
-pub fn worker_payload(value: &Value, option: &str) -> Result<Value, CliError> {
-    match explicit_payload(value) {
-        Some(payload) => Ok(payload),
-        None => avro_envelope(value, option),
-    }
-}
-
-/// Like [`worker_payload`], for an argument list: as in the SDKs, `null`
-/// is no arguments and any other value that is not a list is the only one.
-pub fn worker_arguments(value: &Value, option: &str) -> Result<Value, CliError> {
-    if let Some(payload) = explicit_payload(value) {
-        return Ok(payload);
-    }
-    match value {
-        Value::Null => avro_envelope(&json!([]), option),
-        Value::Array(_) => avro_envelope(value, option),
-        other => avro_envelope(&Value::Array(vec![other.clone()]), option),
-    }
-}
-
-/// A value the caller already encoded, as the envelope to send.
-pub fn explicit_payload(value: &Value) -> Option<Value> {
-    match value {
-        Value::Object(fields) if fields.contains_key("codec") => Some(value.clone()),
-        Value::String(blob) if is_avro_blob(blob) => Some(json!({"codec": "avro", "blob": blob})),
-        _ => None,
-    }
-}
-
-/// Whether `blob` is one complete Avro Value in single-object framing, as
-/// the SDK decodes it.
-fn is_avro_blob(blob: &str) -> bool {
-    durable_workflow::decode_avro_value(&PayloadEnvelope {
-        codec: durable_workflow::DEFAULT_CODEC.to_owned(),
-        blob: blob.to_owned(),
-    })
-    .is_ok()
-}
-
-fn avro_envelope(value: &Value, option: &str) -> Result<Value, CliError> {
-    let envelope = PayloadEnvelope::avro(value).map_err(|error| {
-        CliError::Invalid(format!(
-            "{option} could not be encoded as an Avro payload: {error}"
-        ))
-    })?;
-    Ok(json!({"codec": envelope.codec, "blob": envelope.blob}))
-}
-
-/// The JSON value an Avro payload envelope holds, when the SDK can decode it.
-/// A protected or external payload has none.
-pub fn decoded_payload(envelope: &Value) -> Option<Value> {
-    let envelope: PayloadEnvelope = serde_json::from_value(envelope.clone()).ok()?;
-    durable_workflow::decode_payload::<Value>(&envelope).ok()
-}
-
-/// The workflow-task command fields that carry a payload: published PHP
-/// Server's `WorkflowCommandNormalizer::PAYLOAD_ENVELOPE_FIELDS`, which
-/// Native checks the same way. `true` marks an argument list.
-const COMMAND_PAYLOADS: &[(&str, &str, bool)] = &[
-    ("complete_workflow", "result", false),
-    ("complete_update", "result", false),
-    ("record_side_effect", "result", false),
-    ("schedule_activity", "arguments", true),
-    ("start_child_workflow", "arguments", true),
-    ("continue_as_new", "arguments", true),
-    ("signal_external_workflow", "arguments", true),
-    ("record_local_activity", "arguments", true),
-    ("record_local_activity", "result", false),
-    ("start_service_operation", "request_payload", false),
-    ("upsert_memo", "entries", false),
-];
-
-/// Commands whose payload the Server requires, filled in when absent: a
-/// workflow that completes without a result returns null, and an activity
-/// or child started without arguments gets none. `continue_as_new` without
-/// arguments keeps the run's own, so it is left alone.
-const REQUIRED_COMMAND_PAYLOADS: &[(&str, &str)] = &[
-    ("complete_workflow", "result"),
-    ("schedule_activity", "arguments"),
-    ("start_child_workflow", "arguments"),
-];
-
-/// Encodes the payload fields of one workflow-task command as
-/// [`worker_payload`] does. Anything that is not a command object, and every
-/// other field, is sent as given.
-pub fn encode_command_payloads(command: &mut Value, option: &str) -> Result<(), CliError> {
-    let Some(fields) = command.as_object_mut() else {
-        return Ok(());
-    };
-    let Some(kind) = fields
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return Ok(());
-    };
-    for (_, field, arguments) in COMMAND_PAYLOADS.iter().filter(|(name, ..)| *name == kind) {
-        let given = fields.get(*field).filter(|value| !value.is_null());
-        if given.is_none() && !REQUIRED_COMMAND_PAYLOADS.contains(&(kind.as_str(), *field)) {
-            continue;
-        }
-        let value = given.cloned().unwrap_or(Value::Null);
-        let label = format!("{option} {field}");
-        let encoded = if *arguments {
-            worker_arguments(&value, &label)?
-        } else {
-            worker_payload(&value, &label)?
-        };
-        fields.insert((*field).to_owned(), encoded);
-    }
-    Ok(())
-}
-
 /// The request body PHP sends, or the refusal its JSON encoder raises while
 /// sending it, reported as 2.x reports a request that never left: after the
 /// compatibility preflight, as a transport failure.
@@ -424,6 +291,7 @@ fn body_shape(body: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn decoded(text: &str) -> Option<String> {
         base64_decode(text.as_bytes()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

@@ -2,9 +2,7 @@
 
 This document describes how `dw` is distributed, how operators verify the
 artifacts they install, and which optional distribution-hardening surfaces
-are deliberately out of scope for the 2.x line. From 2.5.0, `dw` is a
-native Rust binary; earlier 2.x releases shipped a PHAR and static-PHP
-binaries.
+are deliberately out of scope for the 2.x line.
 
 It is the canonical reference for security-conscious users who need to
 answer "is this binary the one the project built?" and "what does this CLI
@@ -19,12 +17,7 @@ CLI talks to the configured server and nothing else.
 | One-line installer (`install.sh` / `install.ps1`) | Most users | SHA256 against the release `SHA256SUMS` manifest, optional GitHub artifact attestation when `gh` is installed and `DURABLE_WORKFLOW_INSTALL_VERIFY_ATTESTATIONS=1` is set. |
 | Exact-version installer (`VERSION=<tag>`) | CI, conformance, and reproducible automation | Same checksum and optional attestation path as the one-line installer, pinned to a named release tag. |
 | Direct download from the GitHub release | Operators bringing their own automation | `verify-release.sh` (bundled with each tagged release) plus `gh attestation verify` for end-to-end provenance. |
-| Homebrew formula (`dw.rb`) | macOS users on Homebrew (Apple Silicon and, from 2.5.0, Intel) | The release-bundled formula pins the exact release URL and SHA256; `brew install` verifies the checksum before linking. |
-
-2.5.0 and later publish no PHAR. The 2.3.x PHAR line receives security
-fixes only until **2027-02-28** and is unsupported after that date; move
-PHAR installs to the standalone binary as described in the
-[2.5.0 notes](release-notes/2.5.0.md).
+| Homebrew formula (`dw.rb`) | macOS users on Homebrew (Apple Silicon and Intel) | The release-bundled formula pins the exact release URL and SHA256; `brew install` verifies the checksum before linking. |
 
 The one-line installer is the recommended path on every supported platform.
 Both `install.sh` and `install.ps1` download the matching `SHA256SUMS` manifest,
@@ -70,8 +63,7 @@ The provenance boundary for the 2.x line is:
    supported release asset for the tag (Linux x86_64, Linux aarch64,
    macOS aarch64, macOS x86_64, Windows x86_64, their dependency
    inventories, the installer scripts, the `verify-release.sh` helper,
-   and the generated Homebrew formula; 2.x releases before 2.5.0 also
-   listed the PHAR).
+   and the generated Homebrew formula).
 3. **GitHub artifact attestations** — the release workflow signs every
    asset (including `SHA256SUMS`) with the GitHub Actions OIDC identity
    via `actions/attest-build-provenance`. Anyone can replay that signature
@@ -104,8 +96,7 @@ attestations are the primary provenance mechanism.**
 
 ### Why
 
-From 2.5.0 `dw` is a native Rust binary (earlier releases embedded a PHAR
-in a `static-php-cli` `phpmicro` SAPI). The maintainers do not currently
+The maintainers do not currently
 hold the signing identities required to produce binaries
 that pass Apple Notary Service review or carry an Authenticode signature
 trusted by SmartScreen. Acquiring those identities, holding the signing
@@ -277,14 +268,8 @@ $ dw upgrade --tag="$OLDER_RELEASE" --dry-run --output=json | jq -c '{status,cur
 {"status":"dry-run","current_version":"<newer-release>","target_version":"<older-release>","direction":"downgrade"}
 ```
 
-The command refuses to overwrite Composer-managed installs and
-Homebrew-managed binaries because the package manager owns those install
-paths. A 2.x PHAR install cannot upgrade itself to 2.5.0 or later, which
-ship no PHAR; follow the [2.5.0 notes](release-notes/2.5.0.md). Composer
-package metadata is not a supported public CLI distribution channel for
-the 2.x line; use the exact-version installer or direct release
-assets for public, source-free automation. Checksum verification remains
-mandatory for every download.
+The command refuses to overwrite a Homebrew-managed binary, because Homebrew
+owns that install path. Checksum verification is mandatory for every download.
 
 There is no background update poll. The CLI never upgrades itself
 without an explicit `dw upgrade` invocation.
@@ -294,11 +279,6 @@ without an explicit `dw upgrade` invocation.
 `release-rust.yml` builds the binaries from the tagged source with `cargo build
 --release --locked` and remapped path prefixes, and attests every asset. Each
 binary's `.dependencies.json` lists the exact Rust packages it links.
-
-`dw.phar` is published only by the 2.3.x line. Its build is bit-reproducible
-from the tagged source; see the
-[2.3.x distribution guide](https://github.com/durable-workflow/cli/blob/2.3.x/docs/distribution.md#reproducible-release-builds)
-to verify one.
 
 ## Homebrew install path
 
@@ -349,41 +329,3 @@ Before promoting `dw` into a production runbook:
   directory into your air-gapped environment.
 - Track the published `SOURCE_DATE_EPOCH` per release if you intend to
   rebuild from source for compliance attestation.
-
-## Change history
-
-- 2.5.0 — `dw` became a native Rust binary; releases publish no PHAR and add
-  `dw-macos-x86_64`. The 2.3.x PHAR line receives security fixes only until
-  2027-02-28.
-
-- 2.0.0-rc.35 — Made Unix installs qualify the active `dw` path and version,
-  including bounded remediation for path shadowing and stale shell caches.
-- 2.0.0-rc.34 — Prevented the supported channel from implicitly downgrading a
-  newer standalone binary; intentional downgrades require `--tag=<release>`.
-- 2.0.0-rc.14 — Preserved stable workflow-update identifiers across shared
-  control-plane response normalization.
-- 2.0.0-rc.13 — Preserved namespace-scoped managed runtime paths for discovery
-  and subsequent CLI requests, with role-specific runtime credential errors.
-- 2.0.0-rc.12 — Added explicit JSONL record-schema mappings and published the
-  complete JSON plus JSONL closure under a new retained manifest revision.
-- 2.0.0-rc.11 — Published the initial revision-bound JSON envelope schema
-  closure.
-- 2.0.0-rc.4 — Advanced the synchronized Durable Workflow source train for
-  the corrected managed Waterline release.
-- 2.0.0-rc.3 — Adopted the shared fixed typed Avro Value protocol and advanced
-  the synchronized Durable Workflow 2.0 release-candidate train.
-- 2.0.0-rc.1 — Advanced the synchronized Durable Workflow 2.0 product
-  train across every supported component.
-- 2.0.0-beta.10 — Reconciled the synchronized Durable Workflow 2.0 product
-  train across every supported component.
-- 2.0.0-beta.6 — Advanced the synchronized Durable Workflow 2.0 product
-  train for the reliable packaged Waterline service release.
-- 2.0.0-beta.5 — Advanced the synchronized Durable Workflow 2.0 product
-  train for the unified embedded and service operator release.
-- 2.0.0-beta.4 — Advanced the synchronized Durable Workflow 2.0 product
-  train with exact prerelease release validation.
-- 2.0.0-beta.3 — Joined the synchronized Durable Workflow 2.0 product
-  train and retained the established distribution and verification policy.
-- 0.1.x — Initial distribution policy. Signing/notarization out of scope,
-  telemetry permanently out of scope, reproducible-build contract
-  established for `dw.phar`.

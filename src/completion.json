@@ -1,12 +1,10 @@
 {
  "values": {
   "completion": {"arguments": {"shell": ["bash", "fish", "zsh"]}},
-  "help": {"options": {"format": ["txt", "xml", "json", "md", "rst"]}},
-  "list": {"options": {"format": ["txt", "xml", "json", "md", "rst"]}},
+  "help": {"options": {"format": ["txt", "json"]}},
+  "list": {"options": {"format": ["txt", "json"]}},
   "scaffold": {"options": {"lang": ["bash", "python"], "kind": ["activity", "workflow"]}, "arguments": {"what": ["worker", "client"]}},
   "upgrade": {"options": {"output": ["table", "json"]}},
-  "activity:complete": {"options": {"input-encoding": ["json", "raw", "base64"]}},
-  "activity:fail": {"options": {"failure-kind": ["application", "timeout", "cancellation", "malformed_output", "handler_crash", "decode_failure", "unsupported_payload"], "timeout-type": ["schedule_to_start", "start_to_close", "schedule_to_close", "heartbeat", "deadline_exceeded"]}},
   "activity:list": {"options": {"status": ["running", "completed", "failed"]}},
   "bridge:webhook": {"options": {"input-encoding": ["json", "raw", "base64"]}},
   "namespace:set-storage-driver": {"arguments": {"driver": ["local"]}},

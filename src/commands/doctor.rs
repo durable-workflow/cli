@@ -31,7 +31,7 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
     let code = match context.cluster_info(None) {
         Ok(info) => {
             diagnostic["server"] = server_diagnostic(&info);
-            diagnostic["warnings"] = json!(compat::warnings(&info, build_info::version(), true));
+            diagnostic["warnings"] = json!(compat::warnings(&info, build_info::version()));
             exit::SUCCESS
         }
         Err(error) => {
@@ -97,33 +97,13 @@ fn control_diagnostic(info: &Value) -> Value {
     }})
 }
 
-fn invocable_diagnostic(worker: &Value) -> Value {
-    let contract = array(worker, "invocable_carrier_contract");
-    if contract.is_null() {
-        return Value::Null;
-    }
-    let kinds = &contract["scope"]["task_kinds"];
-    json!({
-        "schema": scalar(&contract, "schema"), "version": integer(&contract, "version"),
-        "carrier_type": scalar(&contract, "carrier_type"),
-        "task_kinds": if php::is_array(kinds) {json!(php::values(kinds))} else {json!([])},
-        "request_content_type": scalar(&contract["request"], "content_type"),
-        "response_content_type": scalar(&contract["response"], "content_type"),
-        "idempotency_key_source": scalar(&contract["request"], "idempotency_key_source"),
-        "retry_authority": scalar(&contract["rollout_safety"], "retry_authority"),
-    })
-}
-
 fn worker_diagnostic(info: &Value) -> Value {
     let worker = array(info, "worker_protocol");
     if worker.is_null() {
         return Value::Null;
     }
     json!({"version": scalar(&worker, "version"),
-        "server_capabilities": worker.get("server_capabilities"),
-        "invocable_carrier_contract": invocable_diagnostic(&worker),
-        "external_task_input_contract": compat::input_diagnostic(info),
-        "external_task_result_contract": compat::result_diagnostic(info)})
+        "server_capabilities": worker.get("server_capabilities")})
 }
 
 fn server_diagnostic(info: &Value) -> Value {
@@ -295,17 +275,6 @@ fn render_server(out: &mut String, server: &Value) {
     let worker = &server["worker_protocol"];
     if !worker.is_null() {
         line(out, "Worker Protocol", &worker["version"]);
-        let invocable = &worker["invocable_carrier_contract"];
-        if !invocable.is_null() {
-            writeln!(
-                out,
-                "  Invocable Carrier: {} v{} ({})",
-                display(&invocable["schema"], "unknown"),
-                display(&invocable["version"], "unknown"),
-                display(&invocable["carrier_type"], "unknown")
-            )
-            .expect("write to string");
-        }
     }
 }
 
@@ -333,39 +302,14 @@ mod tests {
     }
 
     #[test]
-    fn published_metadata_keeps_fixture_summaries_and_order() {
-        let info: Value = serde_json::from_str(include_str!(
-            "../compat/fixtures/cluster-info-php-2.11.8.json"
-        ))
-        .unwrap();
-        let server = server_diagnostic(&info);
-        assert_eq!(server["cluster_info"], info);
-        let worker = &server["worker_protocol"];
-        assert_eq!(
-            worker["external_task_input_contract"]["fixtures"],
-            json!(["workflow_task", "activity_task"])
-        );
-        assert_eq!(worker["external_task_input_contract"]["valid"], true);
-        assert_eq!(worker["external_task_result_contract"]["valid"], true);
-        assert_eq!(
-            worker["invocable_carrier_contract"]["task_kinds"],
-            json!(["activity_task"])
-        );
-    }
-
-    #[test]
     fn malformed_metadata_is_reported_without_refusing_diagnostics() {
         let info = json!({"version": false, "server_id": {}, "control_plane": [],
-            "worker_protocol": {"version": 7, "external_task_input_contract": {"version": "2x", "fixtures": {"unknown": {}, "activity_task": {}}}}});
+            "worker_protocol": {"version": 7}});
         let server = server_diagnostic(&info);
         assert_eq!(server["reachable"], true);
         assert_eq!(server["version"], "");
         assert_eq!(server["server_id"], Value::Null);
         assert_eq!(server["control_plane"]["version"], Value::Null);
-        let input = &server["worker_protocol"]["external_task_input_contract"];
-        assert_eq!(input["version"], 2);
-        assert_eq!(input["fixtures"], json!(["activity_task"]));
-        assert_eq!(input["valid"], false);
     }
 
     #[test]

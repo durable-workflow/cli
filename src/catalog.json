@@ -299,7 +299,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -456,7 +456,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -1119,7 +1119,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -1302,7 +1302,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -1502,7 +1502,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -1651,7 +1651,7 @@
     "activities:describe"
    ],
    "hidden": false,
-   "help": "Describe a standalone activity by activity ID. The JSON form preserves\nthe server activity detail payload, including activity_execution_id,\ncurrent_attempt, and historical attempts.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:describe email-activity-42</info>\n  <info>dw activity:describe email-activity-42 --output=json | jq '.attempts'</info>\n  <info>dw activities:describe email-activity-42 --namespace=orders --json</info>",
+   "help": "Describe a standalone activity by activity ID. The JSON form preserves\nthe server activity detail payload, including activity_execution_id,\ncurrent_attempt, and historical attempts.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:describe email-activity-42</info>\n  <info>dw activity:describe email-activity-42 --output=json | jq '.attempts'</info>\n  <info>dw activity:describe email-activity-42 --namespace=orders --json</info>",
    "definition": {
     "arguments": {
      "activity-id": {
@@ -1705,7 +1705,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -1868,7 +1868,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -2071,7 +2071,7 @@
     "activities:list"
    ],
    "hidden": false,
-   "help": "List standalone activities in the current namespace. Use\n<comment>--output=json</comment> for the machine-readable operator view\nof activity execution ids, current attempt state, and historical attempt\nrows.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:list</info>\n  <info>dw activity:list --status=running --limit=100</info>\n  <info>dw activity:list --output=json | jq '.activities[].attempts'</info>\n  <info>dw activities:list --namespace=orders --output=jsonl</info>",
+   "help": "List standalone activities in the current namespace. Use\n<comment>--output=json</comment> for the machine-readable operator view\nof activity execution ids, current attempt state, and historical attempt\nrows.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:list</info>\n  <info>dw activity:list --status=running --limit=100</info>\n  <info>dw activity:list --output=json | jq '.activities[].attempts'</info>\n  <info>dw activity:list --namespace=orders --output=jsonl</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -2117,7 +2117,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -2246,7 +2246,7 @@
    "synopsis": "batch:cancel [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--query QUERY] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [--reason [REASON]] [--manifest MANIFEST] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json]",
    "aliases": [],
    "hidden": false,
-   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection in a new private manifest\nbefore cancelling anything. Each run is cancelled with exactly one request\nand its outcome is recorded as it arrives. If the batch stops, resume it\nwith <comment>dw batch:resume</comment>: targets already done are never sent again, and a\ntarget whose outcome is unknown is reported for inspection, never resent.\nSee docs/batch-operations.md for the manifest format and recovery steps.\n\n<comment>Examples:</comment>\n\n  <info>dw batch:cancel --query='customer-42' --manifest=cancel-42.jsonl</info>\n  <info>dw batch:cancel --query='customer-42' --reason=offboarded --manifest=c.jsonl --yes --json</info>",
+   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection in a new private manifest\nbefore cancelling anything. Each run is cancelled with exactly one request\nand its outcome is recorded as it arrives. If the batch stops, resume it\nwith <comment>dw batch:resume</comment>: targets already done are never sent again, and a\ntarget whose outcome is unknown is reported for inspection, never resent.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:cancel --query='customer-42' --manifest=cancel-42.jsonl</info>\n  <info>dw batch:cancel --query='customer-42' --reason=offboarded --manifest=c.jsonl --yes --json</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -2292,7 +2292,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -2476,7 +2476,7 @@
    "synopsis": "batch:resume [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json] [--] <manifest>",
    "aliases": [],
    "hidden": false,
-   "help": "Continue the targets of a recorded batch that have no definite outcome:\nnever dispatched, refused for authentication, or still under Server pressure.\nResume never relists, so it never retargets a successor run, and it reuses\neach target's command key. It never resends acknowledged, refused, skipped\nor unknown targets. The connection must name the same Server and namespace\nthe batch recorded.\nSee docs/batch-operations.md for the manifest format and recovery steps.\n\n<comment>Examples:</comment>\n\n  <info>dw batch:resume cancel-42.jsonl</info>\n  <info>dw batch:resume approve.jsonl --yes --json</info>",
+   "help": "Continue the targets of a recorded batch that have no definite outcome:\nnever dispatched, refused for authentication, or still under Server pressure.\nResume never relists, so it never retargets a successor run, and it reuses\neach target's command key. It never resends acknowledged, refused, skipped\nor unknown targets. The connection must name the same Server and namespace\nthe batch recorded.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:resume cancel-42.jsonl</info>\n  <info>dw batch:resume approve.jsonl --yes --json</info>",
    "definition": {
     "arguments": {
      "manifest": {
@@ -2530,7 +2530,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -2660,7 +2660,7 @@
    "synopsis": "batch:show [--output OUTPUT] [--json] [--] <manifest>",
    "aliases": [],
    "hidden": false,
-   "help": "Read a batch manifest and print each target's state: acknowledged, skipped,\nrefused, pressure, unknown or pending. Makes no network requests.\nSee docs/batch-operations.md for the manifest format and recovery steps.\n\n<comment>Examples:</comment>\n\n  <info>dw batch:show cancel-42.jsonl</info>\n  <info>dw batch:show cancel-42.jsonl --json</info>",
+   "help": "Read a batch manifest and print each target's state: acknowledged, skipped,\nrefused, pressure, unknown or pending. Makes no network requests.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:show cancel-42.jsonl</info>\n  <info>dw batch:show cancel-42.jsonl --json</info>",
    "definition": {
     "arguments": {
      "manifest": {
@@ -2772,7 +2772,7 @@
    "synopsis": "batch:signal [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--query QUERY] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [--manifest MANIFEST] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <signal-name>",
    "aliases": [],
    "hidden": false,
-   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection, the signal and its input in\na new private manifest before sending anything. Each target gets its own\ncommand key (<comment>request_id</comment>), reused unchanged on resume. A target whose\noutcome is unknown is reported for inspection and never resent: a request ID\nalone does not prove a repeated signal is safe.\nSee docs/batch-operations.md for the manifest format and recovery steps.\n\n<comment>Examples:</comment>\n\n  <info>dw batch:signal approve --query='queue-7' --manifest=approve.jsonl</info>\n  <info>dw batch:signal payment_received --query='batch-9' -i '{\"amount\":10}' --manifest=pay.jsonl --yes</info>",
+   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection, the signal and its input in\na new private manifest before sending anything. Each target gets its own\ncommand key (<comment>request_id</comment>), reused unchanged on resume. A target whose\noutcome is unknown is reported for inspection and never resent: a request ID\nalone does not prove a repeated signal is safe.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:signal approve --query='queue-7' --manifest=approve.jsonl</info>\n  <info>dw batch:signal payment_received --query='batch-9' -i '{\"amount\":10}' --manifest=pay.jsonl --yes</info>",
    "definition": {
     "arguments": {
      "signal-name": {
@@ -2826,7 +2826,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -3028,7 +3028,7 @@
    "synopsis": "batch:update [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--query QUERY] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [--wait [WAIT]] [--manifest MANIFEST] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <update-name>",
    "aliases": [],
    "hidden": false,
-   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection, the update, its wait policy\nand its input in a new private manifest before sending anything. Each target\ngets its own command key (<comment>request_id</comment>), reused unchanged on resume. An\naccepted or completed update is acknowledged; a rejected or failed one is\nrefused and never resent. A target whose outcome is unknown is reported for\ninspection and never resent.\nSee docs/batch-operations.md for the manifest format and recovery steps.\n\n<comment>Examples:</comment>\n\n  <info>dw batch:update approve --query='queue-7' --manifest=approve.jsonl</info>\n  <info>dw batch:update set-limit --query='tier-2' -i '{\"limit\":5}' --wait=completed --manifest=limits.jsonl --yes</info>",
+   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection, the update, its wait policy\nand its input in a new private manifest before sending anything. Each target\ngets its own command key (<comment>request_id</comment>), reused unchanged on resume. An\naccepted or completed update is acknowledged; a rejected or failed one is\nrefused and never resent. A target whose outcome is unknown is reported for\ninspection and never resent.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:update approve --query='queue-7' --manifest=approve.jsonl</info>\n  <info>dw batch:update set-limit --query='tier-2' -i '{\"limit\":5}' --wait=completed --manifest=limits.jsonl --yes</info>",
    "definition": {
     "arguments": {
      "update-name": {
@@ -3082,7 +3082,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -3289,18 +3289,18 @@
   },
   {
    "name": "bridge:webhook",
-   "description": "Send a bounded webhook bridge adapter event",
+   "description": "Start, signal or update a workflow from a webhook event",
    "synopsis": "bridge:webhook [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--action ACTION] [--idempotency-key IDEMPOTENCY-KEY] [--target TARGET] [--correlation [CORRELATION]] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <adapter>",
    "aliases": [],
    "hidden": false,
-   "help": "Send one authenticated integration event through the server bridge-adapter\nsurface. Bridge adapters can start, signal, or update workflows, but they do\nnot become workflow runtimes or own workflow state transitions.\n\n<comment>Examples:</comment>\n\n  <info>dw bridge:webhook stripe --action=start_workflow --idempotency-key=stripe-event-1001 --target='{\"workflow_type\":\"orders.fulfillment\",\"task_queue\":\"external-workflows\",\"business_key\":\"order-1001\"}' -i '{\"order_id\":\"order-1001\"}'</info>\n\n  <info>dw bridge:webhook pagerduty --action=signal_workflow --idempotency-key=pd-event-3003 --target='{\"workflow_id\":\"wf-remediation-42\",\"signal_name\":\"incident_escalated\"}' -i '{\"severity\":\"critical\"}' --json</info>",
+   "help": "Pass one event of another system to the Server, which starts, signals or\nupdates a workflow. A second call with the same <comment>--idempotency-key</comment> has no\neffect.\n\n<comment>Examples:</comment>\n\n  <info>dw bridge:webhook stripe --action=start_workflow --idempotency-key=stripe-event-1001 --target='{\"workflow_type\":\"orders.fulfillment\",\"task_queue\":\"external-workflows\",\"business_key\":\"order-1001\"}' -i '{\"order_id\":\"order-1001\"}'</info>\n\n  <info>dw bridge:webhook pagerduty --action=signal_workflow --idempotency-key=pd-event-3003 --target='{\"workflow_id\":\"wf-remediation-42\",\"signal_name\":\"incident_escalated\"}' -i '{\"severity\":\"critical\"}' --json</info>",
    "definition": {
     "arguments": {
      "adapter": {
       "name": "adapter",
       "is_required": true,
       "is_array": false,
-      "description": "Bridge adapter key",
+      "description": "Name of the system that sends the event, for example stripe",
       "default": null
      }
     },
@@ -3347,7 +3347,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -3374,7 +3374,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Stable provider event or dedupe key",
+      "description": "ID of the event, so that a repeated one has no effect",
       "default": null
      },
      "target": {
@@ -3383,7 +3383,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Target JSON object",
+      "description": "What to start, signal or update, as a JSON object",
       "default": null
      },
      "correlation": {
@@ -3392,7 +3392,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Operator-safe correlation JSON object",
+      "description": "Values to find the event again, as a JSON object. They are visible to operators",
       "default": null
      },
      "json": {
@@ -4194,7 +4194,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -4368,7 +4368,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -4524,7 +4524,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -4672,7 +4672,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -4828,7 +4828,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -5039,7 +5039,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -5239,7 +5239,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -5476,7 +5476,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -5657,7 +5657,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -5847,7 +5847,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -6057,7 +6057,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -6253,7 +6253,7 @@
    "synopsis": "schedule:backfill [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--start-time START-TIME] [--end-time END-TIME] [--overlap-policy [OVERLAP-POLICY]] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Fire every scheduled time that falls between <comment>--start-time</comment>\nand <comment>--end-time</comment>. Useful after a downtime to replay\nmissed runs.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules backfill daily-report \\\\</info>\n  <info>    --start-time=2026-04-01T00:00:00Z \\\\</info>\n  <info>    --end-time=2026-04-07T00:00:00Z \\\\</info>\n  <info>    --overlap-policy=skip</info>\n  <info>dw schedules backfill daily-report --start-time=2026-04-01T00:00:00Z --end-time=2026-04-02T00:00:00Z --json</info>",
+   "help": "Fire every scheduled time that falls between <comment>--start-time</comment>\nand <comment>--end-time</comment>. Useful after a downtime to replay\nmissed runs.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:backfill daily-report --start-time=2026-04-01T00:00:00Z --end-time=2026-04-02T00:00:00Z --json</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -6307,7 +6307,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -6436,7 +6436,7 @@
    "synopsis": "schedule:create [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--schedule-id [SCHEDULE-ID]] [-t|--workflow-type WORKFLOW-TYPE] [-c|--cron [CRON]] [--interval [INTERVAL]] [--task-queue [TASK-QUEUE]] [--timezone [TIMEZONE]] [--execution-timeout EXECUTION-TIMEOUT] [--run-timeout RUN-TIMEOUT] [--overlap-policy [OVERLAP-POLICY]] [--jitter JITTER] [--max-runs MAX-RUNS] [--paused] [--note [NOTE]] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]]",
    "aliases": [],
    "hidden": false,
-   "help": "Create a schedule that periodically starts a workflow. Provide either\na cron expression or an ISO 8601 interval (<comment>PT1H</comment>,\n<comment>PT30M</comment>, \u2026). Overlap policy controls what happens when\nthe next fire time arrives while the previous run is still executing.\n\n<comment>Examples:</comment>\n\n  # Cron-based daily schedule\n  <info>dw schedules create --schedule-id=daily-report --workflow-type=reports.Daily --cron=\"0 6 * * *\"</info>\n\n  # Interval every 15 minutes\n  <info>dw schedules create --schedule-id=poller --workflow-type=sync.Poll --interval=PT15M</info>\n\n  # Create paused with a one-time cap\n  <info>dw schedules create --schedule-id=one-shot --workflow-type=migrate.Once --cron=\"0 0 1 * *\" --max-runs=1 --paused</info>",
+   "help": "Create a schedule that periodically starts a workflow. Provide either\na cron expression or an ISO 8601 interval (<comment>PT1H</comment>,\n<comment>PT30M</comment>, \u2026). Overlap policy controls what happens when\nthe next fire time arrives while the previous run is still executing.\n\n<comment>Examples:</comment>\n\n  # Cron-based daily schedule\n  <info>dw schedule:create --schedule-id=daily-report --workflow-type=reports.Daily --cron=\"0 6 * * *\"</info>\n\n  # Interval every 15 minutes\n  <info>dw schedule:create --schedule-id=poller --workflow-type=sync.Poll --interval=PT15M</info>\n\n  # Create paused with a one-time cap\n  <info>dw schedule:create --schedule-id=one-shot --workflow-type=migrate.Once --cron=\"0 0 1 * *\" --max-runs=1 --paused</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -6482,7 +6482,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -6728,7 +6728,7 @@
    "synopsis": "schedule:delete [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Delete a schedule. In-flight runs it has already spawned keep running\n\u2014 only future fires are cancelled.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules delete daily-report</info>\n  <info>dw schedules delete daily-report --json</info>",
+   "help": "Delete a schedule. In-flight runs it has already spawned keep running\n\u2014 only future fires are cancelled.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:delete daily-report</info>\n  <info>dw schedule:delete daily-report --json</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -6782,7 +6782,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -6884,7 +6884,7 @@
    "synopsis": "schedule:describe [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Show a schedule's spec, action, state, overlap policy, buffered\nactions, and skip history.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules describe daily-report</info>\n  <info>dw schedules describe daily-report --json | jq '.state'</info>",
+   "help": "Show a schedule's spec, action, state, overlap policy, buffered\nactions, and skip history.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:describe daily-report</info>\n  <info>dw schedule:describe daily-report --json | jq '.state'</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -6938,7 +6938,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7040,7 +7040,7 @@
    "synopsis": "schedule:history [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--limit LIMIT] [--after-sequence AFTER-SEQUENCE] [--all] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Print every lifecycle event recorded against a schedule (create, pause,\nresume, update, trigger, trigger-skipped, delete) in the order the\nserver recorded them. Useful for post-mortem review of a schedule's\ntrigger posture, and works for deleted schedules as well.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules history daily-report</info>\n  <info>dw schedules history daily-report --limit 200</info>\n  <info>dw schedules history daily-report --output=jsonl | jq 'select(.event_type==\"ScheduleTriggered\")'</info>\n  <info>dw schedules history daily-report --after-sequence 42</info>\n  <info>dw schedules history daily-report --all --output=json</info>",
+   "help": "Print every lifecycle event recorded against a schedule (create, pause,\nresume, update, trigger, trigger-skipped, delete) in the order the\nserver recorded them. Useful for post-mortem review of a schedule's\ntrigger posture, and works for deleted schedules as well.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:history daily-report</info>\n  <info>dw schedule:history daily-report --limit 200</info>\n  <info>dw schedule:history daily-report --output=jsonl | jq 'select(.event_type==\"ScheduleTriggered\")'</info>\n  <info>dw schedule:history daily-report --after-sequence 42</info>\n  <info>dw schedule:history daily-report --all --output=json</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -7094,7 +7094,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7223,7 +7223,7 @@
    "synopsis": "schedule:list [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [-t|--type TYPE] [--status STATUS] [--query QUERY] [-l|--limit LIMIT] [--next-page-token NEXT-PAGE-TOKEN] [--json]",
    "aliases": [],
    "hidden": false,
-   "help": "List one server-filtered schedule page in the current namespace. Status,\nworkflow type, and visibility-query filters combine with AND semantics.\nContinuation tokens are opaque; pass a returned token back unchanged with\nthe same namespace and filters. When <comment>--namespace</comment> is\nomitted, the command queries the resolved default namespace only.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules list</info>\n  <info>dw schedules list --namespace=orders</info>\n  <info>dw schedules list --status=paused --type=orders.rollup</info>\n  <info>dw schedules list --query='Region = \"eu\" AND Priority = 2' --limit=25</info>\n  <info>dw schedules list --next-page-token='opaque-token' --output=json</info>\n  <info>dw schedules list --output=jsonl | jq 'select(.paused)'</info>",
+   "help": "List one server-filtered schedule page in the current namespace. Status,\nworkflow type, and visibility-query filters combine with AND semantics.\nContinuation tokens are opaque; pass a returned token back unchanged with\nthe same namespace and filters. When <comment>--namespace</comment> is\nomitted, the command queries the resolved default namespace only.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:list</info>\n  <info>dw schedule:list --namespace=orders</info>\n  <info>dw schedule:list --status=paused --type=orders.rollup</info>\n  <info>dw schedule:list --query='Region = \"eu\" AND Priority = 2' --limit=25</info>\n  <info>dw schedule:list --next-page-token='opaque-token' --output=json</info>\n  <info>dw schedule:list --output=jsonl | jq 'select(.paused)'</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -7269,7 +7269,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7416,7 +7416,7 @@
    "synopsis": "schedule:pause [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--note [NOTE]] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Stop new fires without deleting the schedule. Existing runs continue\nto completion.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules pause daily-report</info>\n  <info>dw schedules pause daily-report --note=\"paused during maintenance\"</info>",
+   "help": "Stop new fires without deleting the schedule. Existing runs continue\nto completion.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:pause daily-report</info>\n  <info>dw schedule:pause daily-report --note=\"paused during maintenance\"</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -7470,7 +7470,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7581,7 +7581,7 @@
    "synopsis": "schedule:resume [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--note [NOTE]] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Restart a paused schedule. Missed fires during the pause are not\nreplayed unless you follow up with <comment>schedules backfill</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules resume daily-report --note=\"maintenance done\"</info>\n  <info>dw schedules resume daily-report --json</info>",
+   "help": "Restart a paused schedule. Missed fires during the pause are not\nreplayed unless you follow up with <info>dw schedule:backfill</info>.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:resume daily-report --note=\"maintenance done\"</info>\n  <info>dw schedule:resume daily-report --json</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -7635,7 +7635,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7746,7 +7746,7 @@
    "synopsis": "schedule:trigger [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--overlap-policy [OVERLAP-POLICY]] [--json] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Fire a schedule once, right now. The schedule's configured overlap\npolicy applies unless you override it with <comment>--overlap-policy</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules trigger daily-report</info>\n  <info>dw schedules trigger daily-report --overlap-policy=allow_all</info>",
+   "help": "Fire a schedule once, right now. The schedule's configured overlap\npolicy applies unless you override it with <comment>--overlap-policy</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:trigger daily-report</info>\n  <info>dw schedule:trigger daily-report --overlap-policy=allow_all</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -7800,7 +7800,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -7911,7 +7911,7 @@
    "synopsis": "schedule:update [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [-c|--cron [CRON]] [--interval [INTERVAL]] [-t|--workflow-type [WORKFLOW-TYPE]] [--task-queue [TASK-QUEUE]] [--execution-timeout EXECUTION-TIMEOUT] [--run-timeout RUN-TIMEOUT] [--overlap-policy [OVERLAP-POLICY]] [--jitter JITTER] [--max-runs MAX-RUNS] [--note [NOTE]] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <schedule-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Change a schedule in place. Pass only the fields you want to update \u2014\neverything else is left alone. At least one field is required.\n\n<comment>Examples:</comment>\n\n  <info>dw schedules update daily-report --cron=\"0 5 * * *\"</info>\n  <info>dw schedules update daily-report --overlap-policy=skip --jitter=60</info>\n  <info>dw schedules update daily-report --max-runs=100</info>",
+   "help": "Change a schedule in place. Pass only the fields you want to update \u2014\neverything else is left alone. At least one field is required.\n\n<comment>Examples:</comment>\n\n  <info>dw schedule:update daily-report --cron=\"0 5 * * *\"</info>\n  <info>dw schedule:update daily-report --overlap-policy=skip --jitter=60</info>\n  <info>dw schedule:update daily-report --max-runs=100</info>",
    "definition": {
     "arguments": {
      "schedule-id": {
@@ -7965,7 +7965,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -8458,7 +8458,7 @@
     "search-attributes:create"
    ],
    "hidden": false,
-   "help": "Register a custom search attribute so workflows can attach it in memo\nand visibility queries can filter on it. Types are fixed at creation.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attributes create OrderStatus keyword</info>\n  <info>dw search-attribute:create OrderStatus keyword</info>\n  <info>dw search-attribute:create OrderAmount double</info>\n  <info>dw search-attributes create Tags keyword_list</info>\n  <info>dw search-attribute:create Tags keyword_list</info>",
+   "help": "Register a custom search attribute so workflows can attach it in memo\nand visibility queries can filter on it. Types are fixed at creation.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attribute:create OrderStatus keyword</info>\n  <info>dw search-attribute:create OrderAmount double</info>\n  <info>dw search-attribute:create Tags keyword_list</info>",
    "definition": {
     "arguments": {
      "name": {
@@ -8519,7 +8519,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -8623,7 +8623,7 @@
     "search-attributes:delete"
    ],
    "hidden": false,
-   "help": "Remove a custom search attribute. Existing workflows that indexed the\nattribute retain their stored values, but new workflows can no longer\nfilter on it.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attributes delete OrderStatus</info>\n  <info>dw search-attribute:delete OrderStatus</info>\n  <info>dw search-attributes delete OrderStatus --output=json</info>\n  <info>dw search-attribute:delete OrderStatus --json</info>",
+   "help": "Remove a custom search attribute. Existing workflows that indexed the\nattribute retain their stored values, but new workflows can no longer\nfilter on it.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attribute:delete OrderStatus</info>\n  <info>dw search-attribute:delete OrderStatus --output=json</info>\n  <info>dw search-attribute:delete OrderStatus --json</info>",
    "definition": {
     "arguments": {
      "name": {
@@ -8677,7 +8677,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -8781,7 +8781,7 @@
     "search-attributes:list"
    ],
    "hidden": false,
-   "help": "List every search attribute \u2014 system-defined attributes shipped by the\nserver and any custom attributes registered for this namespace. When\n<comment>--namespace</comment> is omitted, the command queries the\nresolved default namespace only; it never enumerates all namespaces.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attributes list</info>\n  <info>dw search-attribute:list</info>\n  <info>dw search-attribute:list --namespace=orders</info>\n  <info>dw search-attributes list --output=json | jq '.custom_attributes'</info>\n  <info>dw search-attribute:list --output=json | jq '.custom_attributes'</info>",
+   "help": "List every search attribute \u2014 system-defined attributes shipped by the\nserver and any custom attributes registered for this namespace. When\n<comment>--namespace</comment> is omitted, the command queries the\nresolved default namespace only; it never enumerates all namespaces.\n\n<comment>Examples:</comment>\n\n  <info>dw search-attribute:list</info>\n  <info>dw search-attribute:list --namespace=orders</info>\n  <info>dw search-attribute:list --output=json | jq '.custom_attributes'</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -8827,7 +8827,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -8975,7 +8975,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -9125,7 +9125,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -9227,7 +9227,7 @@
    "synopsis": "server:start-dev [-p|--port [PORT]] [--host [HOST]] [--db [DB]] [--data-dir DATA-DIR] [--token TOKEN] [--token-file TOKEN-FILE]",
    "aliases": [],
    "hidden": false,
-   "help": "Start a local Durable Workflow Server using the native runtime and SQLite\ncompiled into dw. Run it from any directory. No PHP, Docker, Redis, separate\nServer installation or runtime download is needed. The runtime creates its\nschema and default namespace and runs its own timers and maintenance.\n\nThe address defaults to 127.0.0.1:8080 and only loopback binds are accepted.\nUse --port=0 to choose an available port. Data persists under dw's config\nfolder in dev-server, or the directory selected with --data-dir. Only one\nServer may use a data directory at a time. Ctrl+C closes the runtime and keeps\nthe data. SDK workers still run your application code separately.\n\nThe local development token is dev-token. To choose another, prefer\n--token-file, which reads it from a private file, or from stdin with\n--token-file=-, and keeps it out of the process list. --token also works,\nbut exposes the token to other local users. Use only one of the two.\nExisting native DW_* payload, query and storage limits also apply. This is\na CLI-linked development build. Its source is pinned in the CLI dependency lock.\n\n<comment>Examples:</comment>\n\n  <info>dw server:start-dev</info>\n  <info>dw server:start-dev --port=9000 --data-dir=./workflow-data</info>\n\n  # In another terminal, connect the CLI to the local Server\n  <info>dw env:set local --server=http://127.0.0.1:8080 --token=dev-token --make-default</info>\n  <info>dw doctor</info>",
+   "help": "Start a local Durable Workflow Server using the native runtime and SQLite\ncompiled into dw. Run it from any directory. No PHP, Docker, Redis, separate\nServer installation or runtime download is needed. The runtime creates its\nschema and default namespace and runs its own timers and maintenance.\n\nThe address defaults to 127.0.0.1:8080 and only loopback binds are accepted.\nUse --port=0 to choose an available port. Data persists under dw's config\nfolder in dev-server, or the directory selected with --data-dir. Only one\nServer may use a data directory at a time. Ctrl+C closes the runtime and keeps\nthe data. SDK workers still run your application code separately.\n\nThe local development token is dev-token. To choose another, prefer\n--token-file, which reads it from a private file, or from stdin with\n--token-file=-, and keeps it out of the process list. --token also works,\nbut exposes the token to other local users. Use only one of the two.\n<comment>Examples:</comment>\n\n  <info>dw server:start-dev</info>\n  <info>dw server:start-dev --port=9000 --data-dir=./workflow-data</info>\n\n  # In another terminal, connect the CLI to the local Server\n  <info>dw env:set local --server=http://127.0.0.1:8080 --token=dev-token --make-default</info>\n  <info>dw doctor</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -9362,7 +9362,7 @@
   },
   {
    "name": "service-call:describe",
-   "description": "Inspect a durable Nexus service call and its original target",
+   "description": "Show one service call between namespaces",
    "synopsis": "service-call:describe [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <endpoint> <service> <operation> <call-id>",
    "aliases": [],
    "hidden": false,
@@ -9441,7 +9441,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -9589,7 +9589,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -9764,7 +9764,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -9930,7 +9930,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10028,11 +10028,11 @@
   },
   {
    "name": "system:operator-metrics",
-   "description": "Show the rollout-safety coordination health snapshot",
+   "description": "Show the health of the Server, its queues and its workers",
    "synopsis": "system:operator-metrics [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json]",
    "aliases": [],
    "hidden": false,
-   "help": "Render the v2 operator-metrics snapshot that the Phase 6 rollout-safety\ncontract freezes as the operator-visible view of coordination health.\n\nEach section is pulled from `OperatorMetrics::snapshot()` through the\nserver's `/system/operator-metrics` route and grouped by the concern it\nsurfaces: run-level stuck/blocked counts, task-phase queue depth and the\nduplicate-risk roll-up, backlog roll-ups including compatibility blocks,\nthe stuck-run detectors from the repair candidate scan, the worker\ncompatibility fleet with per-worker markers, the BackendCapabilities\nadmission check, scheduler-role health, and the repair-policy tuning\nknobs. The `fleet` table only lists heartbeats older workers would have\nhidden behind logs; every entry carries the build id markers it\nadvertises so mixed-build state is visible without log archaeology.\n\n<comment>Examples:</comment>\n\n  <info>dw system:operator-metrics</info>\n  <info>dw system:operator-metrics --json | jq '.operator_metrics.workers'</info>\n\nThe contract guarantees the frozen key inventory under\n`operator_metrics.{runs,tasks,backlog,repair,workers,backend,schedules,activities,repair_policy,matching_role}`;\nconsumers MAY add derived keys but MUST NOT rename these. The\n`matching_role` block is per-process and reflects only the node\nserving the request; read one snapshot per node to see the full\ndeployment shape.",
+   "help": "Show how the Server and its workers are doing: runs that are stuck or blocked,\nthe length of the queues, what repair would pick up, and the workers with\ntheir build IDs.\n\n<comment>Examples:</comment>\n\n  <info>dw system:operator-metrics</info>\n  <info>dw system:operator-metrics --json | jq '.operator_metrics.workers'</info>\n\nWith several Servers, the <comment>matching_role</comment> block is about the one that\nanswers.",
    "definition": {
     "arguments": [],
     "options": {
@@ -10078,7 +10078,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10226,7 +10226,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10392,7 +10392,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10540,7 +10540,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10706,7 +10706,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -10808,7 +10808,7 @@
    "synopsis": "task-queue:activity-dispatch [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Show whether activity dispatch on one task queue of the selected namespace\nis paused, with the last pause (reason, when and by whom) and, once it\nended, its resume. <info>dw task-queue:describe</info> and <info>dw task-queue:list</info> also\nshow the state when the Server reports it.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing; published PHP Server 2.x has no activity dispatch pause.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:activity-dispatch orders</info>\n  <info>dw task-queue:activity-dispatch orders --json | jq '.activity_dispatch.state'</info>",
+   "help": "Show whether activity dispatch on one task queue of the selected namespace\nis paused, with the last pause (reason, when and by whom) and, once it\nended, its resume. <info>dw task-queue:describe</info> and <info>dw task-queue:list</info> also\nshow the state when the Server reports it.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:activity-dispatch orders</info>\n  <info>dw task-queue:activity-dispatch orders --json | jq '.activity_dispatch.state'</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -10862,7 +10862,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11019,7 +11019,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11175,7 +11175,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11277,7 +11277,7 @@
    "synopsis": "task-queue:drain [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--build-id BUILD-ID] [--unversioned] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Mark the workers registered under the given build_id as draining so\noperators can cut traffic off a build before deleting its workers. The\ncall is idempotent: repeated drains do not shift the recorded\ndrained_at timestamp. Drain intent persists on the server, so later\nworkers that register or heartbeat under the same build_id also land\nas draining.\n\nPass <info>--unversioned</info> to drain the legacy unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\nUse <info>dw task-queue:resume</info> to reverse a drain.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:drain orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:drain orders --unversioned</info>",
+   "help": "Mark the workers registered under the given build_id as draining so\noperators can cut traffic off a build before deleting its workers. The\ncall is idempotent: repeated drains do not shift the recorded\ndrained_at timestamp. Drain intent persists on the server, so later\nworkers that register or heartbeat under the same build_id also land\nas draining.\n\nPass <info>--unversioned</info> to drain the unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\nUse <info>dw task-queue:resume</info> to reverse a drain.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:drain orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:drain orders --unversioned</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -11331,7 +11331,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11497,7 +11497,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11599,7 +11599,7 @@
    "synopsis": "task-queue:pause-activities [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--reason REASON] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Hold every new activity lease on one task queue of the selected namespace\nuntil <info>dw task-queue:resume-activities</info> lifts the pause. The queue name\nis compared byte for byte, and a queue need not exist yet.\n\nWhile the queue is paused:\n\n  - no activity task on it is leased; ready tasks stay ready and keep\n    their attempt count, and activity polls come back empty;\n  - activities already running keep running, and their heartbeats,\n    completions and failures are accepted;\n  - activity deadlines keep running: a schedule-to-start or\n    schedule-to-close deadline that passes times the activity out;\n  - workflow tasks, signals, queries and updates are delivered as before.\n\nPausing is idempotent: pausing a paused queue changes nothing and reports\nthe original pause. It is not a build-id drain (use\n<info>dw task-queue:drain</info> to stop one build's workers) and not a concurrency\ncap.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing; published PHP Server 2.x has no activity dispatch pause.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:pause-activities orders --reason=\"payments vendor outage\"</info>\n  <info>dw task-queue:pause-activities orders --json</info>",
+   "help": "Hold every new activity lease on one task queue of the selected namespace\nuntil <info>dw task-queue:resume-activities</info> lifts the pause. The queue name\nis compared byte for byte, and a queue need not exist yet.\n\nWhile the queue is paused:\n\n  - no activity task on it is leased; ready tasks stay ready and keep\n    their attempt count, and activity polls come back empty;\n  - activities already running keep running, and their heartbeats,\n    completions and failures are accepted;\n  - activity deadlines keep running: a schedule-to-start or\n    schedule-to-close deadline that passes times the activity out;\n  - workflow tasks, signals, queries and updates are delivered as before.\n\nPausing is idempotent: pausing a paused queue changes nothing and reports\nthe original pause. It is not a build-id drain (use\n<info>dw task-queue:drain</info> to stop one build's workers) and not a concurrency\ncap.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:pause-activities orders --reason=\"payments vendor outage\"</info>\n  <info>dw task-queue:pause-activities orders --json</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -11653,7 +11653,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11765,7 +11765,7 @@
    "synopsis": "task-queue:promote [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--build-id BUILD-ID] [--unversioned] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Promote a build_id cohort so new workflow starts on the task queue pin\nto that worker build. Existing workflow runs keep their stamped\ncompatibility marker and continue routing only to compatible workers.\n\nPass <info>--unversioned</info> to promote the legacy unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:promote orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:promote orders --unversioned</info>",
+   "help": "Promote a build_id cohort so new workflow starts on the task queue pin\nto that worker build. Existing workflow runs keep their stamped\ncompatibility marker and continue routing only to compatible workers.\n\nPass <info>--unversioned</info> to promote the unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:promote orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:promote orders --unversioned</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -11819,7 +11819,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -11939,7 +11939,7 @@
    "synopsis": "task-queue:resume [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--build-id BUILD-ID] [--unversioned] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Reverse a prior drain so the build_id cohort can accept new work again.\nThis is the rollback path: stamp the cohort as active, clear its\ndrained_at timestamp, and flip any draining worker rows back to active\nso the observed state matches the operator intent immediately. The\ncall is idempotent.\n\nPass <info>--unversioned</info> to resume the legacy unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:resume orders --unversioned</info>",
+   "help": "Reverse a prior drain so the build_id cohort can accept new work again.\nThis is the rollback path: stamp the cohort as active, clear its\ndrained_at timestamp, and flip any draining worker rows back to active\nso the observed state matches the operator intent immediately. The\ncall is idempotent.\n\nPass <info>--unversioned</info> to resume the unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:resume orders --unversioned</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -11993,7 +11993,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12113,7 +12113,7 @@
    "synopsis": "task-queue:resume-activities [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Lift the activity dispatch pause on one task queue of the selected\nnamespace. Held activity polls on the node that serves the resume wake at\nonce; polls held on other nodes see it at their next readiness read.\nReady tasks are then leased as the attempt they would have been. An\nactivity that timed out during the pause stays timed out.\n\nResuming is idempotent: resuming a queue that is not paused changes\nnothing. This does not touch build-id drains; use\n<info>dw task-queue:resume</info> for those.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing; published PHP Server 2.x has no activity dispatch pause.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume-activities orders</info>\n  <info>dw task-queue:resume-activities orders --json</info>",
+   "help": "Lift the activity dispatch pause on one task queue of the selected\nnamespace. Held activity polls on the node that serves the resume wake at\nonce; polls held on other nodes see it at their next readiness read.\nReady tasks are then leased as the attempt they would have been. An\nactivity that timed out during the pause stays timed out.\n\nResuming is idempotent: resuming a queue that is not paused changes\nnothing. This does not touch build-id drains; use\n<info>dw task-queue:resume</info> for those.\n\nNeeds a Server that advertises the task_queue_activity_dispatch_pause\ncapability (native Server 3.8.0 or later). dw reads cluster info first\nand refuses with exit 8, without sending the request, when it is\nmissing.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume-activities orders</info>\n  <info>dw task-queue:resume-activities orders --json</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -12167,7 +12167,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12324,7 +12324,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12508,7 +12508,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12683,7 +12683,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12839,7 +12839,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -12995,7 +12995,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -13162,7 +13162,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -13336,7 +13336,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -13515,11 +13515,11 @@
   },
   {
    "name": "workflow:archive",
-   "description": "Archive a terminal workflow run",
+   "description": "Keep a finished workflow run for good",
    "synopsis": "workflow:archive [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--reason [REASON]] [--json] [--] <workflow-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Move a terminal workflow into the archive tier. Runs that are still\nactive cannot be archived; cancel or terminate them first.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:archive chk-42</info>\n  <info>dw workflow:archive chk-42 --reason=\"GDPR erasure request\"</info>",
+   "help": "Keep a finished run for good: retention passes skip an archived run. There is\nno command to undo it. A run that is still open cannot be archived.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:archive chk-42</info>\n  <info>dw workflow:archive chk-42 --reason=\"audit 2026\"</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -13573,7 +13573,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -13738,7 +13738,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -13957,7 +13957,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -14138,7 +14138,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -14326,7 +14326,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -14611,7 +14611,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -14715,7 +14715,7 @@
     "workflows:list"
    ],
    "hidden": false,
-   "help": "List workflows in the current namespace. Filters combine: type,\nstatus bucket, and free-form visibility query can all be applied at\nonce. <comment>--output=json</comment> (or <comment>--json</comment>)\nemits a single JSON document; <comment>--output=jsonl</comment> streams\none JSON object per line for scripting over large result sets.\nWhen <comment>--namespace</comment> is omitted, the command queries the\nresolved default namespace only; it never enumerates all namespaces.\n\n<comment>Examples:</comment>\n\n  # Last 20 workflows in the namespace\n  <info>dw workflows list</info>\n  <info>dw workflow:list</info>\n  <info>dw workflow:list --namespace=orders</info>\n\n  # Just the running ones, up to 100\n  <info>dw workflow:list --status=running --limit=100</info>\n\n  # Pipe into jq (single JSON document)\n  <info>dw workflow:list --output=json | jq '.workflows[].workflow_id'</info>\n\n  # Stream one workflow per line (NDJSON)\n  <info>dw workflow:list --output=jsonl | while read -r wf; do echo \"$wf\"; done</info>\n\n  # Visibility query (depends on search attributes in use)\n  <info>dw workflows list --query='CustomerId=\"42\" and Status=\"running\"'</info>\n  <info>dw workflow:list --query='CustomerId=\"42\" and Status=\"running\"'</info>",
+   "help": "List workflows in the current namespace. Filters combine: type,\nstatus bucket, and free-form visibility query can all be applied at\nonce. <comment>--output=json</comment> (or <comment>--json</comment>)\nemits a single JSON document; <comment>--output=jsonl</comment> streams\none JSON object per line for scripting over large result sets.\nWhen <comment>--namespace</comment> is omitted, the command queries the\nresolved default namespace only; it never enumerates all namespaces.\n\n<comment>Examples:</comment>\n\n  # Last 20 workflows in the namespace\n  <info>dw workflow:list</info>\n  <info>dw workflow:list --namespace=orders</info>\n\n  # Just the running ones, up to 100\n  <info>dw workflow:list --status=running --limit=100</info>\n\n  # Pipe into jq (single JSON document)\n  <info>dw workflow:list --output=json | jq '.workflows[].workflow_id'</info>\n\n  # Stream one workflow per line (NDJSON)\n  <info>dw workflow:list --output=jsonl | while read -r wf; do echo \"$wf\"; done</info>\n\n  # Visibility query (depends on search attributes in use)\n  <info>dw workflow:list --query='CustomerId=\"42\" and Status=\"running\"'</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -14761,7 +14761,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -14953,7 +14953,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15051,7 +15051,7 @@
   },
   {
    "name": "workflow:migrate-v1",
-   "description": "Project a Waterline v1 workflow into standalone read-only visibility",
+   "description": "Show a Workflow v1 run in the Server, read-only",
    "synopsis": "workflow:migrate-v1 [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--source-id SOURCE-ID] [--dry-run] [--json] [--] <projection>",
    "aliases": [],
    "hidden": false,
@@ -15109,7 +15109,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15290,7 +15290,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15489,7 +15489,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15600,7 +15600,7 @@
    "synopsis": "workflow:repair [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <workflow-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Ask the server to re-enqueue the workflow's next task if it has stalled\nbehind a lost worker or expired lease. Repair is engine-level recovery:\nit routes to the same decision set, does not duplicate history, and the\nexactly-once-at-commit guarantee still holds for the typed history rows\nthe decision batch writes. Safe to call on a healthy workflow \u2014 the\nserver will no-op.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:repair chk-42</info>\n  <info>dw workflow:repair chk-42 --json</info>",
+   "help": "Ask the Server to schedule the next task of a workflow again, for example\nafter its task was lost, or after you have fixed code that couldn't be\nreplayed. Nothing in the history changes. If the workflow isn't stuck,\nnothing happens.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:repair chk-42</info>\n  <info>dw workflow:repair chk-42 --json</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -15654,7 +15654,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15817,7 +15817,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -15928,7 +15928,7 @@
    "synopsis": "workflow:signal [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--run-id [RUN-ID]] [--request-id [REQUEST-ID]] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <workflow-id> <signal-name>",
    "aliases": [],
    "hidden": false,
-   "help": "Deliver an asynchronous signal to a running workflow. The signal is\ndurably recorded in history even if the workflow is currently idle or\nwaiting.\n\nEvery signal carries a caller command key (<comment>request_id</comment>).\nThe CLI generates one per invocation unless <comment>--request-id</comment>\nis given, and prints the key it used. An explicit empty or whitespace-only\nkey is refused. After a lost response the outcome is unknown: inspect\nworkflow history and command receipts before retrying. A request ID alone\ndoes not prove that a repeated signal is safe. Rely on retained admission\nand intent-conflict guarantees only when the Server advertises that\ncapability; legacy servers may store a key without deduplicating signals.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:signal chk-42 approve</info>\n  <info>dw workflow:signal chk-42 payment_received -i '{\"amount\":99.95}'</info>\n  <info>dw workflow:signal chk-42 approve --request-id=approve-chk-42-2026-10-20 --json</info>",
+   "help": "Deliver an asynchronous signal to a running workflow. The signal is\ndurably recorded in history even if the workflow is currently idle or\nwaiting.\n\nEvery signal carries a key (<comment>request_id</comment>). Without\n<comment>--request-id</comment>, dw makes one and prints it. If the connection is lost\nbefore the answer, repeat the command with the same key, name, input and\n<comment>--run-id</comment>. The Server then returns the first receipt and\nrecords nothing new (Server 3.9.2 or later).\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:signal chk-42 approve</info>\n  <info>dw workflow:signal chk-42 payment_received -i '{\"amount\":99.95}'</info>\n  <info>dw workflow:signal chk-42 approve --request-id=approve-chk-42-2026-10-20 --json</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -15989,7 +15989,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -16016,7 +16016,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Caller command key (1-255 Unicode code points); generated only when omitted",
+      "description": "Key that makes it safe to repeat the command (1 to 255 characters). dw makes one if you leave it out",
       "default": null
      },
      "json": {
@@ -16136,7 +16136,7 @@
    "synopsis": "workflow:start [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [-t|--type TYPE] [-w|--workflow-id [WORKFLOW-ID]] [--business-key [BUSINESS-KEY]] [--task-queue [TASK-QUEUE]] [--duplicate-policy [DUPLICATE-POLICY]] [--memo [MEMO]] [--search-attr [SEARCH-ATTR]] [--execution-timeout EXECUTION-TIMEOUT] [--run-timeout RUN-TIMEOUT] [--priority PRIORITY] [--fairness-key FAIRNESS-KEY] [--fairness-weight FAIRNESS-WEIGHT] [--wait] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]]",
    "aliases": [],
    "hidden": false,
-   "help": "Start a workflow by type. The server accepts JSON input, memo, and\nsearch attributes. With <comment>--wait</comment> the command blocks until\nthe workflow reaches a terminal state and exits with\n<comment>SUCCESS (0)</comment> on completion or <comment>FAILURE (1)</comment> on\nfailure / cancellation / termination.\n\n<comment>Examples:</comment>\n\n  # Start with no input\n  <info>dw workflow:start --type=orders.Checkout</info>\n\n  # Start with JSON input and a custom workflow id\n  <info>dw workflow:start -t orders.Checkout -w chk-42 -i '{\"order_id\":42}'</info>\n\n  # Start, then wait for terminal state\n  <info>dw workflow:start -t orders.Checkout -i '{\"order_id\":42}' --wait</info>\n\n  # Start with search attributes for visibility filters\n  <info>dw workflow:start -t orders.Checkout --search-attr env=prod --search-attr tier=gold</info>\n\n  # Print the start response as JSON\n  <info>dw workflow:start --type=orders.Checkout --output=json</info>\n\nUse <comment>--output=json</comment> for JSON. <comment>--json</comment> is its alias.\n\n<comment>Advanced behavior:</comment>\n\nStart commands are deduped by <comment>workflow_command_id</comment>. If the\ncaller retries after a network error it must send the same command id so\nthe engine recognises the retry. The <comment>--duplicate-policy</comment>\noption controls what happens when a second start targets an existing\n<comment>workflow_instance_id</comment> (e.g. <comment>reject_duplicate</comment>\nreturns a duplicate outcome, <comment>return_existing_active</comment>\nreturns the existing active run's identity).\n\nThe new run is pinned to the starter process's compatibility marker\n(<comment>DW_V2_CURRENT_COMPATIBILITY</comment>) exactly once at start. Retry\nruns, continue-as-new runs, and child workflows inherit that marker so the\nrun stays inside one compatibility family for its whole lifecycle. Only\nworkers whose <comment>DW_V2_SUPPORTED_COMPATIBILITIES</comment> set includes\nthe run's marker (or the workers-only <comment>*</comment> wildcard) will\nclaim the run's tasks; any other worker rejects the claim at claim time\nwith <comment>compatibility_blocked</comment> or\n<comment>compatibility_unsupported</comment> and the task stays on the queue\nfor a compatible worker to pick up.",
+   "help": "Start a workflow by type. The server accepts JSON input, memo, and\nsearch attributes. With <comment>--wait</comment> the command blocks until\nthe workflow reaches a terminal state and exits with\n<comment>SUCCESS (0)</comment> on completion or <comment>FAILURE (1)</comment> on\nfailure / cancellation / termination.\n\n<comment>Examples:</comment>\n\n  # Start with no input\n  <info>dw workflow:start --type=orders.Checkout</info>\n\n  # Start with JSON input and a custom workflow id\n  <info>dw workflow:start -t orders.Checkout -w chk-42 -i '{\"order_id\":42}'</info>\n\n  # Start, then wait for terminal state\n  <info>dw workflow:start -t orders.Checkout -i '{\"order_id\":42}' --wait</info>\n\n  # Start with search attributes for visibility filters\n  <info>dw workflow:start -t orders.Checkout --search-attr env=prod --search-attr tier=gold</info>\n\n  # Print the start response as JSON\n  <info>dw workflow:start --type=orders.Checkout --output=json</info>\n\nA workflow ID can be used once in a namespace. A second start with the same\nID is refused, also after the workflow has ended. With\n<comment>--duplicate-policy=use-existing</comment>, it returns the run that is\nstill open instead. So choose the ID yourself if you may have to repeat the\ncommand after a lost connection.",
    "definition": {
     "arguments": [],
     "options": {
@@ -16182,7 +16182,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -16218,7 +16218,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Business key",
+      "description": "Your own key for the run, for example an order number",
       "default": null
      },
      "task-queue": {
@@ -16236,7 +16236,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Duplicate-start policy keyed on workflow_command_id (e.g. reject_duplicate, return_existing_active; discover canonical values with server:info)",
+      "description": "What to do when the workflow ID is in use: fail (default), or use-existing to get the run that is still open",
       "default": null
      },
      "memo": {
@@ -16245,7 +16245,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Memo JSON",
+      "description": "Notes about the run, as a JSON object",
       "default": null
      },
      "search-attr": {
@@ -16281,7 +16281,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Dispatch priority (0..9; lower runs first when workers on a shared queue are saturated)",
+      "description": "Priority from 0 to 9. When all workers of the queue are busy, lower numbers run first",
       "default": null
      },
      "fairness-key": {
@@ -16290,7 +16290,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Workload-class identifier (1..64 URL-safe chars) used to rebalance dispatch across classes under contention",
+      "description": "Name of a group, for example a customer. When all workers are busy, the groups take turns",
       "default": null
      },
      "fairness-weight": {
@@ -16299,7 +16299,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Relative weight (1..1000) for the fairness class \u2014 higher weights claim a proportionally larger share of dispatch slots",
+      "description": "Share of the group in relation to the others, 1 to 1000",
       "default": null
      },
      "wait": {
@@ -16482,7 +16482,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -16602,7 +16602,7 @@
    "synopsis": "workflow:update [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--wait [WAIT]] [--run-id [RUN-ID]] [--request-id [REQUEST-ID]] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <workflow-id> <update-name>",
    "aliases": [],
    "hidden": false,
-   "help": "Send a synchronous update to a workflow and wait for the outcome.\n<comment>--wait=accepted</comment> returns when the workflow has\nvalidated the update; <comment>--wait=completed</comment> returns when\nthe handler has finished and a result is available.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:update chk-42 increase_quota -i '{\"by\":10}'</info>\n  <info>dw workflow:update chk-42 increase_quota -i '{\"by\":10}' --wait=completed</info>",
+   "help": "Send an update to a workflow. <comment>--wait=accepted</comment> returns when the workflow has\naccepted the update, <comment>--wait=completed</comment> when its result is available.\nRead the result later with <info>dw workflow:update-outcome</info>. To repeat the command\nafter a lost connection, use the same <comment>--request-id</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:update chk-42 increase_quota -i '{\"by\":10}'</info>\n  <info>dw workflow:update chk-42 increase_quota -i '{\"by\":10}' --wait=completed</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -16663,7 +16663,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -16699,7 +16699,7 @@
       "accept_value": true,
       "is_value_required": false,
       "is_multiple": false,
-      "description": "Durable request identifier for retry/idempotency diagnostics",
+      "description": "Key that makes it safe to repeat the command (1 to 255 characters). dw makes one if you leave it out",
       "default": null
      },
      "json": {
@@ -16880,7 +16880,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -17079,7 +17079,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -17287,7 +17287,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -17470,7 +17470,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -17687,7 +17687,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {
@@ -17869,7 +17869,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Named dw environment to use (overrides $DW_ENV and any env set via `dw env:use`). Hard-fails when the profile does not exist.",
+      "description": "Profile to use, as saved with `dw env:set`. It wins over the DURABLE_WORKFLOW_* variables",
       "default": null
      },
      "output": {

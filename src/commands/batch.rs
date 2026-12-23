@@ -23,18 +23,24 @@ use std::time::{Duration, Instant};
 
 /// The most targets one batch may select.
 const MAX_LIMIT: i64 = 1000;
+
 /// Requests per target, counting the first, while the Server reports pressure.
 const MAX_ATTEMPTS: u64 = 3;
+
 /// The longest a batch waits on `Retry-After` before retrying.
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
+
 /// The wait under pressure when the Server gives no `Retry-After`.
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(1);
 const MAX_RATE: i64 = 100;
+
 /// The SDK's own per-request timeout; a deadline only ever shortens it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// A request does not start with less than this left before the deadline:
 /// its capped timeout would likely turn it into an unknown outcome.
 const MIN_REQUEST_WINDOW: Duration = Duration::from_millis(500);
+
 /// The longest `--deadline` accepted.
 const MAX_DEADLINE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const SELECTION_NOTE: &str = "Visibility pages are not a transactional snapshot: these are the workflows and runs observed while paging. Resume never relists.";
@@ -160,7 +166,7 @@ pub fn resume(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out("<comment>Batch resume aborted.</comment>");
         return Ok(0);
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let stopped = dispatch(context, &mut manifest, rate, deadline)?;
     report(&manifest, context.mode, stopped.as_ref(), "Batch resumed")
 }
@@ -190,7 +196,7 @@ fn start(
     let deadline = deadline(input)?;
     let json_mode = context.mode.machine_readable();
     require_yes_for_json(input, json_mode)?;
-    let info = context.preflight(false)?;
+    let info = context.preflight()?;
     check(&info)?;
     let Filters {
         workflow_type,

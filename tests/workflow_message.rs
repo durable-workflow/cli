@@ -82,7 +82,7 @@ struct Server {
 
 impl Server {
     fn new(replies: Vec<Reply>) -> Self {
-        Self::with_info(php_info(), replies)
+        Self::with_info(info(), replies)
     }
 
     /// A Server that answers cluster info with `info`.
@@ -144,12 +144,9 @@ impl Server {
     }
 }
 
-/// Published PHP Server 2.11.8 cluster info.
-fn php_info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+/// Cluster info of a current Server.
+fn info() -> Value {
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn read_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
@@ -685,14 +682,6 @@ fn query_labels_protected_results_and_keeps_the_machine_envelope() {
     assert_eq!(json["result"], Value::Null);
 }
 
-/// Cluster info of a Server with the update outcome read route (native
-/// Server 3.6.0, Server #1131).
-fn outcome_info() -> Value {
-    let mut info = php_info();
-    info["capabilities"] = json!({"update_outcome_reads": true});
-    info
-}
-
 /// An update receipt as native Server answers a read, with `fields` on top.
 fn receipt(fields: Value) -> Value {
     let mut receipt = json!({
@@ -741,7 +730,7 @@ fn update_outcome_reads_a_completed_result_once_without_resubmitting() {
         "result_envelope": envelope,
         "closed_at": "2026-11-13T10:00:02.000000Z",
     }));
-    let server = Server::with_info(outcome_info(), vec![ok(completed)]);
+    let server = Server::new(vec![ok(completed)]);
     let output = scratch.run(
         &server.url,
         &["workflow:update-outcome", "chk-42", "upd-1", "--json"],
@@ -783,7 +772,7 @@ fn update_outcome_labels_protected_and_unavailable_external_payloads() {
         ),
     ] {
         let server = Server::with_info(
-            outcome_info(),
+            info(),
             vec![ok(receipt(json!({
                 "update_status": "completed",
                 "result_envelope": envelope,
@@ -804,7 +793,7 @@ fn update_outcome_keeps_a_completed_null_result_distinct_from_pending() {
     let scratch = Scratch::new();
     let null_result = json!({"codec": "json", "blob": "null"});
     let server = Server::with_info(
-        outcome_info(),
+        info(),
         vec![ok(receipt(json!({
             "update_status": "completed",
             "result_envelope": null_result,
@@ -831,7 +820,7 @@ fn update_outcome_keeps_a_completed_null_result_distinct_from_pending() {
 fn update_outcome_reports_a_pending_update_and_how_to_wait_for_it() {
     let scratch = Scratch::new();
     let server = Server::with_info(
-        outcome_info(),
+        info(),
         vec![reply(
             202,
             receipt(json!({
@@ -887,7 +876,7 @@ fn update_outcome_reports_a_pending_update_and_how_to_wait_for_it() {
 fn update_outcome_reports_a_failed_update_as_an_error() {
     let scratch = Scratch::new();
     let server = Server::with_info(
-        outcome_info(),
+        info(),
         vec![reply(
             422,
             receipt(json!({
@@ -932,7 +921,7 @@ fn update_outcome_reports_a_failed_update_as_an_error() {
 fn update_outcome_not_found_exits_5_and_does_not_claim_the_update_never_existed() {
     let scratch = Scratch::new();
     let server = Server::with_info(
-        outcome_info(),
+        info(),
         vec![reply(
             404,
             json!({
@@ -973,55 +962,9 @@ fn update_outcome_not_found_exits_5_and_does_not_claim_the_update_never_existed(
 }
 
 #[test]
-fn update_outcome_is_refused_before_any_request_without_the_capability() {
-    let scratch = Scratch::new();
-    let mut not_advertised = php_info();
-    not_advertised["capabilities"] = json!({"update_outcome_reads": false});
-    for info in [php_info(), not_advertised] {
-        let server = Server::with_info(info.clone(), vec![ok(receipt(json!({})))]);
-        let output = scratch.run(
-            &server.url,
-            &[
-                "workflow:update-outcome",
-                "chk-42",
-                "upd-1",
-                "--wait=completed",
-            ],
-        );
-        assert_eq!(output.status.code(), Some(8), "{output:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            stderr.contains("does not advertise capabilities.update_outcome_reads"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("dw never sends the update again in place of a read"),
-            "{stderr}"
-        );
-
-        let output = scratch.run(
-            &server.url,
-            &["workflow:update-outcome", "chk-42", "upd-1", "--json"],
-        );
-        assert_eq!(output.status.code(), Some(8), "{output:?}");
-        let error = stdout_json(&output);
-        assert_eq!(error["exit_code"], 8);
-        assert_eq!(
-            error["compatibility"]["detail"],
-            "server did not advertise capabilities.update_outcome_reads."
-        );
-        assert!(
-            server.lines().is_empty(),
-            "no read and no update: {:?}",
-            server.lines()
-        );
-    }
-}
-
-#[test]
 fn update_outcome_refuses_bad_wait_options_and_a_mismatched_receipt() {
     let scratch = Scratch::new();
-    let server = Server::with_info(outcome_info(), vec![ok(receipt(json!({})))]);
+    let server = Server::new(vec![ok(receipt(json!({})))]);
     for args in [
         vec!["workflow:update-outcome", "chk-42", "upd-1", "--wait=later"],
         vec![
@@ -1061,7 +1004,7 @@ fn update_outcome_refuses_bad_wait_options_and_a_mismatched_receipt() {
 }
 
 #[test]
-fn update_points_an_unfinished_update_at_update_outcome_only_when_the_server_can_read_it() {
+fn update_points_an_unfinished_update_at_update_outcome() {
     let scratch = Scratch::new();
     let accepted = receipt(json!({
         "wait_for": "completed",
@@ -1075,7 +1018,7 @@ fn update_points_an_unfinished_update_at_update_outcome_only_when_the_server_can
         "--wait=completed",
         "--request-id=quota-1",
     ];
-    let server = Server::with_info(outcome_info(), vec![reply(202, accepted.clone())]);
+    let server = Server::new(vec![reply(202, accepted)]);
     let output = scratch.run(&server.url, &args);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -1087,12 +1030,6 @@ fn update_points_an_unfinished_update_at_update_outcome_only_when_the_server_can
         stdout.contains("dw workflow:update-outcome chk-42 upd-1 --wait=completed"),
         "{stdout}"
     );
-
-    let server = Server::with_info(php_info(), vec![reply(202, accepted)]);
-    let output = scratch.run(&server.url, &args);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(!stdout.contains("workflow:update-outcome"), "{stdout}");
 }
 
 fn refusal_ids(error: &Value) -> Vec<String> {
@@ -1236,14 +1173,14 @@ fn other_conflicts_keep_exit_2() {
 }
 
 #[test]
-fn a_legacy_unverified_receipt_is_not_shown_as_a_verified_match() {
+fn an_unverified_receipt_is_not_shown_as_a_verified_match() {
     let scratch = Scratch::new();
     let server = Server::new(vec![ok(json!({
         "workflow_id": "chk-42",
         "signal_name": "approve",
         "outcome": "signal_received",
-        "command_id": "cmd-legacy",
-        "request_id": "legacy-key",
+        "command_id": "cmd-old",
+        "request_id": "old-key",
         "retained": true,
         "intent_verified": false,
         "control_plane": contract("signal", json!({})),
@@ -1254,24 +1191,19 @@ fn a_legacy_unverified_receipt_is_not_shown_as_a_verified_match() {
             "workflow:signal",
             "chk-42",
             "approve",
-            "--request-id=legacy-key",
+            "--request-id=old-key",
         ],
     );
     assert_eq!(human.status.code(), Some(0), "{human:?}");
     let stdout = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        stdout.contains(
-            "Intent Verified: no (legacy receipt; the Server did not compare this command's intent with it)"
-        ),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Intent Verified: no"), "{stdout}");
     let json = scratch.run(
         &server.url,
         &[
             "workflow:signal",
             "chk-42",
             "approve",
-            "--request-id=legacy-key",
+            "--request-id=old-key",
             "--json",
         ],
     );

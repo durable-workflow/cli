@@ -1,11 +1,9 @@
 //! Command and application descriptions (`dw help`, `--help`, `dw list`) in
-//! the formats 2.x offers: txt (with `--raw`), json, md and xml. Ported from
+//! two formats: txt (with `--raw`) and json. Ported from
 //! Symfony Console's descriptors and rendered from the 2.x catalog.
 
 mod json;
-mod markdown;
 mod txt;
-mod xml;
 
 use crate::catalog::{self, Entry};
 use serde_json::Value;
@@ -177,9 +175,6 @@ fn completion_help(path: &str, name: &str) -> String {
 
 /// The processed help text, styles still in place.
 fn processed_help(entry: &Entry) -> String {
-    if entry.name == "runtime:check" {
-        return crate::commands::runtime::HELP.into();
-    }
     let (path, name) = program();
     if entry.name == "completion" {
         return completion_help(&path, &name);
@@ -326,8 +321,6 @@ impl ApplicationView {
 pub enum Format {
     Txt,
     Json,
-    Md,
-    Xml,
 }
 
 impl Format {
@@ -335,8 +328,6 @@ impl Format {
         match value {
             "txt" => Some(Format::Txt),
             "json" => Some(Format::Json),
-            "md" => Some(Format::Md),
-            "xml" => Some(Format::Xml),
             _ => None,
         }
     }
@@ -353,8 +344,6 @@ pub fn describe_command(entry: &Entry, format: Format, raw: bool) -> String {
     match format {
         Format::Txt => txt::command(&view, raw),
         Format::Json => json::command(&view),
-        Format::Md => markdown::command(&view),
-        Format::Xml => xml::command(&view),
     }
 }
 
@@ -374,8 +363,6 @@ pub fn describe_application(
     match format {
         Format::Txt => txt::application(namespace, raw),
         Format::Json => json::application(namespace, short),
-        Format::Md => markdown::application(namespace, short),
-        Format::Xml => xml::application(namespace, short),
     }
 }
 

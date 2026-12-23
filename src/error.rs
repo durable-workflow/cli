@@ -201,9 +201,6 @@ impl ErrorContext<'_> {
 /// The Server's refusal reason for a request ID it already holds for a
 /// different command.
 const REQUEST_ID_CONFLICT_REASON: &str = "request_id_conflict";
-/// Native 3.50.0 and later: a lease request without the lease owner's
-/// current worker registration token.
-const LEASE_CREDENTIAL_MISMATCH_REASON: &str = "lease_credential_mismatch";
 
 /// The Server's refusal reason for a request ID that matches more than one
 /// retained command, so no receipt can be selected.
@@ -335,12 +332,6 @@ fn retention_plan_recommendation(error: &CliError, context: &ErrorContext) -> Op
             "severity": "error",
             "message": "Nothing was applied: this policy makes closed runs eligible for pruning that the current policy keeps, and pruning is irreversible. Review the plan's newly_eligible runs, then repeat the command with --confirm-retroactive-pruning.",
         })),
-        (404, reason) if reason != Some("namespace_not_found") => Some(json!({
-            "id": "retention_plan.unsupported",
-            "severity": "error",
-            "message": "This Server has no retention plan route. Previewing a retention policy and the guarded apply need native Durable Workflow Server 3.30.0 or later; on an older Server, dw namespace:update activates a policy at once, without a plan.",
-            "command": "dw server:info",
-        })),
         _ => None,
     }
 }
@@ -352,13 +343,6 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
         status: 409, body, ..
     } = error
     {
-        if error.reason() == Some(LEASE_CREDENTIAL_MISMATCH_REASON) {
-            return vec![item(
-                "worker.registration_token",
-                "The Server requires the lease owner's current worker registration token. Pass the registration_token that dw worker:register returned with --registration-token or $DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN. Registering the worker again replaces the token.",
-                help,
-            )];
-        }
         if error.reason() == Some(REQUEST_ID_CONFLICT_REASON) {
             let empty = Map::new();
             let body = body.as_ref().unwrap_or(&empty);

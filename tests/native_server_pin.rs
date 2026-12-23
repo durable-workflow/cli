@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 const SERVER: &str = "https://github.com/durable-workflow/server";
+
 /// The Server crate and the dependency patches it is reviewed with.
 const SOURCES: [&str; 4] = [
     "durable-workflow-server",

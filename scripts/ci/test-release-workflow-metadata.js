@@ -9,7 +9,7 @@ const test = require('node:test');
 const repository = path.resolve(__dirname, '../..');
 const resolver = path.join(__dirname, 'release-version.js');
 const workflowPath = path.join(repository, '.github/workflows/release-rust.yml');
-const {releaseImplementation, releaseMetadata} = require('./release-version');
+const {releaseMetadata} = require('./release-version');
 
 function workflowShell(marker) {
   const source = fs.readFileSync(workflowPath, 'utf8').split(marker)[1];
@@ -113,17 +113,7 @@ else exit 99; fi
   });
 }
 
-test('2.3.x and 2.4.x stay with the maintenance branch; 2.5.0 and later release here', () => {
-  for (const [version, implementation] of [
-    ['2.3.7', 'php'], ['2.4.99', 'php'], ['2.5.0-rc.1', 'rust'],
-    ['2.5.0', 'rust'], ['2.10.0', 'rust'], ['3.0.0', 'rust'],
-  ]) {
-    assert.equal(releaseImplementation(version), implementation, version);
-  }
-  assert.equal(releaseImplementation('invalid'), null);
-});
-
-test('maintenance metadata preserves a newer latest release and prerelease state', () => {
+test('metadata preserves a newer latest release and prerelease state', () => {
   assert.deepEqual(releaseMetadata('2.3.7', '2.5.0'), {prerelease: false, makeLatest: false});
   assert.deepEqual(releaseMetadata('2.3.7', '2.3.6'), {prerelease: false, makeLatest: true});
   assert.deepEqual(releaseMetadata('2.3.7-rc.1', '2.3.6'), {prerelease: true, makeLatest: false});

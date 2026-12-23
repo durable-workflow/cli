@@ -195,63 +195,8 @@ impl Context {
         ]))
     }
 
-    /// One worker-protocol request (`/worker/...`), checked as 2.x checks
-    /// it: a successful response must echo a compatible
-    /// `X-Durable-Workflow-Protocol-Version` header and the same
-    /// `protocol_version` in its body. `path` names the request in errors.
-    pub fn worker_request(&self, request: RawRequest, path: &str) -> Result<Value, CliError> {
-        let request = request
-            .protocol_version(compat::worker_protocol_version())
-            .control_plane_version(compat::control_plane_version());
-        let response = self.runtime.block_on(async {
-            self.sdk()?
-                .control_plane_request(request)
-                .await
-                .map_err(map_error)
-        })?;
-        let status = response.status();
-        let body = Value::Object(crate::php::array_map(decode_body(&response)));
-        if status >= 400 {
-            let mut error = CliError::from_http(status, &crate::php::json_encode(&body));
-            if status == 403 && self.managed_namespace() {
-                if let CliError::Http { message, .. } = &mut error {
-                    message.push_str(" This worker-protocol operation requires a worker runtime credential; a client runtime credential cannot be used.");
-                }
-            }
-            return Err(error);
-        }
-        let client = compat::worker_protocol_version();
-        let version = response
-            .protocol_version()
-            .map(crate::php::trim)
-            .filter(|version| !version.is_empty());
-        let Some(version) = version
-            .filter(|version| compat::is_compatible_worker_protocol_version(&client, version))
-        else {
-            return Err(CliError::Failure(format!(
-                "Server error: invalid worker-protocol response version for [{path}]; expected same-major server minor compatible with [{client}], got [{}].",
-                version.unwrap_or("missing")
-            )));
-        };
-        let body_version = body.get("protocol_version");
-        let body_version = crate::php::is_scalar(body_version)
-            .then(|| crate::php::to_string(body_version))
-            .map(|text| crate::php::trim(&text).to_owned());
-        if !body_version.as_deref().is_some_and(|body_version| {
-            body_version == version
-                && compat::is_compatible_worker_protocol_version(&client, body_version)
-        }) {
-            return Err(CliError::Failure(format!(
-                "Server error: invalid worker-protocol response body for [{path}]; expected protocol_version same-major compatible with [{client}]."
-            )));
-        }
-        Ok(body)
-    }
-
     fn namespace_request(&self, request: RawRequest) -> Result<Value, CliError> {
-        let request = request
-            .protocol_version(compat::worker_protocol_version())
-            .control_plane_version(compat::control_plane_version());
+        let request = request.control_plane_version(compat::CONTROL_PLANE_VERSION);
         let response = self.runtime.block_on(async {
             self.sdk()?
                 .control_plane_request(request)
@@ -309,9 +254,7 @@ impl Context {
         request: RawRequest,
         path: &str,
     ) -> (Result<Value, CliError>, Option<u64>) {
-        let request = request
-            .protocol_version(compat::worker_protocol_version())
-            .control_plane_version(compat::control_plane_version());
+        let request = request.control_plane_version(compat::CONTROL_PLANE_VERSION);
         let response = match self.runtime.block_on(async {
             self.sdk()?
                 .control_plane_request(request)
@@ -374,18 +317,17 @@ impl Context {
     /// The 2.x preflight every server command except `doctor`,
     /// `server:health` and `server:start-dev` runs before its first request:
     /// refuse with exit 8 when the Server is outside what this CLI supports.
-    pub fn preflight(&self, include_worker_protocol: bool) -> Result<Value, CliError> {
+    pub fn preflight(&self) -> Result<Value, CliError> {
         let info = self.cluster_info(Some(PREFLIGHT_TIMEOUT))?;
-        compat::assert_compatible(&info, build_info::version(), include_worker_protocol)
-            .map_err(CliError::Compatibility)?;
+        compat::assert_compatible(&info, build_info::version()).map_err(CliError::Compatibility)?;
         Ok(info)
     }
 
     /// The 2.x session warning: the first compatibility warning, on stderr,
     /// before the command runs. Any failure to fetch cluster info is ignored.
-    pub fn warn_if_incompatible(&self, include_worker_protocol: bool, literal: bool) {
+    pub fn warn_if_incompatible(&self, literal: bool) {
         if let Ok(info) = self.cluster_info(Some(PREFLIGHT_TIMEOUT)) {
-            write_warning(&info, include_worker_protocol, literal);
+            write_warning(&info, literal);
         }
     }
 }
@@ -455,14 +397,12 @@ fn warn_token_withheld(profile: &str, server: &str) {
     });
 }
 
-pub fn warn_first(info: &Value, include_worker_protocol: bool) {
-    write_warning(info, include_worker_protocol, false);
+pub fn warn_first(info: &Value) {
+    write_warning(info, false);
 }
 
-fn write_warning(info: &Value, include_worker_protocol: bool, literal: bool) {
-    if let Some(warning) =
-        compat::warnings(info, build_info::version(), include_worker_protocol).first()
-    {
+fn write_warning(info: &Value, literal: bool) {
+    if let Some(warning) = compat::warnings(info, build_info::version()).first() {
         let warning = if literal {
             crate::formatter::display_text(warning)
         } else {
@@ -474,15 +414,6 @@ fn write_warning(info: &Value, include_worker_protocol: bool, literal: bool) {
             compat::WARNING_SUFFIX
         ));
     }
-}
-
-/// Commands whose compatibility checks include the worker protocol.
-pub fn uses_worker_protocol(command: &str) -> bool {
-    command.starts_with("worker:")
-        || command.starts_with("workflow-task:")
-        || command.starts_with("query-task:")
-        || command.starts_with("activity-task:")
-        || matches!(command, "activity:complete" | "activity:fail")
 }
 
 /// The response body as 2.x's `json_decode($content, true)` reads it: up to
@@ -504,20 +435,5 @@ pub fn map_error(error: SdkError) -> CliError {
         ),
         SdkError::InvalidRawRequest(message) => CliError::Invalid(message),
         other => CliError::Failure(other.to_string()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn worker_protocol_commands_match_2x() {
-        assert!(uses_worker_protocol("worker:list"));
-        assert!(uses_worker_protocol("workflow-task:poll"));
-        assert!(uses_worker_protocol("activity:fail"));
-        assert!(uses_worker_protocol("activity-task:poll"));
-        assert!(!uses_worker_protocol("activity:list"));
-        assert!(!uses_worker_protocol("server:info"));
     }
 }

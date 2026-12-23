@@ -63,6 +63,7 @@ enum Reply {
     Redirect(String),
     Drop,
 }
+
 struct Server {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
@@ -151,14 +152,11 @@ impl Drop for Server {
         self.thread.take().unwrap().join().unwrap();
     }
 }
+
 fn info() -> Value {
-    let mut info: Value = serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap();
-    info["capabilities"]["workflow_version_usage"] = json!(true);
-    info
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
+
 fn page() -> Value {
     json!({"schema_version":1,"namespace":"orders","workflow_type":"orders.process","change_id":"billing-v2","min_version":1,"state":null,"consistency":"live","through_run_id":"run-z",
         "counts":{"total":5,"legacy":1,"current":1,"unknown":3},
@@ -170,6 +168,7 @@ fn page() -> Value {
             {"instance_id":"wf-5","run_id":"run-e","status":"waiting","state":"unknown","recorded_version":null,"unknown_reason":"history_invalid"}],
         "limit":50,"returned_count":5,"has_more":false,"next_cursor":null})
 }
+
 fn args() -> Vec<&'static str> {
     vec![
         "orders.process",
@@ -178,6 +177,7 @@ fn args() -> Vec<&'static str> {
         "--namespace=orders",
     ]
 }
+
 fn success(output: &Output) -> Value {
     assert_eq!(
         output.status.code(),
@@ -187,6 +187,7 @@ fn success(output: &Output) -> Value {
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
+
 fn assert_failed(output: &Output) {
     assert!(
         !output.status.success(),
@@ -366,43 +367,6 @@ fn encodes_exact_query_values_and_namespace_without_following_cursor() {
     assert_eq!(values.get("limit").unwrap(), "1");
     assert_eq!(values.get("state").unwrap(), "unknown");
     assert_eq!(values.len(), 6);
-}
-
-#[test]
-fn requires_literal_true_capability_before_usage_request() {
-    let scratch = Scratch::new();
-    for capability in [
-        Value::Null,
-        json!(false),
-        json!("true"),
-        json!(1),
-        json!({"supported":true}),
-    ] {
-        let mut cluster = info();
-        cluster["capabilities"]["workflow_version_usage"] = capability;
-        let server = Server::new(cluster, Reply::Json(200, page()));
-        let mut query = args();
-        query.push("--output=json");
-        let output = scratch.run(&server, &query);
-        assert_eq!(output.status.code(), Some(8));
-        assert_failed(&output);
-        assert!(format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        )
-        .contains("workflow_version_usage"));
-        assert!(server.usage().is_empty());
-        assert_eq!(server.requests().len(), 1);
-    }
-    let mut cluster = info();
-    cluster["capabilities"]
-        .as_object_mut()
-        .unwrap()
-        .remove("workflow_version_usage");
-    let server = Server::new(cluster, Reply::Json(200, page()));
-    assert_eq!(scratch.run(&server, &args()).status.code(), Some(8));
-    assert!(server.usage().is_empty());
 }
 
 #[test]

@@ -87,7 +87,7 @@ enum Reply {
 
 type Route = dyn Fn(&str, usize) -> Reply + Send + Sync;
 
-/// Cluster info is always the published PHP 2.11.8 document. Every other
+/// Cluster info is always the document of a current Server. Every other
 /// request goes to `route` with its request line and how many requests
 /// with that line came before it.
 struct Server {
@@ -182,10 +182,7 @@ impl Server {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn contract(operation: &str) -> Value {

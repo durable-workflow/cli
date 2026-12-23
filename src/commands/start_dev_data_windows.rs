@@ -41,6 +41,7 @@ impl Drop for Local {
         }
     }
 }
+
 struct Token(HANDLE);
 impl Drop for Token {
     fn drop(&mut self) {

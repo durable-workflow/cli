@@ -18,7 +18,7 @@ pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
     let query = non_blank(input, "query")?;
     let page_size = bounded_integer(input, "limit", 200)?;
     let next_page_token = non_blank(input, "next-page-token")?;
-    context.preflight(false)?;
+    context.preflight()?;
     let mut request = RawRequest::get(["schedules"]);
     for (name, value) in [
         ("status", status.map(str::to_owned)),
@@ -108,7 +108,7 @@ pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
 
 pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
     let schedule_id = input.arg("schedule-id").unwrap_or_default();
-    context.preflight(false)?;
+    context.preflight()?;
     let result = with_namespace(
         context.resource_request(RawRequest::get(["schedules", schedule_id]))?,
         &context.connection.namespace,
@@ -181,7 +181,7 @@ pub fn history(context: &Context, input: &Input) -> Result<i32, CliError> {
         }
     };
     let fetch_all = input.flag("all");
-    context.preflight(false)?;
+    context.preflight()?;
 
     let mut events = Vec::new();
     let mut namespace = json!(context.connection.namespace);
@@ -306,7 +306,7 @@ pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
         "paused": input.flag("paused"),
         "note": input.opt("note").flatten(),
     });
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(body, &[arguments.as_ref()])?;
     let result = with_namespace(
         context.resource_request(RawRequest::post(["schedules"]).json(body))?,
@@ -373,7 +373,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
                 .into(),
         ));
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(Value::Object(body), &[arguments.as_ref()])?;
     let result =
         context.resource_request(RawRequest::put(["schedules", schedule_id]).json(body))?;
@@ -386,7 +386,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
 
 pub fn delete(context: &Context, input: &Input) -> Result<i32, CliError> {
     let schedule_id = input.arg("schedule-id").unwrap_or_default();
-    context.preflight(false)?;
+    context.preflight()?;
     let result = context.resource_request(RawRequest::delete(["schedules", schedule_id]))?;
     mutation_result(
         context,
@@ -411,7 +411,7 @@ fn state_change(
 ) -> Result<i32, CliError> {
     let schedule_id = input.arg("schedule-id").unwrap_or_default();
     let body = optional_fields(input, &[("note", "note")]);
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(body, &[])?;
     let result =
         context.resource_request(RawRequest::post(["schedules", schedule_id, verb]).json(body))?;
@@ -425,7 +425,7 @@ fn state_change(
 pub fn trigger(context: &Context, input: &Input) -> Result<i32, CliError> {
     let schedule_id = input.arg("schedule-id").unwrap_or_default();
     let body = optional_fields(input, &[("overlap-policy", "overlap_policy")]);
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(body, &[])?;
     let result = with_namespace(
         context
@@ -494,7 +494,7 @@ pub fn backfill(context: &Context, input: &Input) -> Result<i32, CliError> {
             ("overlap-policy", "overlap_policy"),
         ],
     );
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(body, &[])?;
     let result = context
         .resource_request(RawRequest::post(["schedules", schedule_id, "backfill"]).json(body))?;

@@ -130,9 +130,9 @@ pub fn normalize(
     status: u16,
     path: &str,
 ) -> Result<Value, String> {
-    let expected = compat::control_plane_version();
+    let expected = compat::CONTROL_PLANE_VERSION;
     let version = version.map(php::trim).filter(|value| !value.is_empty());
-    if version != Some(expected.as_str()) {
+    if version != Some(expected) {
         return Err(format!("Server error: invalid control-plane response version for [{path}]; expected [{expected}], got [{}].", version.unwrap_or("missing")));
     }
     let mut body = php::array_map(body);
@@ -187,7 +187,10 @@ pub fn normalize(
         body.insert("update_id".into(), Value::String(update_id));
     }
     if body.get("control_plane_version").is_none_or(Value::is_null) {
-        body.insert("control_plane_version".into(), Value::String(expected));
+        body.insert(
+            "control_plane_version".into(),
+            Value::String(expected.into()),
+        );
     }
     Ok(Value::Object(body))
 }
@@ -215,8 +218,7 @@ pub fn bind_runs(body: Value, workflow_id: &str) -> Result<Value, String> {
         let fields = record.as_object().ok_or_else(|| {
             format!("Server error: run-list response for [{path}] contains an invalid run record.")
         })?;
-        // Published PHP Server 2.11.8 omits this field. Such rows inherit the
-        // verified envelope; any explicit identity must match without coercion.
+        // A row may omit this field; an explicit identity must match.
         if fields
             .get("workflow_id")
             .is_some_and(|value| value.as_str() != Some(workflow_id))

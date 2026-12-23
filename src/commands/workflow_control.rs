@@ -20,6 +20,7 @@ use std::io::{BufRead, Write};
 
 /// Most workflows one visibility page may return to a batch selection.
 const BATCH_PAGE_SIZE: i64 = 200;
+
 /// The exit code 2.x records for a target it could not address.
 const COMPATIBILITY_EXIT: i64 = 8;
 
@@ -58,7 +59,7 @@ fn run_command(
     action: &str,
     title: &str,
 ) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let run_id = input.opt("run-id").flatten();
     let (segments, path) = match run_id {
         Some(run_id) => (
@@ -75,7 +76,7 @@ fn run_command(
 }
 
 pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let result = post(
         context,
@@ -87,7 +88,7 @@ pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn repair(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let result = post(
         context,
@@ -99,7 +100,7 @@ pub fn repair(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let run_id = input.arg("run-id").unwrap_or_default();
     let body = match input.opt("request-id").flatten() {
@@ -143,7 +144,7 @@ pub fn migrate_v1(context: &Context, input: &Input) -> Result<i32, CliError> {
         .filter(|source| !source.is_empty())
         .ok_or_else(|| CliError::Invalid("--source-id is required.".into()))?;
     let projection = read_projection(input.arg("projection").unwrap_or_default())?;
-    context.preflight(false)?;
+    context.preflight()?;
     let body = json!({
         "source_id": source_id,
         "workflow": php_json::php_array_shape(projection),
@@ -366,7 +367,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             "--yes is required when using --all-matching with --json.".into(),
         ));
     }
-    let info = context.preflight(false)?;
+    let info = context.preflight()?;
     let namespace = context.connection.namespace.clone();
     let Filters {
         workflow_type,

@@ -69,7 +69,7 @@ fn ok(body: Value) -> Reply {
     }
 }
 
-/// Cluster info is always the published PHP 2.11.8 document. Every other
+/// Cluster info is always the document of a current Server. Every other
 /// request takes the next queued reply; the last one repeats.
 struct Server {
     url: String,
@@ -143,10 +143,7 @@ impl Server {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn contract(operation: &str) -> Value {

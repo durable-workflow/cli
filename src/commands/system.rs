@@ -44,13 +44,13 @@ fn pass_body(fields: Map<String, Value>) -> Value {
 }
 
 fn pass(context: &Context, segments: &[&str], body: Value) -> Result<Value, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(body, &[])?;
     context.resource_request(RawRequest::post(segments.iter().copied()).json(body))
 }
 
 fn get(context: &Context, segments: &[&str]) -> Result<Value, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     context.resource_request(RawRequest::get(segments.iter().copied()))
 }
 
@@ -523,7 +523,7 @@ pub fn bridge_webhook(context: &Context, input: &Input) -> Result<i32, CliError>
     if let Some(correlation) = &correlation {
         body.insert("correlation".into(), correlation.value.clone());
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let body = payload::request_body(
         Value::Object(body),
         &[Some(&target), input_payload.as_ref(), correlation.as_ref()],

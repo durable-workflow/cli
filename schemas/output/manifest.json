@@ -20,26 +20,12 @@
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-debug.schema.json",
       "sha256": "sha256:657915b4c64e25b6cb4cd4a4dd412d5ae8490b37c89a43a8636b600345a535e8"
     },
-    "activity:complete": {
-      "output": "--json",
-      "schema": "schemas/output/activity-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity-task-result.schema.json",
-      "sha256": "sha256:99abbd0b7f9d289bfd7f21b7b863a2aca1237333b7c4d920f414fcbca60daf22"
-    },
     "activity:describe": {
       "output": "--json",
       "schema": "schemas/output/activity.schema.json",
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity.schema.json",
       "sha256": "sha256:0ab45653bab605df47fe886b84c47ebb176ab1909c162b5063bf6d88a5f5b272"
-    },
-    "activity:fail": {
-      "output": "--json",
-      "schema": "schemas/output/activity-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/activity-task-result.schema.json",
-      "sha256": "sha256:99abbd0b7f9d289bfd7f21b7b863a2aca1237333b7c4d920f414fcbca60daf22"
     },
     "activity:list": {
       "output": "--json",
@@ -138,27 +124,6 @@
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/namespace.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/namespace.schema.json",
       "sha256": "sha256:3eaf767a7579af98beb5d42fe88f303261e0ce0c63560a99f9da59e3c460de01"
-    },
-    "query-task:complete": {
-      "output": "--json",
-      "schema": "schemas/output/query-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-result.schema.json",
-      "sha256": "sha256:24e9deb177b638fa217d6499684f18ad7adb12d86a6fa42ff3b3e2e22e00e992"
-    },
-    "query-task:fail": {
-      "output": "--json",
-      "schema": "schemas/output/query-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-result.schema.json",
-      "sha256": "sha256:24e9deb177b638fa217d6499684f18ad7adb12d86a6fa42ff3b3e2e22e00e992"
-    },
-    "query-task:poll": {
-      "output": "--json",
-      "schema": "schemas/output/query-task-poll.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-poll.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/query-task-poll.schema.json",
-      "sha256": "sha256:962910e2c1ecf080faf19d93d3f382685bb7d979af2ee576a7560729409cf321"
     },
     "namespace:set-storage-driver": {
       "output": "--json",
@@ -398,13 +363,6 @@
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/task-queue-list.schema.json",
       "sha256": "sha256:4bf7b484f3a729841cb5651236c127bf55a9db43acc870f3786d984aeaca8561"
     },
-    "worker:register": {
-      "output": "--json",
-      "schema": "schemas/output/worker-operation.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/worker-operation.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/worker-operation.schema.json",
-      "sha256": "sha256:151c7d04f1abc1c6a9c609d35bedd511de6455b340aaa6bda7500a158e9045d8"
-    },
     "worker:deregister": {
       "output": "--json",
       "schema": "schemas/output/worker-operation.schema.json",
@@ -432,34 +390,6 @@
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-operation.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-operation.schema.json",
       "sha256": "sha256:93efb18f800af21ee4c6acf4d26aa17b84528645f7c7e45e4784d91cdeebf2eb"
-    },
-    "workflow-task:complete": {
-      "output": "--json",
-      "schema": "schemas/output/workflow-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-result.schema.json",
-      "sha256": "sha256:d1e887263a1fbdfa65df2ae3e10f4771a5b5a87bfd43ee4ea9ce150a73938eb6"
-    },
-    "workflow-task:fail": {
-      "output": "--json",
-      "schema": "schemas/output/workflow-task-result.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-result.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-result.schema.json",
-      "sha256": "sha256:d1e887263a1fbdfa65df2ae3e10f4771a5b5a87bfd43ee4ea9ce150a73938eb6"
-    },
-    "workflow-task:history": {
-      "output": "--json",
-      "schema": "schemas/output/workflow-task-history.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-history.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-history.schema.json",
-      "sha256": "sha256:45d6ba4115ef0b48e5133233a93a14ce64c08868cd540109f6ae51887c06b26c"
-    },
-    "workflow-task:poll": {
-      "output": "--json",
-      "schema": "schemas/output/workflow-task-poll.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-poll.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-task-poll.schema.json",
-      "sha256": "sha256:858c079a97708e43068bf4729c060eaf88c6315eb4f695862367cf07007f5491"
     },
     "workflow:cancel": {
       "output": "--json",

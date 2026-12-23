@@ -187,10 +187,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> String {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn contract(operation: &str) -> Value {

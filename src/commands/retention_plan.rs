@@ -29,7 +29,7 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
             body.insert(option.replace('-', "_"), json!(limit));
         }
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let result = context.resource_request(
         RawRequest::post(["namespaces", name, "retention-plan"]).json(Value::Object(body)),
     )?;
@@ -217,7 +217,7 @@ pub fn apply(context: &Context, input: &Input) -> Result<i32, CliError> {
         "confirm_retroactive_pruning".into(),
         json!(input.flag("confirm-retroactive-pruning")),
     );
-    context.preflight(false)?;
+    context.preflight()?;
     let result = context.resource_request(
         RawRequest::post(["namespaces", name, "retention-plan", "apply"]).json(Value::Object(body)),
     )?;

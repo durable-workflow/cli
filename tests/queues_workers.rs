@@ -1,5 +1,5 @@
 //! search-attribute:*, storage:test, namespace:set-storage-driver,
-//! task-queue:* and worker:* against a loopback Server that answers each
+//! task-queue:*, worker:* and activity:* against a loopback Server that answers each
 //! request from a queue, so request counts, paths and bodies are observable.
 
 use serde_json::{json, Value};
@@ -176,10 +176,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> String {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn json_stdout(output: &Output) -> Value {
@@ -212,6 +209,14 @@ fn names_are_single_encoded_path_segments() {
             "DELETE /prefix/api/workers/w%3F1 HTTP/1.1",
         ),
         (
+            vec!["activity:describe", "a/1?x"],
+            "GET /prefix/api/activities/a%2F1%3Fx HTTP/1.1",
+        ),
+        (
+            vec!["activity:list", "--status=failed", "--next-page-token=t/2"],
+            "GET /prefix/api/activities?status=failed&page_size=50&next_page_token=t%2F2 HTTP/1.1",
+        ),
+        (
             vec!["search-attribute:delete", "Order/Status"],
             "DELETE /prefix/api/search-attributes/Order%2FStatus HTTP/1.1",
         ),
@@ -238,6 +243,7 @@ fn empty_and_dot_names_are_refused_before_any_request() {
         vec!["task-queue:describe", ".."],
         vec!["task-queue:build-ids", "."],
         vec!["task-queue:promote", "", "--build-id=b"],
+        vec!["activity:describe", ".."],
         vec!["worker:describe", ".."],
         vec!["worker:deregister", "."],
         vec!["search-attribute:delete", ".."],
@@ -263,7 +269,6 @@ fn a_lost_mutation_response_is_never_resent() {
         vec!["task-queue:drain", "orders", "--build-id=b"],
         vec!["task-queue:promote", "orders", "--unversioned"],
         vec!["task-queue:resume", "orders", "--build-id=b"],
-        vec!["worker:register", "w-1"],
         vec!["worker:deregister", "w-1"],
     ] {
         let server = Server::new(info(), vec![lost()]);
@@ -281,7 +286,6 @@ fn redirects_are_refused_without_following() {
     for args in [
         vec!["task-queue:list"],
         vec!["task-queue:drain", "orders", "--build-id=b"],
-        vec!["worker:register"],
     ] {
         let server = Server::new(
             info(),
@@ -353,7 +357,6 @@ fn invalid_options_are_refused_before_any_request() {
             ],
             1,
         ),
-        (vec!["worker:register", "--max-activity-tasks=0"], 2),
     ] {
         let server = Server::new(info(), vec![ok(json!({}))]);
         let mut args = args.clone();
@@ -455,106 +458,6 @@ fn mutation_bodies_match_2x() {
 }
 
 #[test]
-fn worker_register_sends_the_2x_body_and_checks_the_worker_protocol() {
-    let scratch = Scratch::new();
-    let registered = Reply {
-        status: 200,
-        headers: vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
-        body: Some(json!({"registered": true, "worker_id": "w-1", "protocol_version": "1.20"})),
-    };
-    let server = Server::new(info(), vec![registered.clone()]);
-    let result = json_stdout(&scratch.run(
-        &server.url,
-        &[
-            "worker:register",
-            "0",
-            "--runtime= ",
-            "--workflow-type= a ",
-            "--workflow-type=",
-            "--activity-type=b",
-            "--max-workflow-tasks=3",
-            "--json",
-        ],
-    ));
-    assert_eq!(result["worker_id"], "w-1");
-    assert_eq!(
-        server.request_lines(),
-        ["POST /prefix/api/worker/register HTTP/1.1"]
-    );
-    let body = server.body(0);
-    assert_eq!(
-        body.as_object().unwrap().keys().collect::<Vec<_>>(),
-        [
-            "task_queue",
-            "runtime",
-            "sdk_version",
-            "capability_manifest",
-            "supported_workflow_types",
-            "supported_activity_types",
-            "max_concurrent_workflow_tasks",
-        ]
-    );
-    assert_eq!(body["task_queue"], "default");
-    assert_eq!(body["runtime"], "external");
-    assert_eq!(body["sdk_version"], "dw-cli");
-    assert_eq!(body["supported_workflow_types"], json!(["a"]));
-    assert_eq!(
-        body["capability_manifest"]["sticky_execution"]["reason"],
-        "external_diagnostic_worker_uses_complete_durable_history_replay"
-    );
-
-    for (headers, body, message) in [
-        (
-            vec![],
-            json!({"registered": true, "protocol_version": "1.20"}),
-            "invalid worker-protocol response version for [/worker/register]; expected same-major server minor compatible with [1.0], got [missing].",
-        ),
-        (
-            vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
-            json!({"registered": true, "protocol_version": "1.2"}),
-            "invalid worker-protocol response body for [/worker/register]",
-        ),
-        (
-            vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
-            json!({"registered": 1, "protocol_version": "1.20"}),
-            "Worker registration was not confirmed by the server",
-        ),
-    ] {
-        let server = Server::new(
-            info(),
-            vec![Reply {
-                status: 200,
-                headers,
-                body: Some(body),
-            }],
-        );
-        let output = scratch.run(&server.url, &["worker:register", "w"]);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains(message), "{stderr}");
-        assert_eq!(server.requests().len(), 1);
-    }
-}
-
-#[test]
-fn worker_commands_refuse_a_server_without_the_worker_protocol() {
-    let scratch = Scratch::new();
-    let mut info = info();
-    info.as_object_mut().unwrap().remove("worker_protocol");
-    let server = Server::new(info, vec![ok(json!({"workers": []}))]);
-    for args in [
-        vec!["worker:list"],
-        vec!["worker:describe", "w-1"],
-        vec!["worker:register"],
-        vec!["worker:deregister", "w-1"],
-    ] {
-        let output = scratch.run(&server.url, &args);
-        assert_eq!(output.status.code(), Some(8), "{args:?}: {output:?}");
-    }
-    assert!(server.requests().is_empty());
-}
-
-#[test]
 fn worker_list_sends_only_the_given_filters() {
     let scratch = Scratch::new();
     let server = Server::new(info(), vec![ok(json!({"workers": []}))]);
@@ -597,14 +500,6 @@ fn server_text_in_human_output_is_not_console_markup() {
     assert_eq!(output.status.code(), Some(5), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("<error>FORGED</error>"), "{stderr}");
-}
-
-/// Cluster info of a Server that advertises the activity dispatch pause
-/// (native Server, Server #577).
-fn pause_info() -> Value {
-    let mut info = info();
-    info["capabilities"] = json!({"task_queue_activity_dispatch_pause": true});
-    info
 }
 
 fn paused_dispatch() -> Value {
@@ -652,7 +547,7 @@ fn stdout_text(output: &Output) -> String {
 fn pause_activities_sends_one_pause_with_the_reason_and_reports_it() {
     let scratch = Scratch::new();
     let server = Server::new(
-        pause_info(),
+        info(),
         vec![ok(dispatch_answer(Some("paused"), paused_dispatch()))],
     );
     let stdout = stdout_text(&scratch.run(
@@ -688,7 +583,7 @@ fn pause_activities_without_a_reason_sends_an_empty_body_and_json_is_the_server_
     let mut dispatch = paused_dispatch();
     dispatch["reason"] = Value::Null;
     let answer = dispatch_answer(Some("paused"), dispatch);
-    let server = Server::new(pause_info(), vec![ok(answer.clone())]);
+    let server = Server::new(info(), vec![ok(answer.clone())]);
     let output = scratch.run(
         &server.url,
         &[
@@ -706,7 +601,7 @@ fn pause_activities_without_a_reason_sends_an_empty_body_and_json_is_the_server_
 fn an_already_paused_queue_reports_the_original_pause() {
     let scratch = Scratch::new();
     let server = Server::new(
-        pause_info(),
+        info(),
         vec![ok(dispatch_answer(
             Some("already_paused"),
             paused_dispatch(),
@@ -731,7 +626,7 @@ fn an_already_paused_queue_reports_the_original_pause() {
 fn resume_activities_sends_one_resume_and_reports_the_last_pause() {
     let scratch = Scratch::new();
     let server = Server::new(
-        pause_info(),
+        info(),
         vec![ok(dispatch_answer(Some("resumed"), resumed_dispatch()))],
     );
     let stdout =
@@ -761,7 +656,7 @@ fn resuming_a_queue_that_is_not_paused_changes_nothing() {
         "paused_by": null, "resumed_at": null, "resumed_by": null
     });
     let answer = dispatch_answer(Some("not_paused"), never_paused);
-    let server = Server::new(pause_info(), vec![ok(answer.clone())]);
+    let server = Server::new(info(), vec![ok(answer.clone())]);
     let stdout =
         stdout_text(&scratch.run(&server.url, &["task-queue:resume-activities", "orders"]));
     assert!(
@@ -770,7 +665,7 @@ fn resuming_a_queue_that_is_not_paused_changes_nothing() {
     );
     assert!(!stdout.contains("Last pause"), "{stdout}");
 
-    let server = Server::new(pause_info(), vec![ok(answer.clone())]);
+    let server = Server::new(info(), vec![ok(answer.clone())]);
     let output = scratch.run(
         &server.url,
         &["task-queue:resume-activities", "orders", "--json"],
@@ -782,7 +677,7 @@ fn resuming_a_queue_that_is_not_paused_changes_nothing() {
 fn activity_dispatch_reads_the_state_once() {
     let scratch = Scratch::new();
     let answer = dispatch_answer(None, paused_dispatch());
-    let server = Server::new(pause_info(), vec![ok(answer.clone())]);
+    let server = Server::new(info(), vec![ok(answer.clone())]);
     let stdout = stdout_text(&scratch.run(&server.url, &["task-queue:activity-dispatch", "a/b"]));
     assert_eq!(
         server.request_lines(),
@@ -795,7 +690,7 @@ fn activity_dispatch_reads_the_state_once() {
         "{stdout}"
     );
 
-    let server = Server::new(pause_info(), vec![ok(answer.clone())]);
+    let server = Server::new(info(), vec![ok(answer.clone())]);
     let output = scratch.run(
         &server.url,
         &["task-queue:activity-dispatch", "orders", "--output=json"],
@@ -804,50 +699,10 @@ fn activity_dispatch_reads_the_state_once() {
 }
 
 #[test]
-fn a_server_without_the_pause_capability_is_refused_before_any_request() {
-    let scratch = Scratch::new();
-    let mut not_advertised = info();
-    not_advertised["capabilities"] = json!({"task_queue_activity_dispatch_pause": false});
-    for info in [info(), not_advertised] {
-        for args in [
-            vec!["task-queue:pause-activities", "orders", "--reason=r"],
-            vec!["task-queue:resume-activities", "orders"],
-            vec!["task-queue:activity-dispatch", "orders"],
-        ] {
-            let server = Server::new(info.clone(), vec![ok(json!({}))]);
-            let output = scratch.run(&server.url, &args);
-            assert_eq!(output.status.code(), Some(8), "{args:?}: {output:?}");
-            assert!(server.requests().is_empty(), "{args:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                stderr
-                    .contains("does not advertise capabilities.task_queue_activity_dispatch_pause"),
-                "{stderr}"
-            );
-            assert!(stderr.contains("dw task-queue:drain"), "{stderr}");
-
-            let server = Server::new(info.clone(), vec![ok(json!({}))]);
-            let mut json_args = args.clone();
-            json_args.push("--json");
-            let output = scratch.run(&server.url, &json_args);
-            assert_eq!(output.status.code(), Some(8), "{args:?}: {output:?}");
-            assert!(server.requests().is_empty(), "{args:?}");
-            let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(envelope["exit_code"], json!(8), "{envelope}");
-            assert_eq!(
-                envelope["compatibility"]["detail"],
-                json!("server did not advertise capabilities.task_queue_activity_dispatch_pause."),
-                "{envelope}"
-            );
-        }
-    }
-}
-
-#[test]
 fn a_rejected_reason_is_reported_as_the_servers_validation_error() {
     let scratch = Scratch::new();
     let server = Server::new(
-        pause_info(),
+        info(),
         vec![Reply {
             status: 422,
             headers: Vec::new(),
@@ -878,7 +733,7 @@ fn a_lost_pause_or_resume_response_is_never_resent() {
         vec!["task-queue:pause-activities", "orders"],
         vec!["task-queue:resume-activities", "orders"],
     ] {
-        let server = Server::new(pause_info(), vec![lost()]);
+        let server = Server::new(info(), vec![lost()]);
         let mut args = args.clone();
         args.push("--json");
         let output = scratch.run(&server.url, &args);
@@ -961,14 +816,6 @@ fn list_adds_the_activity_dispatch_column_only_when_the_server_reports_it() {
     assert!(!stdout.contains("Activity Dispatch"), "{stdout}");
 }
 
-/// Cluster info of a Server that advertises guarded retirement (native
-/// Server 3.14.0, Server #519).
-fn retirement_info() -> Value {
-    let mut info = info();
-    info["capabilities"] = json!({"worker_build_retirement": true});
-    info
-}
-
 fn blocked_inventory() -> Value {
     json!({
         "namespace": "orders",
@@ -1032,7 +879,7 @@ fn clear_inventory(scope: &str) -> Value {
 #[test]
 fn retirement_reads_one_build_inventory_and_reports_its_blockers() {
     let scratch = Scratch::new();
-    let server = Server::new(retirement_info(), vec![ok(blocked_inventory())]);
+    let server = Server::new(info(), vec![ok(blocked_inventory())]);
     let stdout = stdout_text(&scratch.run(
         &server.url,
         &["task-queue:retirement", "orders", "--build-id=build-1"],
@@ -1062,7 +909,7 @@ fn retirement_reads_one_build_inventory_and_reports_its_blockers() {
     }
     assert!(!stdout.contains("dw task-queue:retire "), "{stdout}");
 
-    let server = Server::new(retirement_info(), vec![ok(blocked_inventory())]);
+    let server = Server::new(info(), vec![ok(blocked_inventory())]);
     let output = scratch.run(
         &server.url,
         &[
@@ -1078,7 +925,7 @@ fn retirement_reads_one_build_inventory_and_reports_its_blockers() {
 #[test]
 fn retirement_of_a_queue_or_the_unversioned_cohort_uses_its_own_route() {
     let scratch = Scratch::new();
-    let server = Server::new(retirement_info(), vec![ok(clear_inventory("task_queue"))]);
+    let server = Server::new(info(), vec![ok(clear_inventory("task_queue"))]);
     let stdout = stdout_text(&scratch.run(&server.url, &["task-queue:retirement", "a/b"]));
     assert_eq!(
         server.request_lines(),
@@ -1094,7 +941,7 @@ fn retirement_of_a_queue_or_the_unversioned_cohort_uses_its_own_route() {
     }
     assert!(!stdout.contains("Blockers:"), "{stdout}");
 
-    let server = Server::new(retirement_info(), vec![ok(clear_inventory("build"))]);
+    let server = Server::new(info(), vec![ok(clear_inventory("build"))]);
     let stdout = stdout_text(&scratch.run(
         &server.url,
         &["task-queue:retirement", "a/b", "--unversioned"],
@@ -1123,7 +970,7 @@ fn retire_sends_one_guarded_request_bound_to_the_inspected_revision() {
         json!({"type": "auth:token", "id": "role:operator", "label": "Operator"});
     retired["message"] = json!("Retired: no live dependency was observed in the transition that recorded retirement. Its workers are marked draining and claim nothing.");
     retired["observation"]["atomic_with_action"] = json!(true);
-    let server = Server::new(retirement_info(), vec![ok(retired.clone())]);
+    let server = Server::new(info(), vec![ok(retired.clone())]);
     let stdout = stdout_text(&scratch.run(
         &server.url,
         &[
@@ -1153,7 +1000,7 @@ fn retire_sends_one_guarded_request_bound_to_the_inspected_revision() {
     }
     assert!(!stdout.contains("Retirable:"), "{stdout}");
 
-    let server = Server::new(retirement_info(), vec![ok(retired.clone())]);
+    let server = Server::new(info(), vec![ok(retired.clone())]);
     let output = scratch.run(&server.url, &["task-queue:retire", "orders", "--json"]);
     assert_eq!(json_stdout(&output), retired);
     assert_eq!(
@@ -1176,7 +1023,7 @@ fn a_refused_retire_changes_nothing_and_reports_the_blockers() {
         headers: Vec::new(),
         body: Some(refused.clone()),
     };
-    let server = Server::new(retirement_info(), vec![reply.clone()]);
+    let server = Server::new(info(), vec![reply.clone()]);
     let output = scratch.run(
         &server.url,
         &["task-queue:retire", "orders", "--build-id=build-1"],
@@ -1196,7 +1043,7 @@ fn a_refused_retire_changes_nothing_and_reports_the_blockers() {
     }
     assert!(!stderr.contains("Retirable:"), "{stderr}");
 
-    let server = Server::new(retirement_info(), vec![reply]);
+    let server = Server::new(info(), vec![reply]);
     let output = scratch.run(
         &server.url,
         &[
@@ -1226,29 +1073,6 @@ fn a_refused_retire_changes_nothing_and_reports_the_blockers() {
 }
 
 #[test]
-fn a_server_without_retirement_is_refused_before_any_request() {
-    let scratch = Scratch::new();
-    let mut not_advertised = info();
-    not_advertised["capabilities"] = json!({"worker_build_retirement": false});
-    for info in [info(), not_advertised] {
-        for args in [
-            vec!["task-queue:retirement", "orders", "--build-id=build-1"],
-            vec!["task-queue:retire", "orders"],
-        ] {
-            let server = Server::new(info.clone(), vec![ok(json!({}))]);
-            let output = scratch.run(&server.url, &args);
-            assert_eq!(output.status.code(), Some(8), "{args:?}: {output:?}");
-            assert!(server.requests().is_empty(), "{args:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                stderr.contains("does not advertise capabilities.worker_build_retirement"),
-                "{stderr}"
-            );
-        }
-    }
-}
-
-#[test]
 fn retirement_targets_are_checked_before_any_request() {
     let scratch = Scratch::new();
     for (args, message) in [
@@ -1270,7 +1094,7 @@ fn retirement_targets_are_checked_before_any_request() {
             "names the unversioned cohort",
         ),
     ] {
-        let server = Server::new(retirement_info(), vec![ok(json!({}))]);
+        let server = Server::new(info(), vec![ok(json!({}))]);
         let output = scratch.run(&server.url, &args);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
         assert!(server.requests().is_empty(), "{args:?}");
@@ -1282,7 +1106,7 @@ fn retirement_targets_are_checked_before_any_request() {
 #[test]
 fn a_lost_retire_response_is_never_resent() {
     let scratch = Scratch::new();
-    let server = Server::new(retirement_info(), vec![lost()]);
+    let server = Server::new(info(), vec![lost()]);
     let output = scratch.run(
         &server.url,
         &[
@@ -1294,62 +1118,4 @@ fn a_lost_retire_response_is_never_resent() {
     );
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(server.requests().len(), 1);
-}
-
-#[test]
-fn worker_register_declares_capabilities_and_prints_the_registration_token() {
-    let scratch = Scratch::new();
-    let registered = Reply {
-        status: 200,
-        headers: vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
-        body: Some(json!({
-            "registered": true,
-            "worker_id": "w-1",
-            "registration_token": "0123456789abcdef0123456789abcdef",
-            "protocol_version": "1.20"
-        })),
-    };
-    let server = Server::new(info(), vec![registered]);
-    let output = scratch.run(
-        &server.url,
-        &[
-            "worker:register",
-            "w-1",
-            "--task-queue=orders",
-            "--capability=query_tasks",
-            "--capability= ",
-            "--capability= lease_registration_token ",
-        ],
-    );
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "Worker registered\n  Worker ID: w-1\n  Task Queue: orders\n  Runtime: external\n  Build ID: (unversioned)\n  Registration Token: 0123456789abcdef0123456789abcdef\nPass it to the task commands with --registration-token or $DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN. Registering again replaces it.\n"
-    );
-    let body = server.body(0);
-    assert_eq!(
-        body["capabilities"],
-        json!(["query_tasks", "lease_registration_token"])
-    );
-    assert_eq!(
-        body.as_object().unwrap().keys().next_back().unwrap(),
-        "capabilities"
-    );
-
-    // No token in the response, as from a Server before Native 3.50.0: the
-    // 2.x lines only. No --capability: no capabilities field.
-    let server = Server::new(
-        info(),
-        vec![Reply {
-            status: 200,
-            headers: vec![("X-Durable-Workflow-Protocol-Version", "1.20")],
-            body: Some(json!({"registered": true, "worker_id": "w-1", "protocol_version": "1.20"})),
-        }],
-    );
-    let output = scratch.run(&server.url, &["worker:register", "w-1"]);
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "Worker registered\n  Worker ID: w-1\n  Task Queue: default\n  Runtime: external\n  Build ID: (unversioned)\n"
-    );
-    assert!(server.body(0).get("capabilities").is_none());
 }

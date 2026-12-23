@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 /// behind for the next run to release.
 const PROGRESS_FILE: &str = ".dw-history-archive.json";
 const PROGRESS_SCHEMA: &str = "dw.history-archive.in-progress.v1";
+
 /// Held with an OS file lock while a copy runs in the directory.
 const LOCK_FILE: &str = ".dw-history-archive.lock";
 const RESULT_SCHEMA: &str = "dw.history-archive.result.v1";
@@ -288,9 +289,7 @@ fn prepare(dir: &Path, workflow_id: &str, run_id: &str) -> Result<Directory, Cli
 
 /// The Server's answer to one control-plane request, as JSON.
 async fn send(context: &Context, request: RawRequest) -> Result<(u16, Value), CliError> {
-    let request = request
-        .protocol_version(compat::worker_protocol_version())
-        .control_plane_version(compat::control_plane_version());
+    let request = request.control_plane_version(compat::CONTROL_PLANE_VERSION);
     let response = context
         .sdk()?
         .control_plane_request(request)
@@ -429,7 +428,7 @@ async fn fetch_object(
         .header("X-Namespace", &connection.namespace)
         .header(
             "X-Durable-Workflow-Control-Plane-Version",
-            compat::control_plane_version(),
+            compat::CONTROL_PLANE_VERSION,
         )
         .header("X-Durable-Workflow-Payload-Codec", reference.codec)
         .header(
@@ -556,8 +555,7 @@ async fn copy(
         "history",
         "export",
     ])
-    .protocol_version(compat::worker_protocol_version())
-    .control_plane_version(compat::control_plane_version());
+    .control_plane_version(compat::CONTROL_PLANE_VERSION);
     let response = context
         .sdk()?
         .control_plane_request(export)
@@ -652,7 +650,7 @@ pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
             }
         },
     };
-    context.preflight(false)?;
+    context.preflight()?;
     let directory = prepare(&dir, &workflow_id, &run_id)?;
     if let (Some((server, namespace)), Some(_)) = (&directory.recorded, &directory.stale_owner) {
         // A recorded owner belongs to the Server that granted it: releasing

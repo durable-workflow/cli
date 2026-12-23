@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// The first Server that accepts workers without an SDK (Server #1984).
 /// Every generated file names it.
 const MINIMUM_SERVER: &str = "3.74.0";
+
 /// What each script needs from a Server, where these settings are off by default.
 const ACTIVITY_SETTINGS: &str = "  DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED=true
   DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED=true

@@ -13,14 +13,6 @@ use std::thread;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/control-plane");
 
-/// The JSON a worker-protocol command sends is also carried as an Avro
-/// envelope (cli#194). These fields hold it; the fixtures predate it.
-const AVRO_FIELDS: [(&str, &str); 3] = [
-    ("activity-complete", "/result"),
-    ("query-task-complete", "/result_envelope"),
-    ("workflow-task-complete", "/commands/0/arguments"),
-];
-
 struct Request {
     method: String,
     path: String,
@@ -66,7 +58,7 @@ fn read_request(stream: &mut TcpStream) -> Request {
 
 /// Answer cluster discovery and one command request, then return the latter.
 fn serve(listener: &TcpListener, response: &Value, requests: &mpsc::Sender<Request>) {
-    let info = include_str!("../src/compat/fixtures/cluster-info-php-2.11.8.json");
+    let info = include_str!("../src/compat/fixtures/cluster-info.json");
     for stream in listener.incoming() {
         let mut stream = stream.unwrap();
         let request = read_request(&mut stream);
@@ -90,7 +82,7 @@ fn serve(listener: &TcpListener, response: &Value, requests: &mpsc::Sender<Reque
     }
 }
 
-/// `workflow-task-complete` is `workflow-task:complete`, and
+/// `workflow-start` is `workflow:start`, and
 /// `task-queue-build-id-drain` is `task-queue:drain`.
 fn command_name(fixture: &str) -> String {
     let fixture = fixture.replace("-build-id-", "-");
@@ -121,7 +113,7 @@ fn arguments(argv: &Map<String, Value>) -> Vec<String> {
 }
 
 /// The fixture's response, with the envelope a current Server puts around
-/// workflow and worker-protocol responses.
+/// workflow responses.
 fn response(fixture: &Value) -> Value {
     let mut response = match &fixture["response_body"] {
         Value::Null => {
@@ -130,13 +122,7 @@ fn response(fixture: &Value) -> Value {
         body => body.clone(),
     };
     let operation = fixture["operation"].as_str().unwrap();
-    if fixture["request"]["path"]
-        .as_str()
-        .unwrap()
-        .starts_with("/worker/")
-    {
-        response["protocol_version"] = json!("1.20");
-    } else if let Some(operation) = operation.strip_prefix("workflow.") {
+    if let Some(operation) = operation.strip_prefix("workflow.") {
         response["control_plane"] = json!({
             "schema": "durable-workflow.v2.control-plane-response",
             "version": 1,
@@ -197,20 +183,6 @@ fn without_empty(body: Value) -> Value {
     }
 }
 
-fn remove_avro(fixture: &str, sent: &mut Value, declared: &mut Value) {
-    let Some((_, pointer)) = AVRO_FIELDS.iter().find(|(name, _)| *name == fixture) else {
-        return;
-    };
-    let envelope = sent.pointer(pointer).unwrap();
-    assert_eq!(envelope["codec"], "avro", "{fixture}");
-    assert!(!envelope["blob"].as_str().unwrap().is_empty(), "{fixture}");
-    let (parent, field) = pointer.rsplit_once('/').unwrap();
-    for body in [sent, declared] {
-        let parent = body.pointer_mut(parent).unwrap().as_object_mut().unwrap();
-        parent.shift_remove(field);
-    }
-}
-
 fn check(path: &Path, config: &Path) {
     let file = path.file_name().unwrap().to_str().unwrap();
     let name = file.strip_suffix("-parity.json").unwrap();
@@ -258,9 +230,11 @@ fn check(path: &Path, config: &Path) {
     let path = format!("/api{}", fixture["request"]["path"].as_str().unwrap());
     assert_eq!(request.path, path, "{name}");
     assert_eq!(request.query, declared_query(&fixture), "{name}");
-    let (mut sent, mut declared) = (request.body, declared_body(&fixture));
-    remove_avro(name, &mut sent, &mut declared);
-    assert_eq!(without_empty(sent), without_empty(declared), "{name}");
+    assert_eq!(
+        without_empty(request.body),
+        without_empty(declared_body(&fixture)),
+        "{name}"
+    );
 }
 
 #[test]
@@ -272,7 +246,7 @@ fn every_control_plane_fixture_matches_what_dw_sends() {
         .map(|entry| entry.unwrap().path())
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 60);
+    assert_eq!(paths.len(), 50);
     for path in &paths {
         check(path, &config);
     }

@@ -323,20 +323,3 @@ fn special_form_order(form: &[u8]) -> i32 {
         .find(|(name, _)| form.starts_with(name))
         .map_or(-1, |(_, order)| *order)
 }
-
-/// `ServerClient::isCompatibleWorkerProtocolVersion`: same major, and the
-/// Server minor at least the client's. Non `major.minor` values must match
-/// exactly.
-pub fn is_compatible_worker_protocol(client: &str, server: &str) -> bool {
-    match (split_major_minor(client), split_major_minor(server)) {
-        (Some(client), Some(server)) => client.0 == server.0 && client.1 <= server.1,
-        _ => client == server,
-    }
-}
-
-/// `^\d+\.\d+$` on the trimmed value.
-fn split_major_minor(value: &str) -> Option<(i64, i64)> {
-    let (major, minor) = php::trim(value).split_once('.')?;
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    (digits(major) && digits(minor)).then(|| (php::digits_to_int(major), php::digits_to_int(minor)))
-}

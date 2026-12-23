@@ -227,11 +227,9 @@ impl Drop for Server {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
+
 fn body() -> Value {
     let fixture: Value = serde_json::from_str(include_str!(
         "fixtures/control-plane/namespace-list-parity.json"
@@ -239,6 +237,7 @@ fn body() -> Value {
     .unwrap();
     fixture["response_body"].clone()
 }
+
 fn success(output: Output) -> Value {
     assert_eq!(
         output.status.code(),
@@ -268,7 +267,6 @@ fn namespaces_preserve_the_server_envelope_and_use_one_sdk_request() {
     for header in [
         "x-namespace: selected",
         "authorization: bearer fixture-token",
-        "x-durable-workflow-protocol-version: 1.0",
         "x-durable-workflow-control-plane-version: 2",
     ] {
         assert!(request.contains(header), "missing {header}: {request}");

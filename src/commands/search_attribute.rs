@@ -30,7 +30,7 @@ const OBJECT_STORAGE_OPTIONS: [&str; 6] = [
 ];
 
 pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let result = with_namespace(
         context.resource_request(RawRequest::get(["search-attributes"]))?,
         &context.connection.namespace,
@@ -69,7 +69,7 @@ pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let body = json!({
         "name": input.arg("name").unwrap_or_default(),
         "type": input.arg("type").unwrap_or_default(),
@@ -93,7 +93,7 @@ pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn delete(context: &Context, input: &Input) -> Result<i32, CliError> {
-    context.preflight(false)?;
+    context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let result = with_namespace(
         context.resource_request(RawRequest::delete(["search-attributes", name]))?,
@@ -135,7 +135,7 @@ pub fn storage_test(context: &Context, input: &Input) -> Result<i32, CliError> {
         }
         body.insert("driver".into(), json!(driver));
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let result = context
         .resource_request(RawRequest::post(["storage", "test"]).json(Value::Object(body)))?;
     if context.mode.machine_readable() {
@@ -207,7 +207,7 @@ pub fn set_storage_driver(context: &Context, input: &Input) -> Result<i32, CliEr
     if !config.is_empty() {
         body.insert("config".into(), Value::Object(config.clone()));
     }
-    context.preflight(false)?;
+    context.preflight()?;
     let result = with_resource_context(
         context.resource_request(
             RawRequest::put(["namespaces", name, "external-storage"]).json(Value::Object(body)),

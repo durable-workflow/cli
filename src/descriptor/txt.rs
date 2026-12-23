@@ -489,10 +489,10 @@ mod tests {
 
     #[test]
     fn multiple_values_and_defaults_are_marked() {
-        let view = CommandView::new(catalog::entry("workflow-task:complete").unwrap());
+        let view = CommandView::new(catalog::entry("workflow:start").unwrap());
         let page = plain(&command(&view, false));
         assert!(page.contains(" (multiple values allowed)"));
-        assert!(page.contains("[default: \"cli\"]"));
+        assert!(page.contains("[default: \"json\"]"));
     }
 
     #[test]

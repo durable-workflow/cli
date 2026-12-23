@@ -140,7 +140,6 @@ pub struct Target {
     pub reason: String,
 }
 
-const COMPOSER_REASON: &str = "dw is installed as a Composer dependency. Update it with the package manager that owns this vendor tree, or reinstall a pinned public release with install.sh.";
 const HOMEBREW_REASON: &str =
     "dw is installed via Homebrew. Use `brew upgrade durable-workflow/tap/dw` instead.";
 
@@ -251,10 +250,6 @@ fn resolve_fallback(argv0: &str) -> String {
     }
 }
 
-fn inside_vendor(path: &str) -> bool {
-    path.replace('\\', "/").contains("/vendor/")
-}
-
 fn inside_homebrew(path: &str) -> bool {
     let path = path.replace('\\', "/");
     path.contains("/Cellar/") || path.contains("/opt/homebrew/") || path.contains("/linuxbrew/")
@@ -285,9 +280,6 @@ pub fn detect_target(executable: Option<&str>, argv0: &str, os_family: &str, arc
             asset,
             "could not resolve the dw executable path",
         );
-    }
-    if inside_vendor(&resolved) {
-        return target("composer-vendor", resolved, false, asset, COMPOSER_REASON);
     }
     if inside_homebrew(&resolved) {
         return target("homebrew", resolved, false, asset, HOMEBREW_REASON);
@@ -1174,11 +1166,6 @@ mod tests {
             std::fs::write(&path, b"x").unwrap();
             path.to_string_lossy().into_owned()
         };
-        let vendor = detect_target(Some(&file("app/vendor/bin/dw")), "dw", "Linux", "x86_64");
-        assert_eq!(
-            (vendor.kind, vendor.upgradeable),
-            ("composer-vendor", false)
-        );
         let brew = detect_target(Some(&file("opt/homebrew/bin/dw")), "dw", "Darwin", "arm64");
         assert_eq!(
             (brew.kind, brew.reason.as_str()),

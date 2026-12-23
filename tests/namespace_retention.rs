@@ -176,10 +176,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> String {
 }
 
 fn info() -> Value {
-    serde_json::from_str(include_str!(
-        "../src/compat/fixtures/cluster-info-php-2.11.8.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../src/compat/fixtures/cluster-info.json")).unwrap()
 }
 
 fn json_stdout(output: &Output) -> Value {
@@ -649,48 +646,6 @@ fn the_replan_hint_repeats_the_proposal_the_apply_tried() {
             "{envelope}"
         );
     }
-}
-
-#[test]
-fn a_server_without_the_plan_routes_points_at_server_3_30() {
-    let scratch = Scratch::new();
-    for args in [
-        vec!["namespace:retention-plan", "billing", "--retention=7"],
-        APPLY_ARGS.to_vec(),
-    ] {
-        let server = Server::new(info(), vec![refusal(404, json!({"message": "Not Found"}))]);
-        let mut json_args = args.clone();
-        json_args.push("--json");
-        let output = scratch.run(&server.url, &json_args);
-        assert_eq!(output.status.code(), Some(5), "{args:?}: {output:?}");
-        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(
-            envelope["recommendations"][0]["id"],
-            json!("retention_plan.unsupported"),
-            "{envelope}"
-        );
-        assert!(envelope["recommendations"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("native Durable Workflow Server 3.30.0 or later"));
-    }
-
-    // An unknown namespace on a Server that has the route is just not found.
-    let server = Server::new(
-        info(),
-        vec![refusal(
-            404,
-            json!({"reason": "namespace_not_found", "namespace": "nope", "message": "Namespace [nope] not found."}),
-        )],
-    );
-    let output = scratch.run(&server.url, &["namespace:retention-plan", "nope", "--json"]);
-    assert_eq!(output.status.code(), Some(5), "{output:?}");
-    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        envelope["recommendations"][0]["id"],
-        json!("resource.not_found"),
-        "{envelope}"
-    );
 }
 
 #[test]

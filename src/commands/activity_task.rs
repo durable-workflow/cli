@@ -136,6 +136,10 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
         format!("  Class: {}", field("activity_class")),
         format!("  Status: {}", status_cell(status.unwrap_or(&Value::Null))),
         format!("  Attempt Count: {}", field("attempt_count")),
+        format!(
+            "  Last Failure: {}",
+            super::workflow_run::last_failure(&result).unwrap_or_else(|| "-".into())
+        ),
         format!("  Current Attempt ID: {}", field("current_attempt_id")),
         format!(
             "  Current Attempt Status: {}",

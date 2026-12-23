@@ -2,65 +2,33 @@
 
 use crate::cli::Input;
 use crate::client::Context;
+use crate::commands::shared::{fill, status_cell, text_or};
 use crate::error::CliError;
-use crate::{formatter, output, php};
+use crate::{fields, formatter, output};
 use serde_json::{json, Value};
 
 pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
     context.preflight()?;
     let mut result = context.namespace_list()?;
-    if let Some(items) = result
+    for item in result
         .get_mut("namespaces")
-        .filter(|value| php::is_array(value))
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
     {
-        let enrich = |item: &mut Value| {
-            if php::is_array(item) {
-                let fallback = if php::is_scalar(php::get(item, "name")) {
-                    php::to_string(php::get(item, "name"))
-                } else {
-                    String::new()
-                };
-                *item = with_resource_context(item.take(), &fallback);
-            }
-        };
-        match items {
-            Value::Array(items) => items.iter_mut().for_each(enrich),
-            Value::Object(items) => items.values_mut().for_each(enrich),
-            _ => {}
-        }
+        *item = with_resource_context(item.take(), "");
     }
     if context.mode.machine_readable() {
         output::print_json_list(context.mode, &result, "namespaces");
         return Ok(0);
     }
-    if let Some(value) = result
-        .get("namespaces")
-        .filter(|value| !php::is_array(value))
-    {
-        let kind = match value {
-            Value::String(text) if !text.is_empty() && text != "0" => Some("string"),
-            Value::Number(number) if number.as_f64() != Some(0.0) => {
-                Some(if number.is_f64() { "float" } else { "int" })
-            }
-            Value::Bool(true) => Some("true"),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            return Err(CliError::Failure(format!(
-                "array_map(): Argument #2 ($array) must be of type array, {kind} given"
-            )));
-        }
-    }
-    let items = result
-        .get("namespaces")
-        .map(php::values)
-        .unwrap_or_default();
+    let items = fields::items(result.get("namespaces"));
     if items.is_empty() {
         formatter::writeln_out("<comment>No namespaces found.</comment>");
         return Ok(0);
     }
     let rows = items
-        .into_iter()
+        .iter()
         .map(|item| {
             ["name", "description", "retention_days", "status"]
                 .into_iter()
@@ -100,39 +68,32 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn create(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let retention = input.number("retention", 1..=365)?;
     context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let body = json!({
         "name": name,
         "description": input.opt("description").flatten(),
-        "retention_days": php::string_to_int(input.opt("retention").flatten().unwrap_or_default()),
+        "retention_days": retention,
     });
     resource_result(context, input, context.namespace_create(body)?, "created")
 }
 
 pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let retention = input.number("retention", 1..=365)?;
     context.preflight()?;
     let name = input.arg("name").unwrap_or_default();
     let mut fields = serde_json::Map::new();
     if let Some(description) = input.opt("description").flatten() {
         fields.insert("description".into(), json!(description));
     }
-    if let Some(retention) = input.opt_str("retention").filter(|value| *value != "0") {
-        fields.insert(
-            "retention_days".into(),
-            json!(php::string_to_int(retention)),
-        );
+    if let Some(retention) = retention {
+        fields.insert("retention_days".into(), json!(retention));
     }
-    // PHP's empty associative array is encoded as [], not {}.
-    let body = if fields.is_empty() {
-        json!([])
-    } else {
-        Value::Object(fields)
-    };
     resource_result(
         context,
         input,
-        context.namespace_update(name, body)?,
+        context.namespace_update(name, Value::Object(fields))?,
         "updated",
     )
 }
@@ -162,39 +123,19 @@ fn resource_result(
     Ok(0)
 }
 
-pub(crate) fn with_resource_context(value: Value, fallback: &str) -> Value {
-    let name = if nonempty_scalar(php::get(&value, "name")) {
-        php::to_string(php::get(&value, "name"))
-    } else {
-        fallback.to_owned()
-    };
-    if php::trim(&name).is_empty() {
-        return value;
-    }
-    let mut fields = php::array_map(value);
-    if !nonempty_scalar(fields.get("name")) {
-        fields.insert("name".into(), json!(name));
-    }
-    if !nonempty_scalar(fields.get("namespace")) {
-        fields.insert("namespace".into(), json!(name));
-    }
-    Value::Object(fields)
+/// Names the namespace in both of its fields.
+pub(crate) fn with_resource_context(mut value: Value, fallback: &str) -> Value {
+    let name = fields::scalar(value.get("name")).unwrap_or_else(|| fallback.to_owned());
+    fill(&mut value, "name", &name);
+    fill(&mut value, "namespace", &name);
+    value
 }
 
 fn cell(item: &Value, field: &str) -> String {
-    let value = php::get(item, field);
+    let value = item.get(field);
     if field == "status" {
-        let escaped = value
-            .filter(|value| php::is_scalar(Some(value)))
-            .map(|value| json!(formatter::display_text(&php::to_string(Some(value)))));
-        output::format_status(escaped.as_ref())
+        status_cell(value)
     } else {
-        value
-            .map(|value| formatter::display_text(&php::to_string(Some(value))))
-            .unwrap_or_else(|| if field == "name" { "" } else { "-" }.into())
+        text_or(value, "-")
     }
-}
-
-fn nonempty_scalar(value: Option<&Value>) -> bool {
-    php::is_scalar(value) && !php::trim(&php::to_string(value)).is_empty()
 }

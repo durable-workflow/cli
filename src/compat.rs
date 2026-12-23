@@ -1,784 +1,179 @@
-//! Server compatibility checks: the warning printed before a command, the
-//! refusal before an operation (exit 8), and the request contract that the
-//! Server publishes.
+//! Whether this `dw` can operate a Server, from the Server's cluster info.
 
-mod request_contract;
-pub mod version;
+use crate::error::CliError;
+use crate::fields;
+use semver::{Prerelease, Version, VersionReq};
+use serde_json::{json, Value};
 
-pub use request_contract::RequestContract;
-
-use crate::php;
-use serde_json::{json, Map, Value};
-
-/// Control-plane version this CLI sends.
+/// The control-plane version this CLI sends.
 pub const CONTROL_PLANE_VERSION: &str = "2";
-/// `CompatibilityDiagnostics::NEXT_STEP`.
 pub const NEXT_STEP: &str =
     "Upgrade dw, pin dw to a supported release, or connect to a compatible server.";
-/// What 2.x appends to the first warning when it prints it.
-pub const WARNING_SUFFIX: &str = " Run `dw doctor` for details.";
 
-const AUTH_COMPOSITION_SCHEMA: &str = "durable-workflow.v2.auth-composition.contract";
-const AUTH_COMPOSITION_VERSION: i64 = 1;
+const REQUEST_CONTRACT_SCHEMA: &str = "durable-workflow.v2.control-plane-request.contract";
+const REQUEST_CONTRACT_VERSION: i64 = 1;
 
-/// `CompatibilityDiagnostics::warnings`. Callers print only the first, with
-/// `WARNING_SUFFIX` appended.
-pub fn warnings(cluster_info: &Value, cli_version: &str) -> Vec<String> {
-    [
-        control_plane_warning(cluster_info),
-        request_contract_warning(cluster_info),
-        auth_composition_warning(cluster_info),
-        client_compatibility_authority_warning(cluster_info),
-        cli_version_support_warning(cluster_info, cli_version),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// Checks a versioned `{schema, version}` manifest. Returns the manifest when
-/// it matches, else the 2.x warning naming `label`.
-fn manifest_check<'a>(
-    manifest: Option<&'a Value>,
-    label: &str,
-    schema: &str,
-    version: i64,
-) -> Result<&'a Value, String> {
-    let expected = format!("{schema} v{version}");
-    let Some(manifest) = manifest.filter(|value| php::is_array(value)) else {
-        return Err(format!(
-            "Compatibility warning: server did not advertise {label}; dw CLI expects {expected}."
-        ));
-    };
-    let advertised_schema = php::get(manifest, "schema");
-    let advertised_version = php::get(manifest, "version");
-    if php::as_str(advertised_schema) != Some(schema)
-        || !php::version_matches(advertised_version, version)
-    {
-        return Err(format!(
-            "Compatibility warning: server advertises {label} [{} v{}]; dw CLI expects {expected}.",
-            php::scalar_or_missing(advertised_schema),
-            php::scalar_or_missing(advertised_version),
-        ));
-    }
-    Ok(manifest)
-}
-
-fn control_plane_warning(cluster_info: &Value) -> Option<String> {
-    let Some(control_plane) = array_field(cluster_info, "control_plane") else {
-        return Some(format!(
-            "Compatibility warning: server did not advertise control_plane.version; dw CLI expects {CONTROL_PLANE_VERSION}."
-        ));
-    };
-    let version = php::get(control_plane, "version");
-    if trimmed_scalar_is(version, CONTROL_PLANE_VERSION) {
-        return None;
-    }
-    Some(format!(
-        "Compatibility warning: server advertises control_plane.version [{}]; dw CLI expects {CONTROL_PLANE_VERSION}.",
-        php::scalar_or_missing(version)
-    ))
-}
-
-fn request_contract_warning(cluster_info: &Value) -> Option<String> {
-    let control_plane = array_field(cluster_info, "control_plane")?;
-    manifest_check(
-        php::get(control_plane, "request_contract"),
-        "control_plane.request_contract",
-        request_contract::SCHEMA,
-        request_contract::VERSION,
-    )
-    .err()
-}
-
-fn auth_composition_warning(cluster_info: &Value) -> Option<String> {
-    let advertised = php::get(cluster_info, "auth_composition_contract");
-    if !server_requires_auth_composition(cluster_info) && advertised.is_none() {
-        return None;
-    }
-    manifest_check(
-        advertised,
-        "auth_composition_contract",
-        AUTH_COMPOSITION_SCHEMA,
-        AUTH_COMPOSITION_VERSION,
-    )
-    .err()
-}
-
-fn server_requires_auth_composition(cluster_info: &Value) -> bool {
-    let Some(compatibility) = array_field(cluster_info, "client_compatibility") else {
-        return false;
-    };
-    let required = php::get(compatibility, "required_protocols");
-    required.is_some_and(|required| {
-        php::is_array(required) && php::has_key(required, "auth_composition")
-    })
-}
-
-fn client_compatibility_authority_warning(cluster_info: &Value) -> Option<String> {
-    let compatibility = array_field(cluster_info, "client_compatibility")?;
-    let authority = php::get(compatibility, "authority");
-    if php::as_str(authority) == Some("protocol_manifests") {
-        return None;
-    }
-    Some(format!(
-        "Compatibility warning: server client_compatibility authority is [{}]; dw CLI expects protocol_manifests.",
-        php::scalar_or_missing(authority)
-    ))
-}
-
-fn cli_version_support_warning(cluster_info: &Value, cli_version: &str) -> Option<String> {
-    // Unlike `cli_supported_versions`, the warning shows the value untrimmed.
-    let supported = php::as_str(cli_client_field(cluster_info, "supported_versions"))
-        .filter(|supported| !php::trim(supported).is_empty())?;
-    if version::matches_constraint(cli_version, supported) {
-        return None;
-    }
-    Some(format!(
-        "Compatibility warning: dw {cli_version} is outside server-advertised cli supported_versions [{supported}] for server {}. Compatibility window: {supported}. Next step: upgrade dw, pin dw to a supported release, or connect to a compatible server.",
-        server_version(cluster_info)
-    ))
-}
-
-/// `client_compatibility.clients.cli.<key>`, each level required to be an array.
-fn cli_client_field<'a>(cluster_info: &'a Value, key: &str) -> Option<&'a Value> {
-    let compatibility = array_field(cluster_info, "client_compatibility");
-    let cli = php::array_get(php::array_get(compatibility, "clients"), "cli");
-    php::array_get(cli, key)
-}
-
-/// `$value[$key]` when it is an array.
-fn array_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    php::get(value, key).filter(|field| php::is_array(field))
-}
-
-/// `is_scalar($v) && trim((string) $v) === $expected`.
-fn trimmed_scalar_is(value: Option<&Value>, expected: &str) -> bool {
-    php::is_scalar(value) && php::trim(&php::to_string(value)) == expected
-}
-
-/// `CompatibilityDiagnostics::serverVersion`: `version`, `server_version`,
-/// then `server.version`, else `unknown`.
-pub fn server_version(cluster_info: &Value) -> String {
-    let nested = php::array_get(php::get(cluster_info, "server"), "version");
-    [
-        php::get(cluster_info, "version"),
-        php::get(cluster_info, "server_version"),
-        nested,
-    ]
-    .into_iter()
-    .find_map(scalar_string)
-    .unwrap_or_else(|| "unknown".to_string())
-}
-
-/// `CompatibilityDiagnostics::cliSupportedVersions` (trimmed).
-pub fn cli_supported_versions(cluster_info: &Value) -> Option<String> {
-    php::as_str(cli_client_field(cluster_info, "supported_versions"))
-        .map(|supported| php::trim(supported).to_string())
-        .filter(|supported| !supported.is_empty())
-}
-
-/// `CompatibilityDiagnostics::cliVersionIsSupported`: true when the Server
-/// advertises no window.
-pub fn cli_version_is_supported(cluster_info: &Value, cli_version: &str) -> bool {
-    cli_supported_versions(cluster_info)
-        .is_none_or(|supported| version::matches_constraint(cli_version, &supported))
-}
-
-/// `scalarString`: a trimmed, non-empty `(string)` of a scalar.
-fn scalar_string(value: Option<&Value>) -> Option<String> {
-    if !php::is_scalar(value) {
-        return None;
-    }
-    let text = php::to_string(value);
-    let trimmed = php::trim(&text);
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
-fn optional_string(value: Option<String>) -> Value {
-    value.map_or(Value::Null, Value::String)
-}
-
-/// `CompatibilityDiagnostics::failureDiagnostic`: the object 2.x puts under
-/// `compatibility` in the JSON error envelope.
-pub fn failure_diagnostic(
-    cluster_info: &Value,
-    cli_version: &str,
-    detail: &str,
-) -> Map<String, Value> {
-    let supported = cli_supported_versions(cluster_info);
-    let control_plane_server = protocol_server_version(cluster_info, "control_plane");
-    let window = compatibility_window(supported.as_deref(), control_plane_server.as_deref());
-    let mut diagnostic = Map::new();
-    diagnostic.insert("cli_version".into(), Value::String(cli_version.to_string()));
-    diagnostic.insert(
-        "server_version".into(),
-        Value::String(server_version(cluster_info)),
-    );
-    diagnostic.insert("compatibility_window".into(), Value::String(window));
-    diagnostic.insert(
-        "server_supported_cli_versions".into(),
-        optional_string(supported),
-    );
-    diagnostic.insert(
-        "control_plane".into(),
-        json!({
-            "client_version": CONTROL_PLANE_VERSION,
-            "server_version": control_plane_server,
-        }),
-    );
-    diagnostic.insert("next_step".into(), Value::String(NEXT_STEP.to_string()));
-    diagnostic.insert("detail".into(), Value::String(detail.to_string()));
-    diagnostic
-}
-
-/// `scalarString($clusterInfo[$protocol]['version'])`, the protocol read
-/// only when it is an array.
-fn protocol_server_version(cluster_info: &Value, protocol: &str) -> Option<String> {
-    scalar_string(php::array_get(php::get(cluster_info, protocol), "version"))
-}
-
-fn compatibility_window(supported: Option<&str>, control_plane: Option<&str>) -> String {
-    let mut window = vec![match supported {
-        Some(supported) => format!("cli {supported}"),
-        None => "server did not advertise cli supported_versions".to_string(),
-    }];
-    if let Some(version) = control_plane {
-        window.push(format!("control-plane version {version}"));
-    }
-    window.join("; ")
-}
-
-/// `CompatibilityDiagnostics::failureMessage`.
-pub fn failure_message(diagnostic: &Map<String, Value>) -> String {
-    let field = |key: &str, fallback: &str| {
-        scalar_string(diagnostic.get(key)).unwrap_or_else(|| fallback.to_string())
-    };
-    format!(
-        "Server compatibility error: refusing before the requested operation because dw {} cannot safely interoperate with server {}. Compatibility window: {}. Next step: {} Detail: {}",
-        field("cli_version", "unknown"),
-        field("server_version", "unknown"),
-        field("compatibility_window", "unknown"),
-        field("next_step", NEXT_STEP),
-        field("detail", "compatibility metadata is incomplete"),
-    )
-}
-
-/// A 2.x `CompatibilityException`: exit code 8, the diagnostic under
-/// `compatibility` in the JSON error envelope, and `next_step` as the
-/// message of the `compatibility.unsupported` recommendation.
+/// A Server this `dw` can't operate: exit code 8, with the diagnostic under
+/// `compatibility` in the JSON error.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompatibilityFailure {
     pub message: String,
-    pub diagnostic: Map<String, Value>,
-    pub next_step: String,
+    pub diagnostic: Value,
 }
 
-impl CompatibilityFailure {
-    fn new(diagnostic: Map<String, Value>) -> Self {
-        let next_step = diagnostic
-            .get("next_step")
-            .and_then(Value::as_str)
-            .filter(|next_step| !next_step.is_empty())
-            .unwrap_or(NEXT_STEP)
-            .to_string();
-        Self {
-            message: failure_message(&diagnostic),
-            diagnostic,
-            next_step,
+/// Why this `dw` can't operate the Server, if it can't.
+pub fn problem(info: &Value, cli_version: &str) -> Option<String> {
+    let control_plane = &info["control_plane"];
+    let version = fields::text_or(control_plane.get("version"), "missing");
+    if version != CONTROL_PLANE_VERSION {
+        return Some(format!(
+            "the Server's control_plane.version is [{version}], not {CONTROL_PLANE_VERSION}."
+        ));
+    }
+    if let Some(window) = supported_versions(info) {
+        if !includes(&window, cli_version) {
+            return Some(format!("the Server supports dw {window}."));
         }
     }
+    let contract = &control_plane["request_contract"];
+    if contract["schema"] != REQUEST_CONTRACT_SCHEMA
+        || contract["version"] != REQUEST_CONTRACT_VERSION
+    {
+        return Some(format!(
+            "the Server's control_plane.request_contract is [{} v{}], not {REQUEST_CONTRACT_SCHEMA} v{REQUEST_CONTRACT_VERSION}.",
+            fields::text_or(contract.get("schema"), "missing"),
+            fields::text_or(contract.get("version"), "missing"),
+        ));
+    }
+    None
 }
 
 /// Refuses a Server that this `dw` can't operate.
-pub fn assert_compatible(
-    cluster_info: &Value,
-    cli_version: &str,
-) -> Result<(), CompatibilityFailure> {
-    match server_refusal(cluster_info, cli_version) {
-        None => Ok(()),
-        Some(detail) => Err(CompatibilityFailure::new(failure_diagnostic(
-            cluster_info,
-            cli_version,
-            &detail,
-        ))),
-    }
-}
-
-/// `checkServerCompatibility`: the refusal detail, if any.
-fn server_refusal(cluster_info: &Value, cli_version: &str) -> Option<String> {
-    let Some(control_plane) = array_field(cluster_info, "control_plane") else {
-        return Some(format!(
-            "missing control_plane manifest; expected control_plane.version {}.",
-            CONTROL_PLANE_VERSION
-        ));
+pub fn assert_compatible(info: &Value, cli_version: &str) -> Result<(), CompatibilityFailure> {
+    let Some(detail) = problem(info, cli_version) else {
+        return Ok(());
     };
-    let version = php::get(control_plane, "version");
-    if !trimmed_scalar_is(version, CONTROL_PLANE_VERSION) {
-        return Some(format!(
-            "unsupported control_plane.version [{}]; dw {} sends control_plane.version {}.",
-            php::scalar_or_missing(version),
-            cli_version,
-            CONTROL_PLANE_VERSION
-        ));
-    }
-    if !cli_version_is_supported(cluster_info, cli_version) {
-        return Some(format!(
-            "dw {} is outside server-advertised cli supported_versions [{}].",
-            cli_version,
-            cli_supported_versions(cluster_info).unwrap_or_else(|| "unknown".to_string())
-        ));
-    }
-    RequestContract::from_cluster_info(cluster_info).err()
+    let server_version = fields::text_or(info.get("version"), "unknown");
+    Err(CompatibilityFailure {
+        message: format!("dw {cli_version} can't be used with Server {server_version}: {detail}"),
+        diagnostic: json!({
+            "cli_version": cli_version,
+            "server_version": server_version,
+            "server_supported_cli_versions": supported_versions(info),
+            "control_plane": {
+                "client_version": CONTROL_PLANE_VERSION,
+                "server_version": info["control_plane"]["version"],
+            },
+            "next_step": NEXT_STEP,
+            "detail": detail,
+        }),
+    })
 }
 
-/// What the 2.x PHP classes returned for generated inputs, recorded from the
-/// last PHP source on main (docs/development.md, "Recorded 2.x behaviour").
-#[cfg(test)]
-pub(crate) fn php_vectors() -> Value {
-    let compressed = include_bytes!("compat/fixtures/php-vectors.json.zlib");
-    let json = miniz_oxide::inflate::decompress_to_vec_zlib(compressed).unwrap();
-    serde_json::from_slice(&json).unwrap()
+fn supported_versions(info: &Value) -> Option<String> {
+    fields::scalar(info.pointer("/client_compatibility/clients/cli/supported_versions"))
+}
+
+/// A development build counts as the release it leads to.
+fn includes(window: &str, version: &str) -> bool {
+    let (Ok(window), Ok(mut version)) = (VersionReq::parse(window), Version::parse(version)) else {
+        return false;
+    };
+    version.pre = Prerelease::EMPTY;
+    window.matches(&version)
+}
+
+/// Refuses an option value that the Server's published request contract
+/// doesn't list, and names the right one for a known alias.
+pub fn check_value(
+    info: &Value,
+    operation: &str,
+    field: &str,
+    option: &str,
+    value: &str,
+) -> Result<(), CliError> {
+    let definition =
+        &info["control_plane"]["request_contract"]["operations"][operation]["fields"][field];
+    if let Some(replacement) = definition["rejected_aliases"][value].as_str() {
+        return Err(CliError::Invalid(format!(
+            "{option} doesn't accept [{value}]; use [{replacement}]."
+        )));
+    }
+    let accepted = fields::items(definition.get("canonical_values"));
+    if accepted.is_empty() || accepted.iter().any(|accepted| accepted == value) {
+        return Ok(());
+    }
+    Err(CliError::Invalid(format!(
+        "{option} must be one of [{}]; got [{value}].",
+        fields::joined(definition.get("canonical_values"))
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    const SERVER: &str = include_str!("compat/fixtures/cluster-info.json");
-
-    fn parse(raw: &str) -> Value {
-        serde_json::from_str(raw).expect("fixture is JSON")
-    }
-
-    fn cluster_info(server: &str, supported: &str, control_plane: &str) -> Value {
-        json!({
-            "server_id": "server-1",
-            "version": server,
-            "control_plane": {
-                "version": control_plane,
-                "request_contract": {
-                    "schema": request_contract::SCHEMA,
-                    "version": 1,
-                    "operations": [],
-                },
-            },
-            "client_compatibility": {
-                "authority": "protocol_manifests",
-                "top_level_version_role": "informational",
-                "clients": {"cli": {"supported_versions": supported}},
-            },
-        })
-    }
-
-    fn default_cluster_info(server: &str, supported: &str) -> Value {
-        cluster_info(server, supported, "2")
-    }
-
-    fn refusal(info: &Value, cli: &str) -> CompatibilityFailure {
-        assert_compatible(info, cli).expect_err("refused")
-    }
-
-    fn first_warning(info: &Value) -> String {
-        warnings(info, "0.1.5")
-            .into_iter()
-            .next()
-            .expect("a warning")
+    fn server() -> Value {
+        serde_json::from_str(include_str!("compat/fixtures/cluster-info.json")).unwrap()
     }
 
     #[test]
     fn the_current_server_accepts_this_dw_and_refuses_another_major() {
-        let info = parse(SERVER);
-        assert_eq!(warnings(&info, "2.5.0-dev"), Vec::<String>::new());
+        let info = server();
+        assert_eq!(assert_compatible(&info, "2.5.0"), Ok(()));
         assert_eq!(assert_compatible(&info, "2.5.0-dev"), Ok(()));
-        let window = info["client_compatibility"]["clients"]["cli"]["supported_versions"]
-            .as_str()
-            .unwrap();
-        let failure = refusal(&info, "9.0.0");
-        assert_eq!(
-            failure.diagnostic["detail"],
-            json!(format!(
-                "dw 9.0.0 is outside server-advertised cli supported_versions [{window}]."
-            ))
-        );
-        assert_eq!(
-            failure.diagnostic["compatibility_window"],
-            json!(format!("cli {window}; control-plane version 2"))
-        );
-        assert_eq!(
-            failure.diagnostic["control_plane"],
-            json!({"client_version": "2", "server_version": "2"})
-        );
-        assert_eq!(failure.next_step, NEXT_STEP);
-    }
-
-    #[test]
-    fn product_train_prerelease_floor_rejects_earlier_beta() {
-        let info = json!({"client_compatibility": {"clients": {"cli": {"supported_versions": ">=2.0.0-rc.1,<2.0.0"}}}});
-        assert!(!cli_version_is_supported(&info, "2.0.0-beta.1"));
-        assert!(cli_version_is_supported(&info, "2.0.0-rc.1"));
-        assert!(!cli_version_is_supported(&info, "2.0.0-beta.7"));
-        assert!(!cli_version_is_supported(&info, "2.0.0"));
-    }
-
-    #[test]
-    fn rejects_cli_versions_outside_the_server_advertised_window() {
-        let failure = refusal(&default_cluster_info("0.2.221", ">=0.2,<1.0"), "0.1.5");
-        assert!(failure
-            .message
-            .contains("dw 0.1.5 cannot safely interoperate with server 0.2.221"));
-        assert!(failure
-            .message
-            .contains("Compatibility window: cli >=0.2,<1.0; control-plane version 2."));
-        assert!(failure.message.contains("Next step:"));
-    }
-
-    #[test]
-    fn rejects_cluster_info_without_control_plane_manifest() {
-        let failure = refusal(&json!({"version": "2.0.0"}), "2.5.0-dev");
+        let failure = assert_compatible(&info, "9.0.0").unwrap_err();
         assert_eq!(
             failure.message,
-            "Server compatibility error: refusing before the requested operation because dw 2.5.0-dev cannot safely interoperate with server 2.0.0. Compatibility window: server did not advertise cli supported_versions. Next step: Upgrade dw, pin dw to a supported release, or connect to a compatible server. Detail: missing control_plane manifest; expected control_plane.version 2."
+            "dw 9.0.0 can't be used with Server 3.75.1: the Server supports dw >=2.0.0,<3.0.0."
         );
         assert_eq!(
             failure.diagnostic["server_supported_cli_versions"],
-            Value::Null
-        );
-        assert_eq!(
-            failure.diagnostic["control_plane"],
-            json!({"client_version": "2", "server_version": null})
+            ">=2.0.0,<3.0.0"
         );
     }
 
     #[test]
-    fn rejects_unsupported_control_plane_version() {
-        let info = cluster_info("2.0.0", ">=2.0.0", "3");
-        let failure = refusal(&info, "2.5.0-dev");
-        assert!(failure.message.ends_with(
-            "Detail: unsupported control_plane.version [3]; dw 2.5.0-dev sends control_plane.version 2."
+    fn another_protocol_is_refused() {
+        assert_eq!(
+            problem(&json!({"version": "3.0.0"}), "2.5.0").unwrap(),
+            "the Server's control_plane.version is [missing], not 2."
+        );
+        let mut info = server();
+        info["control_plane"]["request_contract"]["version"] = json!(2);
+        assert!(problem(&info, "2.5.0").unwrap().contains(
+            "request_contract is [durable-workflow.v2.control-plane-request.contract v2]"
         ));
     }
 
     #[test]
-    fn uses_protocol_manifest_not_top_level_app_version_for_compatibility() {
-        let info = json!({
-            "version": "not-semver",
-            "control_plane": {
-                "version": "2",
-                "request_contract": {"schema": request_contract::SCHEMA, "version": 1, "operations": []},
-            },
-        });
-        assert_eq!(assert_compatible(&info, "2.5.0-dev"), Ok(()));
-    }
-
-    fn duplicate_policy_info(request_contract: Value) -> Value {
-        json!({"control_plane": {"version": "2", "request_contract": request_contract}})
+    fn a_server_without_a_version_window_is_accepted() {
+        let mut info = server();
+        info["client_compatibility"] = Value::Null;
+        assert_eq!(problem(&info, "9.0.0"), None);
     }
 
     #[test]
-    fn reads_the_server_published_request_contract() {
-        let info = duplicate_policy_info(json!({
-            "schema": request_contract::SCHEMA,
-            "version": 1,
-            "operations": {"start": {"fields": {"duplicate_policy": {
+    fn option_values_follow_the_request_contract() {
+        let info = json!({"control_plane": {"request_contract": {"operations": {"start": {"fields": {
+            "duplicate_policy": {
                 "canonical_values": ["fail", "use-existing"],
                 "rejected_aliases": {"use_existing": "use-existing"},
-            }}}},
-        }));
-        let contract = RequestContract::from_cluster_info(&info).expect("contract");
-        assert_eq!(contract.schema(), request_contract::SCHEMA);
-        assert_eq!(contract.version(), 1);
+            },
+        }}}}}});
+        let check = |field: &str, value: &str| {
+            check_value(&info, "start", field, "--duplicate-policy", value)
+                .map_err(|error| error.message().to_owned())
+        };
+        assert_eq!(check("duplicate_policy", "fail"), Ok(()));
+        assert_eq!(check("other", "anything"), Ok(()));
         assert_eq!(
-            contract.operations()["start"]["fields"]["duplicate_policy"]["canonical_values"],
-            json!(["fail", "use-existing"])
-        );
-        assert_eq!(
-            contract.assert_canonical_value("start", "duplicate_policy", Some("use_existing"), Some("--duplicate-policy")),
-            Err("Server contract rejects --duplicate-policy value [use_existing]; use [use-existing].".to_string())
-        );
-        assert_eq!(
-            contract.assert_canonical_value("start", "duplicate_policy", Some("newest"), None),
-            Err("Server contract expects duplicate_policy to be one of [fail, use-existing]; got [newest].".to_string())
+            check("duplicate_policy", "use_existing"),
+            Err("--duplicate-policy doesn't accept [use_existing]; use [use-existing].".into())
         );
         assert_eq!(
-            contract.assert_canonical_value("start", "duplicate_policy", Some("fail"), None),
-            Ok(())
+            check("duplicate_policy", "newest"),
+            Err("--duplicate-policy must be one of [fail, use-existing]; got [newest].".into())
         );
-        assert_eq!(
-            contract.assert_canonical_value("start", "duplicate_policy", Some("  "), None),
-            Ok(())
-        );
-        assert_eq!(
-            contract.assert_canonical_value("start", "duplicate_policy", None, None),
-            Ok(())
-        );
-        assert_eq!(
-            contract.assert_canonical_value("signal", "duplicate_policy", Some("x"), None),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn requires_a_versioned_request_contract() {
-        let info = duplicate_policy_info(json!({
-            "start": {"fields": {"duplicate_policy": {"canonical_values": ["fail", "use-existing"]}}},
-        }));
-        let expected = "Server compatibility error: invalid control_plane.request_contract metadata; expected durable-workflow.v2.control-plane-request.contract v1.";
-        assert_eq!(
-            RequestContract::from_cluster_info(&info).err().as_deref(),
-            Some(expected)
-        );
-        let failure = refusal(&info, "2.5.0-dev");
-        assert!(failure.message.ends_with(&format!("Detail: {expected}")));
-    }
-
-    #[test]
-    fn request_contract_errors_name_the_failing_part() {
-        let cases = [
-            (json!(null), "missing control_plane.request_contract"),
-            (
-                json!({"schema": "other", "version": "2", "operations": {}}),
-                "unsupported control_plane.request_contract schema/version [other v2]",
-            ),
-            (
-                json!({"schema": request_contract::SCHEMA, "version": 1}),
-                "invalid control_plane.request_contract.operations payload",
-            ),
-            (
-                json!({"schema": 7, "version": 1, "operations": {}}),
-                "invalid control_plane.request_contract metadata",
-            ),
-            (
-                json!({"schema": request_contract::SCHEMA, "operations": {}}),
-                "invalid control_plane.request_contract metadata",
-            ),
-        ];
-        for (contract, detail) in cases {
-            let error = RequestContract::from_cluster_info(&duplicate_policy_info(contract)).err();
-            assert_eq!(
-                error,
-                Some(format!("Server compatibility error: {detail}; expected durable-workflow.v2.control-plane-request.contract v1."))
-            );
-        }
-        // 2.x accepts any version that casts to 1 once the schema matches.
-        for version in [json!("1abc"), json!(1.5), json!(true)] {
-            let lenient = duplicate_policy_info(
-                json!({"schema": request_contract::SCHEMA, "version": version, "operations": []}),
-            );
-            assert!(RequestContract::from_cluster_info(&lenient).is_ok());
-        }
-    }
-
-    #[test]
-    fn warns_from_client_compatibility_metadata() {
-        assert_eq!(
-            warnings(&default_cluster_info("9.8.7", "0.1.x"), "0.1.5"),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            first_warning(&default_cluster_info("9.8.7", "0.2.x")),
-            "Compatibility warning: dw 0.1.5 is outside server-advertised cli supported_versions [0.2.x] for server 9.8.7. Compatibility window: 0.2.x. Next step: upgrade dw, pin dw to a supported release, or connect to a compatible server."
-        );
-    }
-
-    #[test]
-    fn warns_about_auth_composition_contract() {
-        let mut info = default_cluster_info("9.8.7", "0.1.x");
-        info["client_compatibility"]["required_protocols"] =
-            json!({"auth_composition": {"schema": AUTH_COMPOSITION_SCHEMA, "version": 1}});
-        assert_eq!(
-            first_warning(&info),
-            "Compatibility warning: server did not advertise auth_composition_contract; dw CLI expects durable-workflow.v2.auth-composition.contract v1."
-        );
-        let mut info = default_cluster_info("9.8.7", "0.1.x");
-        info["auth_composition_contract"] =
-            json!({"schema": AUTH_COMPOSITION_SCHEMA, "version": 2});
-        assert_eq!(
-            first_warning(&info),
-            "Compatibility warning: server advertises auth_composition_contract [durable-workflow.v2.auth-composition.contract v2]; dw CLI expects durable-workflow.v2.auth-composition.contract v1."
-        );
-    }
-
-    // PHP semantics the messages depend on (expected values from PHP 8.4).
-
-    #[test]
-    fn version_constraints_match_php() {
-        let cases = [
-            ("2.5.0-dev", ">=2.0.0,<3.0.0", true),
-            ("3.0.0", ">=2.0.0,<3.0.0", false),
-            ("3.0.0-dev", "<3.0.0", true),
-            ("2.5.0-dev", "2.5.*", true),
-            ("2.5.0-dev", "=2.5.0", false),
-            ("2.5.0", "=2.5.0-dev", false),
-            ("v2.1", ">= 2.0", true),
-            ("2.0.0-rc.1", ">=2.0.0-rc.1", true),
-            ("2.0.0-RC1", ">=2.0.0-rc.1", true),
-            ("2.0.0-pl1", ">2.0.0", true),
-            ("0.1.5", "1.x || 0.1.*", true),
-            ("0.1.5", "^0.1", false),
-            ("x", "*", false),
-            ("2", "2.x", true),
-            ("2.0.0", " , ", false),
-        ];
-        for (version, constraint, expected) in cases {
-            assert_eq!(
-                version::matches_constraint(version, constraint),
-                expected,
-                "{version} against {constraint}"
-            );
-        }
-    }
-
-    #[test]
-    fn version_compare_matches_php() {
-        let cases = [
-            ("2.5.0-dev", "2.5.0", -1),
-            ("2.0.0-rc.1", "2.0.0", -1),
-            ("2.0.0-beta", "2.0.0-alpha", 1),
-            ("2.0.0-pl", "2.0.0", 1),
-            ("2.0.0-foo", "2.0.0-dev", -1),
-            ("1.0.0", "1.0", 1),
-            ("1.0rc1", "1.0", -1),
-            ("1_2", "1+2", 0),
-            ("", "1", -1),
-        ];
-        for (left, right, expected) in cases {
-            assert_eq!(
-                version::php_version_compare(left, right),
-                expected,
-                "{left} vs {right}"
-            );
-        }
-    }
-
-    #[test]
-    fn php_casts_and_encoding() {
-        let cast = |raw: &str| php::to_string(Some(&parse(raw)));
-        assert_eq!(cast("2.0"), "2");
-        assert_eq!(cast("1e15"), "1.0E+15");
-        assert_eq!(cast("0.30000000000000004"), "0.3");
-        assert_eq!(cast("0.00001"), "1.0E-5");
-        assert_eq!(cast("true"), "1");
-        let int = |raw: &str| php::int_cast(Some(&parse(raw)));
-        assert_eq!(int("\"1abc\""), 1);
-        assert_eq!(int("\"1e3\""), 1000);
-        assert_eq!(int("\"99999999999999999999\""), i64::MAX);
-        assert_eq!(int("[1]"), 1);
-        assert_eq!(
-            php::json_encode(&parse(
-                r#"{"a":{},"b":{"0":"x","1":"y"},"c":"/ü😀\u0001","d":1.0,"e":1e20,"f":0.00001}"#
-            )),
-            r#"{"a":[],"b":["x","y"],"c":"/\u00fc\ud83d\ude00\u0001","d":1,"e":1.0e+20,"f":1.0e-5}"#
-        );
-    }
-
-    /// Differential check against vectors produced by the 2.x PHP classes.
-    #[test]
-    fn matches_php_vectors() {
-        let vectors = super::php_vectors();
-        let count = |key: &str| vectors[key].as_array().unwrap().len();
-        assert_eq!(count("constraints"), 1435);
-        assert_eq!(count("version_compare"), 1296);
-        let mut mismatches = Vec::new();
-        differential::canonical(&vectors["canonical"], &mut mismatches);
-        differential::scalars(&vectors, &mut mismatches);
-        assert!(
-            mismatches.is_empty(),
-            "{} mismatches:\n{}",
-            mismatches.len(),
-            mismatches
-                .iter()
-                .take(30)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
-
-    mod differential {
-        use super::super::*;
-        use super::parse;
-        use serde_json::json;
-
-        fn check(mismatches: &mut Vec<String>, label: String, actual: Value, expected: &Value) {
-            if &actual != expected
-                || serde_json::to_string(&actual).ok() != serde_json::to_string(expected).ok()
-            {
-                mismatches.push(format!("{label}\n  rust: {actual}\n  php:  {expected}"));
-            }
-        }
-
-        pub fn canonical(vectors: &Value, mismatches: &mut Vec<String>) {
-            let info = parse(vectors["cluster_json"].as_str().unwrap());
-            let contract = RequestContract::from_cluster_info(&info).expect("canonical contract");
-            for case in vectors["cases"].as_array().unwrap() {
-                let result = contract.assert_canonical_value(
-                    case["operation"].as_str().unwrap(),
-                    case["field"].as_str().unwrap(),
-                    case["value"].as_str(),
-                    case["option"].as_str(),
-                );
-                check(
-                    mismatches,
-                    format!("canonical {case}"),
-                    json!(result.err()),
-                    &case["error"],
-                );
-            }
-        }
-
-        pub fn scalars(vectors: &Value, mismatches: &mut Vec<String>) {
-            let rows = |key: &str| vectors[key].as_array().unwrap().clone();
-            for row in rows("constraints") {
-                let actual =
-                    version::matches_constraint(row[0].as_str().unwrap(), row[1].as_str().unwrap());
-                check(
-                    mismatches,
-                    format!("constraint {row}"),
-                    json!(actual),
-                    &row[2],
-                );
-            }
-            for row in rows("version_compare") {
-                let actual = version::php_version_compare(
-                    row[0].as_str().unwrap(),
-                    row[1].as_str().unwrap(),
-                );
-                check(
-                    mismatches,
-                    format!("version_compare {row}"),
-                    json!(actual),
-                    &row[2],
-                );
-            }
-            for row in rows("json_encode") {
-                let actual = php::json_encode(&parse(row[0].as_str().unwrap()));
-                check(
-                    mismatches,
-                    format!("json_encode {}", row[0]),
-                    json!(actual),
-                    &row[1],
-                );
-            }
-            for row in rows("float_string") {
-                let actual = php::to_string(Some(&parse(row[0].as_str().unwrap())));
-                check(
-                    mismatches,
-                    format!("string cast {}", row[0]),
-                    json!(actual),
-                    &row[1],
-                );
-            }
-            for row in rows("int_cast") {
-                let actual = php::int_cast(Some(&parse(row[0].as_str().unwrap())));
-                check(
-                    mismatches,
-                    format!("int cast {}", row[0]),
-                    json!(actual),
-                    &row[1],
-                );
-            }
-        }
     }
 }

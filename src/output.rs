@@ -1,5 +1,4 @@
-//! Output modes and rendering. JSON matches the 2.x CLI byte for byte
-//! (see `encode`); the config file uses PHP's pretty-print layout.
+//! Output modes and rendering.
 
 use crate::cli::Input;
 use crate::error::CliError;
@@ -53,43 +52,15 @@ pub fn resolve_mode(
     }
 }
 
-/// Escapes non-ASCII characters as JSON \u escapes. Outside strings JSON is
-/// pure ASCII, so this only touches string contents.
-fn escape_non_ascii(encoded: String) -> String {
-    if encoded.is_ascii() {
-        return encoded;
-    }
-    let mut escaped = String::with_capacity(encoded.len() + 16);
-    for character in encoded.chars() {
-        if character.is_ascii() {
-            escaped.push(character);
-        } else {
-            let mut units = [0u16; 2];
-            for unit in character.encode_utf16(&mut units) {
-                escaped.push_str(&format!("\\u{unit:04x}"));
-            }
-        }
-    }
-    escaped
-}
-
-/// One JSON document exactly as 2.x prints it: PHP's
-/// `json_encode($value, JSON_UNESCAPED_SLASHES)` of the decoded value, so an
-/// empty Server object prints as `[]` and floats use PHP's format.
 pub fn encode(value: &Value) -> String {
-    crate::php::json_encode(value)
+    value.to_string()
 }
 
-/// PHP's JSON_PRETTY_PRINT: four-space indent.
 pub fn encode_pretty(value: &Value) -> String {
-    let mut buffer = Vec::new();
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
-    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
-    serde::Serialize::serialize(value, &mut serializer).expect("JSON values always serialize");
-    escape_non_ascii(String::from_utf8(buffer).expect("serde_json writes UTF-8"))
+    format!("{value:#}")
 }
 
-/// JSON goes out unformatted, and not at all when quiet, as in 2.x.
+/// JSON goes out unformatted, and not at all when quiet.
 pub fn print_json(value: &Value) {
     if crate::formatter::verbosity() == crate::formatter::Verbosity::Normal {
         crate::formatter::emit(crate::formatter::Stream::Stdout, &(encode(value) + "\n"));
@@ -100,31 +71,23 @@ pub fn print_json(value: &Value) {
 /// so counts and cursors survive.
 pub fn print_json_list(mode: Mode, envelope: &Value, items_key: &str) {
     if mode == Mode::Jsonl {
-        if let Some(items) = envelope
-            .get(items_key)
-            .filter(|value| crate::php::is_array(value))
-        {
-            for item in crate::php::values(items) {
-                print_json(item);
-            }
+        for item in crate::fields::items(envelope.get(items_key)) {
+            print_json(item);
         }
         return;
     }
     print_json(envelope);
 }
 
-/// The 2.x status text, styled by its meaning: `formatStatus()`.
-pub fn format_status(status: Option<&Value>) -> String {
-    let value = match status {
-        Some(Value::String(text)) if !text.is_empty() => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::Bool(true)) => "1".into(),
-        _ => return "-".into(),
-    };
-    let token = value
+/// A status in the color of its meaning.
+pub fn format_status(status: &str) -> String {
+    if status.is_empty() {
+        return "-".into();
+    }
+    let token = status
         .split(|c: char| c.is_whitespace() || c == '(' || c == ':')
         .next()
-        .unwrap_or(&value)
+        .unwrap_or(status)
         .to_lowercase();
     let normalized: String = token
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -139,9 +102,9 @@ pub fn format_status(status: Option<&Value>) -> String {
         | "warning" => "comment",
         "cancelled" | "canceled" | "error" | "failed" | "failure" | "no_active_workers"
         | "timed_out" | "timeout" | "terminated" => "error",
-        _ => return value,
+        _ => return status.to_owned(),
     };
-    format!("<{tag}>{value}</{tag}>")
+    format!("<{tag}>{status}</{tag}>")
 }
 
 fn width(text: &str) -> usize {
@@ -204,18 +167,6 @@ pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn json_matches_php_encoding_and_empty_objects() {
-        assert_eq!(
-            encode(&json!({"checks": {}, "list": {"0": "a"}})),
-            r#"{"checks":[],"list":["a"]}"#
-        );
-        let value = json!({"url": "http://x/y", "name": "Zo\u{eb} \u{1f680}"});
-        let expected = "{\"url\":\"http://x/y\",\"name\":\"Zo\\u00eb \\ud83d\\ude80\"}";
-        assert_eq!(encode(&value), expected);
-    }
 
     #[test]
     fn parsed_floats_reencode_exactly() {
@@ -230,15 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn pretty_json_uses_four_spaces() {
-        assert_eq!(
-            encode_pretty(&json!({"a": [1]})),
-            "{\n    \"a\": [\n        1\n    ]\n}"
-        );
-    }
-
-    #[test]
-    fn table_matches_symfony_layout() {
+    fn table_columns_fit_their_cells() {
         let table = crate::formatter::format(
             &render_table(&["Field", "Value"], &[vec!["name".into(), "dev".into()]]),
             false,

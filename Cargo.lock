@@ -607,6 +607,7 @@ name = "dw"
 version = "2.41.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "durable-workflow",
  "durable-workflow-server",
  "getrandom 0.2.17",
@@ -615,6 +616,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1906,6 +1908,12 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

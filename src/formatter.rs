@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn strip_tags_follows_php() {
+    fn tags_are_stripped() {
         assert_eq!(strip_tags("env:use [--] \\<name>"), "env:use [--] \\");
         assert_eq!(strip_tags("<info>dw</info> a < b"), "dw a < b");
         assert_eq!(strip_tags("x <unclosed"), "x ");

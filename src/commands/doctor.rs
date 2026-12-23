@@ -5,7 +5,7 @@ use crate::cli::Input;
 use crate::config::ProfileStore;
 use crate::error::{exit, CliError};
 use crate::formatter::writeln_out;
-use crate::{build_info, client, compat, formatter, output, php};
+use crate::{build_info, client, compat, fields, formatter, output};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 
@@ -31,13 +31,13 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
     let code = match context.cluster_info(None) {
         Ok(info) => {
             diagnostic["server"] = server_diagnostic(&info);
-            diagnostic["warnings"] = json!(compat::warnings(&info, build_info::version()));
+            diagnostic["warnings"] = json!(compat::problem(&info, build_info::version())
+                .into_iter()
+                .collect::<Vec<_>>());
             exit::SUCCESS
         }
         Err(error) => {
             diagnostic["server"]["error"] = json!(error.message());
-            // Local client-construction failures are Throwable in PHP;
-            // transport and HTTP errors retain their ServerException category.
             match error {
                 CliError::Invalid(_) | CliError::Compatibility(_) => exit::FAILURE,
                 _ => error.exit_code(),
@@ -53,65 +53,43 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
     Ok(code)
 }
 
-fn scalar(value: &Value, key: &str) -> Value {
-    php::get(value, key)
-        .filter(|value| php::is_scalar(Some(value)))
-        .map(|value| json!(php::to_string(Some(value))))
-        .unwrap_or(Value::Null)
-}
-
-fn integer(value: &Value, key: &str) -> Value {
-    php::get(value, key)
-        .filter(|value| php::is_scalar(Some(value)))
-        .map(|value| json!(php::int_cast(Some(value))))
-        .unwrap_or(Value::Null)
-}
-
-fn array(value: &Value, key: &str) -> Value {
-    php::get(value, key)
-        .filter(|value| php::is_array(value))
-        .cloned()
-        .unwrap_or(Value::Null)
-}
-
-fn auth_diagnostic(info: &Value) -> Value {
-    let contract = array(info, "auth_composition_contract");
-    if contract.is_null() {
+/// Some fields of an object, or null when there is none.
+fn part(value: &Value, keys: &[&str]) -> Value {
+    if !value.is_object() {
         return Value::Null;
     }
-    json!({"schema": scalar(&contract, "schema"), "version": integer(&contract, "version"),
-        "scope": scalar(&contract, "scope"),
-        "canonical_environment": array(&contract, "canonical_environment"),
-        "auth_material": array(&contract, "auth_material")})
-}
-
-fn control_diagnostic(info: &Value) -> Value {
-    let control = array(info, "control_plane");
-    if control.is_null() {
-        return Value::Null;
-    }
-    let contract = array(&control, "request_contract");
-    json!({"version": scalar(&control, "version"), "header": scalar(&control, "header"),
-    "request_contract": if contract.is_null() {Value::Null} else {
-        json!({"schema": scalar(&contract, "schema"), "version": scalar(&contract, "version")})
-    }})
-}
-
-fn worker_diagnostic(info: &Value) -> Value {
-    let worker = array(info, "worker_protocol");
-    if worker.is_null() {
-        return Value::Null;
-    }
-    json!({"version": scalar(&worker, "version"),
-        "server_capabilities": worker.get("server_capabilities")})
+    keys.iter()
+        .map(|key| ((*key).to_owned(), value[*key].clone()))
+        .collect()
 }
 
 fn server_diagnostic(info: &Value) -> Value {
-    json!({"reachable": true, "version": scalar(info, "version"),
-        "server_id": scalar(info, "server_id"), "default_namespace": scalar(info, "default_namespace"),
-        "auth_composition_contract": auth_diagnostic(info),
-        "control_plane": control_diagnostic(info), "worker_protocol": worker_diagnostic(info),
-        "client_compatibility": info.get("client_compatibility"), "cluster_info": info})
+    let mut server = part(info, &["version", "server_id", "default_namespace"]);
+    server["reachable"] = json!(true);
+    server["auth_composition_contract"] = part(
+        &info["auth_composition_contract"],
+        &[
+            "schema",
+            "version",
+            "scope",
+            "canonical_environment",
+            "auth_material",
+        ],
+    );
+    server["control_plane"] = part(&info["control_plane"], &["version", "header"]);
+    if server["control_plane"].is_object() {
+        server["control_plane"]["request_contract"] = part(
+            &info["control_plane"]["request_contract"],
+            &["schema", "version"],
+        );
+    }
+    server["worker_protocol"] = part(
+        &info["worker_protocol"],
+        &["version", "server_capabilities"],
+    );
+    server["client_compatibility"] = info["client_compatibility"].clone();
+    server["cluster_info"] = info.clone();
+    server
 }
 
 fn advice(id: &str, severity: &str, message: &str, command: Option<&str>) -> Value {
@@ -169,7 +147,7 @@ fn recommendations(diagnostic: &Value, code: i32) -> Vec<Value> {
 }
 
 fn text(value: &Value, fallback: &str) -> String {
-    php::or(Some(value), fallback)
+    fields::text_or(Some(value), fallback)
 }
 
 /// Only trusted render templates may create terminal formatting or layout.
@@ -299,17 +277,6 @@ mod tests {
         assert!(!human.contains("\nForged:"));
         assert!(!human.chars().any(|c| c.is_control() && c != '\n'));
         assert_eq!(diagnostic["connection"]["namespace"], value);
-    }
-
-    #[test]
-    fn malformed_metadata_is_reported_without_refusing_diagnostics() {
-        let info = json!({"version": false, "server_id": {}, "control_plane": [],
-            "worker_protocol": {"version": 7}});
-        let server = server_diagnostic(&info);
-        assert_eq!(server["reachable"], true);
-        assert_eq!(server["version"], "");
-        assert_eq!(server["server_id"], Value::Null);
-        assert_eq!(server["control_plane"]["version"], Value::Null);
     }
 
     #[test]

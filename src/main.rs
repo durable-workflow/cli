@@ -10,13 +10,12 @@ mod compat;
 mod config;
 mod descriptor;
 mod error;
+mod fields;
 mod formatter;
 mod history_archive;
 mod lookup;
 mod output;
 mod payload;
-mod php;
-mod php_json;
 
 use cli::{Input, UsageError};
 use descriptor::Format;
@@ -461,7 +460,7 @@ fn argument_context(input: &Input) -> Vec<(&'static str, String)> {
     .into_iter()
     .filter_map(|(argument, field)| input.arg(argument).map(|value| (field, value)))
     .chain(input.opt("run-id").flatten().map(|value| ("run_id", value)))
-    .map(|(field, value)| (field, php::trim(value).to_owned()))
+    .map(|(field, value)| (field, value.trim().to_owned()))
     .filter(|(_, value)| !value.is_empty())
     .collect()
 }
@@ -553,83 +552,12 @@ fn resolve_command(name: &str, tokens: &[String]) -> Result<String, i32> {
     }
 }
 
-/// The value of a global option as Symfony's getParameterOption reads it
-/// from raw tokens: `--name=v`, `--name v`, `-sv` or `-s v`, before `--`.
-fn raw_option(tokens: &[String], long: &str, short: Option<char>) -> Option<String> {
-    let long_flag = format!("--{long}");
-    let long_prefix = format!("--{long}=");
-    let short_flag = short.map(|c| format!("-{c}"));
-    let mut iter = tokens
-        .iter()
-        .take_while(|token| token.as_str() != "--")
-        .peekable();
-    while let Some(token) = iter.next() {
-        if let Some(value) = token.strip_prefix(&long_prefix) {
-            return Some(value.to_string()).filter(|value| !value.is_empty());
-        }
-        let is_short = short_flag.as_deref() == Some(token.as_str());
-        if *token == long_flag || is_short {
-            // Symfony takes the next token as the value, whatever it is.
-            return iter
-                .peek()
-                .filter(|next| !next.is_empty())
-                .map(|next| (*next).clone());
-        }
-        if let Some(value) = short_flag
-            .as_deref()
-            .and_then(|flag| token.strip_prefix(flag))
-        {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
-
-/// Whether the caller named a Server for `--version`, by flag or environment.
-fn names_a_server(tokens: &[String]) -> bool {
-    raw_option(tokens, "server", Some('s')).is_some()
-        || raw_option(tokens, "env", None).is_some()
-        || config::env_string("DURABLE_WORKFLOW_SERVER_URL").is_some()
-        || config::env_string("DW_ENV").is_some()
-}
-
-/// `dw --version`, plus the first compatibility warning when the caller
-/// named a Server, as 2.x does.
-fn print_version(tokens: &[String]) {
+fn print_version() {
     let line = build_info::version_line();
     formatter::writeln_out(&format!(
         "dw <info>{}</info>",
         line.strip_prefix("dw ").unwrap_or(&line)
     ));
-    if !names_a_server(tokens) {
-        return;
-    }
-    let Ok(store) = config::ProfileStore::new() else {
-        return;
-    };
-    let options: Vec<Option<String>> = [
-        ("env", None),
-        ("server", Some('s')),
-        ("namespace", None),
-        ("token", None),
-        ("tls-verify", None),
-    ]
-    .into_iter()
-    .map(|(long, short)| raw_option(tokens, long, short))
-    .collect();
-    let flags = config::ConnectionFlags {
-        env: options[0].as_deref(),
-        server: options[1].as_deref(),
-        namespace: options[2].as_deref(),
-        token: options[3].as_deref(),
-        tls_verify: options[4].as_deref(),
-    };
-    let info = config::resolve(&store, &flags)
-        .and_then(|connection| client::Context::with_connection(connection, Mode::Table))
-        .and_then(|context| context.cluster_info(Some(client::PREFLIGHT_TIMEOUT)));
-    if let Ok(info) = info {
-        client::warn_first(&info);
-    }
 }
 
 fn run(raw: Vec<String>) -> i32 {
@@ -638,7 +566,7 @@ fn run(raw: Vec<String>) -> i32 {
 
     // Symfony answers --version before it looks for a command.
     if formatter::has_parameter_option(&tokens, &["--version", "-V"]) {
-        print_version(&tokens);
+        print_version();
         return exit::SUCCESS;
     }
 
@@ -711,28 +639,9 @@ fn run(raw: Vec<String>) -> i32 {
     let server_command = matches!(handler, Handler::Server(_));
     let result = match handler {
         Handler::Local(run) => run(&input),
-        Handler::Server(run) => client::Context::new(&input).and_then(|context| {
-            // Version usage validates before its own strict preflight. The two
-            // original commands opt out of the session warning in 2.x.
-            if !matches!(
-                command.as_str(),
-                "doctor" | "server:start-dev" | "workflow:version-usage"
-            ) {
-                context.warn_if_incompatible(
-                    NAMESPACE_SCOPED.contains(&command.as_str())
-                        || matches!(
-                            command.as_str(),
-                            "namespace:list"
-                                | "namespace:describe"
-                                | "namespace:create"
-                                | "namespace:update"
-                                | "namespace:delete"
-                                | "namespace:set-storage-driver"
-                        ),
-                );
-            }
-            run(&context, &input)
-        }),
+        Handler::Server(run) => {
+            client::Context::new(&input).and_then(|context| run(&context, &input))
+        }
     };
     match result {
         Ok(code) => code,
@@ -769,30 +678,6 @@ mod tests {
                 entry.name
             );
         }
-    }
-
-    #[test]
-    fn raw_options_follow_symfony_get_parameter_option() {
-        let t = tokens(&[
-            "--version",
-            "-shttp://a",
-            "--env",
-            "prod",
-            "--namespace=",
-            "--",
-            "--token=x",
-        ]);
-        assert_eq!(
-            raw_option(&t, "server", Some('s')).as_deref(),
-            Some("http://a")
-        );
-        assert_eq!(raw_option(&t, "env", None).as_deref(), Some("prod"));
-        assert_eq!(raw_option(&t, "namespace", None), None);
-        assert_eq!(raw_option(&t, "token", None), None);
-        assert_eq!(
-            raw_option(&tokens(&["--server", "--env"]), "server", Some('s')).as_deref(),
-            Some("--env")
-        );
     }
 
     #[test]

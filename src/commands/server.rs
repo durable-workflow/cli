@@ -2,9 +2,9 @@
 
 use crate::client;
 use crate::commands::info;
-use crate::compat::RequestContract;
+use crate::commands::shared::{status_cell, text_or};
 use crate::error::CliError;
-use crate::formatter::writeln_out;
+use crate::formatter::{display_text, writeln_out};
 use crate::output::{format_status, print_json, render_table};
 use serde_json::Value;
 
@@ -30,22 +30,12 @@ fn check_action(check: &str) -> &'static str {
     }
 }
 
-/// A check status as text. Native Server reports checks as booleans
-/// (`{"database": true}`) where PHP Server reports `"ok"`.
+/// A check status as text. The Server reports checks as booleans.
 fn check_status(value: &Value) -> String {
     match value {
         Value::Bool(true) => "ok".into(),
         Value::Bool(false) => "failed".into(),
-        other => scalar_text(other).unwrap_or_else(|| "unknown".into()),
-    }
-}
-
-fn scalar_text(value: &Value) -> Option<String> {
-    match value {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        Value::Bool(flag) => Some(if *flag { "1".into() } else { String::new() }),
-        _ => None,
+        other => text_or(Some(other), "unknown"),
     }
 }
 
@@ -59,15 +49,7 @@ pub fn health(context: &client::Context, _input: &crate::cli::Input) -> Result<i
         return Ok(0);
     }
 
-    writeln_out(&format!(
-        "Server is {}",
-        format_status(result.get("status"))
-    ));
-    // Native Server's health response has no timestamp.
-    if let Some(timestamp) = result.get("timestamp").and_then(scalar_text) {
-        writeln_out(&format!("Timestamp: {timestamp}"));
-    }
-
+    writeln_out(&format!("Server is {}", status_cell(result.get("status"))));
     let mut unhealthy = Vec::new();
     if let Some(checks) = result
         .get("checks")
@@ -77,20 +59,14 @@ pub fn health(context: &client::Context, _input: &crate::cli::Input) -> Result<i
         let rows: Vec<Vec<String>> = checks
             .iter()
             .map(|(name, status)| {
+                let name = display_text(name);
                 let status = check_status(status);
                 let healthy = is_healthy(&status);
                 if !healthy {
                     unhealthy.push(name.clone());
                 }
-                vec![
-                    name.clone(),
-                    format_status(Some(&Value::String(status))),
-                    if healthy {
-                        "-".into()
-                    } else {
-                        check_action(name).into()
-                    },
-                ]
+                let action = if healthy { "-" } else { check_action(&name) };
+                vec![name, format_status(&status), action.into()]
             })
             .collect();
         writeln_out(&render_table(&["Check", "Status", "Action"], &rows));
@@ -115,8 +91,7 @@ pub fn info(context: &client::Context, _input: &crate::cli::Input) -> Result<i32
         print_json(&cluster_info);
         return Ok(0);
     }
-    let contract = RequestContract::from_cluster_info(&cluster_info).ok();
-    writeln_out(&info::render(&cluster_info, contract.as_ref()));
+    writeln_out(&info::render(&cluster_info));
     Ok(0)
 }
 

@@ -5,7 +5,9 @@
 //! next token only when it does not start with `-`. Command definitions come
 //! from the 2.x catalog (see `catalog`).
 
+use crate::error::CliError;
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ValueMode {
@@ -85,7 +87,6 @@ impl Input {
         }
     }
 
-    /// The non-empty string value of an option, if any.
     /// Every value of a multiple-value option, in order.
     pub fn opt_all(&self, name: &str) -> Vec<&str> {
         self.opts
@@ -94,8 +95,27 @@ impl Input {
             .unwrap_or_default()
     }
 
+    /// The non-empty string value of an option, if any.
     pub fn opt_str(&self, name: &str) -> Option<&str> {
         self.opt(name).flatten().filter(|value| !value.is_empty())
+    }
+
+    /// The value of an option that takes a whole number from `range`.
+    pub fn number(&self, name: &str, range: RangeInclusive<i64>) -> Result<Option<i64>, CliError> {
+        let Some(text) = self.opt_str(name) else {
+            return Ok(None);
+        };
+        match text.trim().parse() {
+            Ok(number) if range.contains(&number) => Ok(Some(number)),
+            _ => {
+                let (min, max) = range.into_inner();
+                Err(CliError::Invalid(if max == i64::MAX {
+                    format!("--{name} must be a whole number, {min} or more.")
+                } else {
+                    format!("--{name} must be a whole number from {min} to {max}.")
+                }))
+            }
+        }
     }
 }
 

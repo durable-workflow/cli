@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn php_helpers_match() {
+    fn helpers_match() {
         assert_eq!(levenshtein("envlist", "env:list"), 1);
         assert_eq!(
             natural_case_cmp("Activity:list", "activities:list"),

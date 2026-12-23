@@ -259,22 +259,18 @@ fn jsonl_preserves_items_and_server_namespace_without_following_the_next_page() 
 }
 
 #[test]
-fn aliases_and_visibility_page_sizes_keep_php_casts() {
+fn aliases_and_page_sizes() {
     let scratch = Scratch::new();
     let server = Server::new(info(), 200, Some("2"), body());
-    for (value, expected) in [
-        ("25trailing", "25"),
-        ("", "0"),
-        ("-4", "-4"),
-        ("1e2", "100"),
-    ] {
+    success(&scratch.run(&server.url, &["--limit=25", "--json"]));
+    assert!(server
+        .list_requests()
+        .last()
+        .unwrap()
+        .contains("page_size=25 "));
+    for value in ["25trailing", "-4", "1e2"] {
         let output = scratch.run(&server.url, &[&format!("--limit={value}"), "--json"]);
-        success(&output);
-        assert!(server
-            .list_requests()
-            .last()
-            .unwrap()
-            .contains(&format!("page_size={expected} ")));
+        assert_eq!(output.status.code(), Some(2), "{value}");
     }
     for args in [&["workflows:list"][..], &["workflow", "list"][..]] {
         let output = Command::new(env!("CARGO_BIN_EXE_dw"))
@@ -319,7 +315,7 @@ fn usage_profile_and_contract_refusals_send_no_list_request() {
     assert_eq!(error["command"], "workflow:list");
     assert_eq!(
         error["error"],
-        "Server contract expects --status to be one of [running, completed, failed]; got [bogus]."
+        "--status must be one of [running, completed, failed]; got [bogus]."
     );
     assert_eq!(error["recommendations"][0]["id"], "input.invalid");
     assert!(output.stderr.is_empty());
@@ -596,7 +592,7 @@ fn runs_contract_errors_name_the_requested_path_and_human_values_stay_literal() 
 }
 
 #[test]
-fn runs_success_must_match_the_requested_workflow_operation_and_present_row_identities() {
+fn runs_of_another_workflow_are_refused() {
     let scratch = Scratch::new();
     let mut cases = Vec::new();
     let mut foreign = runs_body();
@@ -608,15 +604,6 @@ fn runs_success_must_match_the_requested_workflow_operation_and_present_row_iden
         response["runs"][0]["workflow_id"] = value;
         cases.push(response);
     }
-    let mut wrong_operation = runs_body();
-    wrong_operation["control_plane"]["operation"] = json!("describe");
-    cases.push(wrong_operation);
-    let mut wrong_projection = runs_body();
-    wrong_projection["control_plane_operation"] = json!("describe");
-    cases.push(wrong_projection);
-    let mut scalar_run = runs_body();
-    scalar_run["runs"][0] = json!("not a run record");
-    cases.push(scalar_run);
     let expected = vec![Some(1); cases.len()];
     let mut codes = Vec::new();
     for response in cases {
@@ -634,7 +621,7 @@ fn runs_success_must_match_the_requested_workflow_operation_and_present_row_iden
 }
 
 #[test]
-fn runs_accepts_the_published_php_shape_and_matching_explicit_row_identities() {
+fn runs_accept_missing_and_matching_explicit_row_identities() {
     let scratch = Scratch::new();
     for explicit in [false, true] {
         let mut response = runs_body();

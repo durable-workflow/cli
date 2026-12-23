@@ -1,14 +1,12 @@
 //! `dw upgrade`: replace the running standalone binary with a newer (or a
-//! pinned) release, verified against the release's `SHA256SUMS`. A port of
-//! 2.x `UpgradeCommand`, `InstallationTarget`, `ReleaseCatalog` and
-//! `ReleaseVersion`. Installations another tool manages (Homebrew, a
+//! pinned) release, verified against the release's `SHA256SUMS`. Installations another tool manages (Homebrew, a
 //! Composer vendor tree) are refused with a pointer at that tool.
 
 use crate::cli::Input;
 use crate::error::exit;
 use crate::error::CliError;
 use crate::formatter::writeln_out;
-use crate::{build_info, output};
+use crate::{build_info, fields, output};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -29,103 +27,16 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
 }
 
 // ---------------------------------------------------------------------------
-// Semantic version precedence (ReleaseVersion).
+// Release versions.
 
-struct SemVer {
-    core: [String; 3],
-    prerelease: Option<Vec<String>>,
+fn parse_version(version: &str) -> Result<semver::Version, String> {
+    let version = version.trim();
+    let bare = version.strip_prefix('v').unwrap_or(version);
+    semver::Version::parse(bare).map_err(|error| format!("invalid version [{bare}]: {error}"))
 }
 
-fn parse_semver(version: &str) -> Result<SemVer, String> {
-    let trimmed = crate::php::trim(version);
-    let bare = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    let invalid = || format!("invalid semantic version [{bare}]");
-    let (without_build, build) = match bare.split_once('+') {
-        Some((head, build)) => (head, Some(build)),
-        None => (bare, None),
-    };
-    if let Some(build) = build {
-        let identifier = |part: &str| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        };
-        if !build.split('.').all(identifier) {
-            return Err(invalid());
-        }
-    }
-    let (core, prerelease) = match without_build.split_once('-') {
-        Some((core, prerelease)) => (core, Some(prerelease)),
-        None => (without_build, None),
-    };
-    let numeric = |part: &str| {
-        !part.is_empty()
-            && part.bytes().all(|b| b.is_ascii_digit())
-            && (part == "0" || !part.starts_with('0'))
-    };
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() != 3 || !parts.iter().all(|part| numeric(part)) {
-        return Err(invalid());
-    }
-    let prerelease = match prerelease {
-        None => None,
-        Some(text) => {
-            let identifiers: Vec<&str> = text.split('.').collect();
-            let valid = |part: &&str| {
-                !part.is_empty()
-                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    && (!part.bytes().all(|b| b.is_ascii_digit()) || numeric(part))
-            };
-            if !identifiers.iter().all(valid) {
-                return Err(invalid());
-            }
-            Some(identifiers.into_iter().map(str::to_string).collect())
-        }
-    };
-    Ok(SemVer {
-        core: [parts[0].into(), parts[1].into(), parts[2].into()],
-        prerelease,
-    })
-}
-
-fn compare_numeric(left: &str, right: &str) -> std::cmp::Ordering {
-    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
-}
-
-/// `ReleaseVersion::compare`: SemVer precedence, build metadata ignored.
 pub fn compare_versions(left: &str, right: &str) -> Result<std::cmp::Ordering, String> {
-    use std::cmp::Ordering;
-    let (left, right) = (parse_semver(left)?, parse_semver(right)?);
-    for index in 0..3 {
-        let ordering = compare_numeric(&left.core[index], &right.core[index]);
-        if ordering != Ordering::Equal {
-            return Ok(ordering);
-        }
-    }
-    let (left, right) = match (&left.prerelease, &right.prerelease) {
-        (None, None) => return Ok(Ordering::Equal),
-        (None, Some(_)) => return Ok(Ordering::Greater),
-        (Some(_), None) => return Ok(Ordering::Less),
-        (Some(left), Some(right)) => (left, right),
-    };
-    for index in 0..left.len().max(right.len()) {
-        let (Some(l), Some(r)) = (left.get(index), right.get(index)) else {
-            return Ok(if left.len() < right.len() {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            });
-        };
-        let (l_num, r_num) = (crate::php::ctype_digit(l), crate::php::ctype_digit(r));
-        let ordering = match (l_num, r_num) {
-            (true, true) => compare_numeric(l, r),
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (false, false) => l.cmp(r),
-        };
-        if ordering != Ordering::Equal {
-            return Ok(ordering);
-        }
-    }
-    Ok(Ordering::Equal)
+    Ok(parse_version(left)?.cmp_precedence(&parse_version(right)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +66,6 @@ impl Target {
     }
 }
 
-/// `PHP_OS_FAMILY` for this build.
 fn os_family() -> &'static str {
     match std::env::consts::OS {
         "linux" | "android" => "Linux",
@@ -167,7 +77,6 @@ fn os_family() -> &'static str {
     }
 }
 
-/// What `php_uname('m')` reports on this platform.
 fn machine() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "arm64",
@@ -185,14 +94,13 @@ pub fn map_asset(os_family: &str, arch: &str) -> Option<String> {
     };
     match os_family {
         "Linux" => Some(format!("dw-linux-{arch}")),
-        // 2.x had no Intel macOS binary; 2.5.0 publishes dw-macos-x86_64.
         "Darwin" => Some(format!("dw-macos-{arch}")),
         "Windows" | "WINNT" if arch == "x86_64" => Some("dw-windows-x86_64.exe".into()),
         _ => None,
     }
 }
 
-/// PHP `realpath`: the canonical path, without Windows' verbatim prefix.
+/// The canonical path, without Windows' verbatim prefix.
 fn realpath(path: &str) -> Option<String> {
     let resolved = std::fs::canonicalize(path)
         .ok()?
@@ -226,7 +134,7 @@ fn access(path: &str, mode: libc::c_int) -> bool {
     unsafe { libc::access(path.as_ptr(), mode) == 0 }
 }
 
-/// PHP `is_writable`.
+/// Whether this process may write to a path.
 fn is_writable(path: &str) -> bool {
     #[cfg(unix)]
     {
@@ -255,11 +163,10 @@ fn inside_homebrew(path: &str) -> bool {
     path.contains("/Cellar/") || path.contains("/opt/homebrew/") || path.contains("/linuxbrew/")
 }
 
-/// `InstallationTarget::detect`. The binary to replace is the running
-/// executable (`executable`, canonicalized); an explicit argv[0] path is
-/// only a fallback when the platform cannot report it. 2.x resolved argv[0] first, which made a
-/// `dw` entry in the current directory the target. This build is never a
-/// PHAR, so the PHAR branches of 2.x cannot apply.
+/// The binary to replace is the running executable (`executable`,
+/// canonicalized). An explicit argv[0] path is only a fallback when the
+/// platform cannot report it, because it could name a `dw` entry in the
+/// current directory.
 pub fn detect_target(executable: Option<&str>, argv0: &str, os_family: &str, arch: &str) -> Target {
     let asset = map_asset(os_family, arch);
     let resolved = executable
@@ -382,11 +289,8 @@ impl Catalog {
             Some(Value::String(tag)) if !tag.is_empty() => tag.trim_start_matches('v').to_string(),
             _ => return Err("latest stable CLI release must include a tag_name".into()),
         };
-        // 2.x's anchored pattern: nothing but MAJOR.MINOR.PATCH, so no
-        // surrounding whitespace, prerelease or build metadata.
-        let stable = tag == crate::php::trim(&tag)
-            && parse_semver(&tag).is_ok_and(|version| version.prerelease.is_none())
-            && !tag.contains('+');
+        let stable = semver::Version::parse(&tag)
+            .is_ok_and(|version| version.pre.is_empty() && version.build.is_empty());
         if data.get("draft") != Some(&Value::Bool(false))
             || data.get("prerelease") != Some(&Value::Bool(false))
             || !stable
@@ -396,7 +300,7 @@ impl Catalog {
         Ok(tag)
     }
 
-    /// Symfony's `$response->toArray()`, with its exception messages.
+    /// The latest release, from the GitHub API.
     async fn authority(&self) -> Result<Map<String, Value>, String> {
         let url = &self.authority_url;
         let response = Self::client(0, false)?
@@ -405,41 +309,15 @@ impl Catalog {
             .await
             .map_err(|error| transport_message(&error, url))?;
         let status = response.status();
-        let line = status_line(&response);
-        let json_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .to_ascii_lowercase()
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|word| word == "json")
-            });
         let body = response
             .bytes()
             .await
             .map_err(|error| transport_message(&error, url))?;
         if status.as_u16() >= 300 {
-            return Err(http_error_message(&line, url, json_type, &body));
+            return Err(format!("HTTP {} fetching {url}", status.as_u16()));
         }
-        if body.is_empty() {
-            return Err("Response body is empty.".into());
-        }
-        let decoded: Value =
-            serde_json::from_slice(&body).map_err(|_| format!("Syntax error for \"{url}\"."))?;
-        match decoded {
-            Value::Object(map) => Ok(map),
-            Value::Array(items) => Ok(items
-                .into_iter()
-                .enumerate()
-                .map(|(index, item)| (index.to_string(), item))
-                .collect()),
-            other => Err(format!(
-                "JSON content was expected to decode to an array, \"{}\" returned for \"{url}\".",
-                debug_type(&other)
-            )),
-        }
+        serde_json::from_slice(&body)
+            .map_err(|error| format!("{url} didn't answer with a JSON object: {error}"))
     }
 
     pub fn download_url(&self, tag: &str, asset: &str) -> String {
@@ -467,9 +345,8 @@ impl Catalog {
                 return Err(format!("HTTP {status} fetching {url}"));
             }
             if status >= 300 {
-                // The redirect limit was reached on a 3xx.
-                let line = status_line(&response);
-                return Err(failed(format!("{line} returned for \"{url}\".")));
+                // The redirect limit was reached.
+                return Err(format!("HTTP {status} fetching {url}"));
             }
             response
                 .bytes()
@@ -477,77 +354,6 @@ impl Catalog {
                 .map(|bytes| bytes.to_vec())
                 .map_err(|error| failed(transport_message(&error, url)))
         })
-    }
-}
-
-fn status_line(response: &reqwest::Response) -> String {
-    let version = match response.version() {
-        reqwest::Version::HTTP_09 => "HTTP/0.9",
-        reqwest::Version::HTTP_10 => "HTTP/1.0",
-        reqwest::Version::HTTP_2 => "HTTP/2",
-        reqwest::Version::HTTP_3 => "HTTP/3",
-        _ => "HTTP/1.1",
-    };
-    let status = response.status();
-    match status.canonical_reason() {
-        Some(reason) => format!("{version} {} {reason}", status.as_u16()),
-        None => format!("{version} {}", status.as_u16()),
-    }
-}
-
-/// Symfony's HTTP exception message: the status line, or an RFC 7807 /
-/// Hydra title and detail from a JSON error body.
-fn http_error_message(line: &str, url: &str, json_type: bool, body: &[u8]) -> String {
-    let fallback = format!("{line} returned for \"{url}\".");
-    if !json_type {
-        return fallback;
-    }
-    let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(body) else {
-        return fallback;
-    };
-    if body.is_empty() {
-        return fallback;
-    }
-    let text = |key: &str| {
-        body.get(key)
-            .filter(|value| !value.is_null())
-            .map(|value| crate::php::to_string(Some(value)))
-    };
-    let scalar = |key: &str| {
-        body.get(key)
-            .is_none_or(|value| crate::php::is_scalar(Some(value)) || value.is_null())
-    };
-    let joined = |title: Option<String>, detail: Option<String>| {
-        let separator = if title.is_some() && detail.is_some() {
-            "\n\n"
-        } else {
-            ""
-        };
-        format!(
-            "{}{separator}{}",
-            title.unwrap_or_default(),
-            detail.unwrap_or_default()
-        )
-    };
-    let (hydra_title, hydra_description) = (text("hydra:title"), text("hydra:description"));
-    if hydra_title.is_some() || hydra_description.is_some() {
-        return joined(hydra_title, hydra_description);
-    }
-    let (title, detail) = (text("title"), text("detail"));
-    if (title.is_some() || detail.is_some()) && scalar("title") && scalar("detail") {
-        return joined(title, detail);
-    }
-    fallback
-}
-
-fn debug_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "bool",
-        Value::Number(number) if number.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "string",
-        _ => "array",
     }
 }
 
@@ -580,7 +386,7 @@ fn transport_message(error: &reqwest::Error, url: &str) -> String {
 /// `ReleaseCatalog::lookupChecksum`.
 pub fn lookup_checksum(sums: &str, asset: &str) -> Result<String, String> {
     for line in sums.split("\r\n").flat_map(|line| line.split(['\n', '\r'])) {
-        let line = crate::php::trim(line);
+        let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -599,7 +405,7 @@ pub fn lookup_checksum(sums: &str, asset: &str) -> Result<String, String> {
         if name.is_empty() {
             continue;
         }
-        if crate::php::trim(name) == asset {
+        if name.trim() == asset {
             return Ok(hash.to_ascii_lowercase());
         }
     }
@@ -786,7 +592,7 @@ impl Emitter {
 }
 
 fn text(payload: &Value, key: &str) -> String {
-    crate::php::to_string(payload.get(key))
+    fields::text(payload.get(key))
 }
 
 fn render_human(payload: &Value) {
@@ -825,7 +631,7 @@ fn render_human(payload: &Value) {
             ));
             writeln_out(&format!(
                 "  path: {}",
-                crate::php::to_string(payload["installation"].get("path"))
+                fields::text(payload["installation"].get("path"))
             ));
         }
         "refused" => writeln_out(&format!(
@@ -849,7 +655,7 @@ fn render_human(payload: &Value) {
             "<error>Upgrade failed:</error> {}",
             payload
                 .get("reason")
-                .map(|reason| crate::php::to_string(Some(reason)))
+                .map(|reason| fields::text(Some(reason)))
                 .unwrap_or_else(|| "unknown error".into())
         )),
     }
@@ -889,7 +695,7 @@ pub fn upgrade(input: &Input, catalog: &Catalog, target: &Target, replacer: &Rep
     let current = build_info::version();
     let requested = input
         .opt_str("tag")
-        .map(|tag| crate::php::trim(tag).trim_start_matches('v').to_string())
+        .map(|tag| tag.trim().trim_start_matches('v').to_string())
         .filter(|tag| !tag.is_empty());
     let dry_run = input.flag("dry-run");
     let force = input.flag("force");
@@ -1060,11 +866,6 @@ mod tests {
             ("2.5.0-1", "2.5.0-alpha", Ordering::Less),
             ("v2.5.0", "2.5.0+build.7", Ordering::Equal),
             ("10.0.0", "9.99.99", Ordering::Greater),
-            (
-                "12345678901234567890.0.0",
-                "12345678901234567889.0.0",
-                Ordering::Greater,
-            ),
         ];
         for (left, right, expected) in cases {
             assert_eq!(
@@ -1082,16 +883,16 @@ mod tests {
             "2.5.0+",
             "2.5.0-a..b",
         ] {
-            assert_eq!(
-                compare_versions(invalid, "1.0.0"),
-                Err(format!("invalid semantic version [{invalid}]")),
+            assert!(
+                compare_versions(invalid, "1.0.0")
+                    .is_err_and(|error| error.starts_with(&format!("invalid version [{invalid}]"))),
                 "{invalid}"
             );
         }
     }
 
     #[test]
-    fn assets_map_like_2x() {
+    fn assets_map_to_platforms() {
         assert_eq!(
             map_asset("Linux", "x86_64").as_deref(),
             Some("dw-linux-x86_64")
@@ -1208,37 +1009,6 @@ mod tests {
         assert!(lookup_checksum(&format!("{hash}dw-linux-x86_64"), "dw-linux-x86_64").is_err());
     }
 
-    #[test]
-    fn http_errors_use_symfony_messages() {
-        let url = "https://api.example/x";
-        assert_eq!(
-            http_error_message("HTTP/1.1 404 Not Found", url, false, b"{}"),
-            "HTTP/1.1 404 Not Found returned for \"https://api.example/x\"."
-        );
-        assert_eq!(
-            http_error_message(
-                "HTTP/1.1 403 Forbidden",
-                url,
-                true,
-                br#"{"title":"Forbidden","detail":"rate limited"}"#
-            ),
-            "Forbidden\n\nrate limited"
-        );
-        assert_eq!(
-            http_error_message("HTTP/1.1 403 Forbidden", url, true, br#"{"detail":"only"}"#),
-            "only"
-        );
-        assert_eq!(
-            http_error_message(
-                "HTTP/1.1 404 Not Found",
-                url,
-                true,
-                br#"{"message":"Not Found"}"#
-            ),
-            "HTTP/1.1 404 Not Found returned for \"https://api.example/x\"."
-        );
-    }
-
     /// A loopback HTTP/1.1 server answering fixed routes.
     fn serve(routes: Vec<(&'static str, u16, &'static str, Vec<u8>)>) -> String {
         use std::io::{BufRead, BufReader, Write};
@@ -1282,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_stable_tag_is_read_like_2x() {
+    fn the_latest_stable_tag_is_read() {
         let json = "application/json";
         let base = serve(vec![
             (
@@ -1310,12 +1080,6 @@ mod tests {
                 json,
                 br#"{"tag_name":"9.9.9\n","draft":false,"prerelease":false}"#.to_vec(),
             ),
-            (
-                "/problem",
-                403,
-                "application/problem+json",
-                br#"{"title":"Forbidden","detail":"rate limited"}"#.to_vec(),
-            ),
         ]);
         let tag = |path: &str| Catalog::new(&format!("{base}{path}"), &base).supported_tag();
         assert_eq!(tag("/ok"), Ok("9.9.9".into()));
@@ -1334,18 +1098,11 @@ mod tests {
         let prefix = "could not fetch the latest stable CLI release: ";
         assert_eq!(
             tag("/missing"),
-            Err(format!(
-                "{prefix}HTTP/1.1 404 Not Found returned for \"{base}/missing\"."
-            ))
+            Err(format!("{prefix}HTTP 404 fetching {base}/missing"))
         );
-        assert_eq!(
-            tag("/html"),
-            Err(format!("{prefix}Syntax error for \"{base}/html\"."))
-        );
-        assert_eq!(
-            tag("/problem"),
-            Err(format!("{prefix}Forbidden\n\nrate limited"))
-        );
+        assert!(tag("/html").is_err_and(|error| error.starts_with(&format!(
+            "{prefix}{base}/html didn't answer with a JSON object: "
+        ))));
     }
 
     #[test]

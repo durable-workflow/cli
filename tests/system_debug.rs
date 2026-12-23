@@ -231,7 +231,7 @@ fn workflow(status: &str) -> Value {
 }
 
 #[test]
-fn pass_commands_send_one_post_with_the_2x_body() {
+fn pass_commands_send_one_post() {
     let scratch = Scratch::new();
     for (args, path, body) in [
         (
@@ -245,14 +245,14 @@ fn pass_commands_send_one_post_with_the_2x_body() {
             json!({"run_ids": ["a", "b"], "instance_id": "chk-42"}),
         ),
         (
-            vec!["system:retention-pass", "--limit=25x"],
+            vec!["system:retention-pass", "--limit=25"],
             "/prefix/api/system/retention/pass",
             json!({"limit": 25}),
         ),
         (
             vec!["system:activity-timeout-pass"],
             "/prefix/api/system/activity-timeouts/pass",
-            json!([]),
+            json!({}),
         ),
     ] {
         let server = Server::new(info(), vec![ok(json!({"processed": 0}))]);
@@ -345,7 +345,7 @@ fn bridge_webhook_validates_before_any_request() {
                 "--action=a",
                 "--idempotency-key=e",
                 target,
-                "--correlation={}",
+                "--correlation=[]",
             ],
             "--correlation must be a JSON object.",
         ),

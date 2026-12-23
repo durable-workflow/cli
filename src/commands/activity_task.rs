@@ -2,24 +2,21 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::schedule::{status_cell, text, text_or, with_namespace, write_namespace_line};
+use crate::commands::shared::{status_cell, text, text_or, with_namespace, write_namespace_line};
 use crate::error::CliError;
-use crate::{formatter, output, php};
+use crate::{fields, formatter, output};
 use durable_workflow::RawRequest;
-use serde_json::Value;
 
 pub fn activity_list(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let limit = input.number("limit", 1..=i64::MAX)?;
     context.preflight()?;
     let mut request = RawRequest::get(["activities"]);
     if let Some(status) = input.opt("status").flatten() {
         request = request.query("status", status);
     }
-    let limit = input
-        .opt("limit")
-        .flatten()
-        .map(php::string_to_int)
-        .unwrap_or(0);
-    request = request.query("page_size", limit.to_string());
+    if let Some(limit) = limit {
+        request = request.query("page_size", limit.to_string());
+    }
     if let Some(token) = input.opt("next-page-token").flatten() {
         request = request.query("next_page_token", token);
     }
@@ -33,31 +30,25 @@ pub fn activity_list(context: &Context, input: &Input) -> Result<i32, CliError> 
         return Ok(0);
     }
     let namespace = text(result.get("namespace"));
-    let activities = result
-        .get("activities")
-        .filter(|value| php::non_empty_array(value));
-    let Some(activities) = activities else {
+    let activities = fields::items(result.get("activities"));
+    if activities.is_empty() {
         formatter::writeln_out(&format!(
             "<comment>No activities found in namespace {namespace}.</comment>"
         ));
         return Ok(0);
-    };
+    }
     formatter::writeln_out(&format!("Namespace: {namespace}"));
-    let rows = php::values(activities)
-        .into_iter()
+    let rows = activities
+        .iter()
         .map(|activity| {
-            if !php::is_array(activity) {
-                return vec!["-".to_string(); 8];
-            }
-            let field = |name: &str| text_or(php::get(activity, name), "-");
-            let status = php::get(activity, "activity_status")
-                .filter(|value| !value.is_null())
-                .or_else(|| php::get(activity, "status"));
+            let field = |name: &str| text_or(fields::get(activity, name), "-");
+            let state = fields::get(activity, "activity_status")
+                .or_else(|| fields::get(activity, "status"));
             vec![
                 field("activity_id"),
                 field("activity_type"),
-                status_cell(status.unwrap_or(&Value::Null)),
-                status_cell(php::get(activity, "current_attempt_status").unwrap_or(&Value::Null)),
+                status_cell(state),
+                status_cell(fields::get(activity, "current_attempt_status")),
                 field("current_attempt_id"),
                 field("task_queue"),
                 field("started_at"),
@@ -114,7 +105,7 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
         ),
         format!("  Type: {}", field("activity_type")),
         format!("  Class: {}", field("activity_class")),
-        format!("  Status: {}", status_cell(status.unwrap_or(&Value::Null))),
+        format!("  Status: {}", status_cell(status)),
         format!("  Attempt Count: {}", field("attempt_count")),
         format!(
             "  Last Failure: {}",
@@ -123,7 +114,7 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
         format!("  Current Attempt ID: {}", field("current_attempt_id")),
         format!(
             "  Current Attempt Status: {}",
-            status_cell(result.get("current_attempt_status").unwrap_or(&Value::Null))
+            status_cell(result.get("current_attempt_status"))
         ),
         format!("  Workflow Run ID: {}", field("workflow_run_id")),
         format!("  Task Queue: {}", field("task_queue")),
@@ -133,20 +124,14 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
     ] {
         formatter::writeln_out(&line);
     }
-    let attempts = result
-        .get("attempts")
-        .filter(|value| php::non_empty_array(value));
-    if let Some(attempts) = attempts {
-        let rows = php::values(attempts)
-            .into_iter()
+    let attempts = fields::items(result.get("attempts"));
+    if !attempts.is_empty() {
+        let rows = attempts
+            .iter()
             .map(|attempt| {
-                if !php::is_array(attempt) {
-                    return vec!["-".to_string(); 6];
-                }
-                let field = |name: &str| text_or(php::get(attempt, name), "-");
-                let id = php::get(attempt, "activity_attempt_id")
-                    .filter(|value| !value.is_null())
-                    .or_else(|| php::get(attempt, "id"));
+                let field = |name: &str| text_or(fields::get(attempt, name), "-");
+                let id = fields::get(attempt, "activity_attempt_id")
+                    .or_else(|| fields::get(attempt, "id"));
                 vec![
                     text_or(id, "-"),
                     field("attempt_number"),

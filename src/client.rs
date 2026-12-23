@@ -1,5 +1,5 @@
 //! The connection for commands that talk to a Server, built on the published
-//! durable-workflow SDK client, and the 2.x compatibility preflight.
+//! durable-workflow SDK client, and the compatibility check.
 
 use crate::cli::Input;
 use crate::config::{self, Connection, ConnectionFlags, ProfileStore};
@@ -7,13 +7,13 @@ use crate::error::CliError;
 use crate::output::{resolve_mode, Mode};
 use crate::{build_info, compat};
 use durable_workflow::{Client, Error as SdkError, RawRequest};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::time::Duration;
 
 mod workflow_response;
 
-/// How long the compatibility preflight waits for cluster info, as in 2.x.
-pub const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the compatibility check waits for cluster info.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Context {
     pub connection: Connection,
@@ -66,9 +66,8 @@ impl Context {
 
     fn sdk_with_timeout(&self, timeout: Option<Duration>) -> Result<Client, CliError> {
         let connection = &self.connection;
-        // --tls-verify=false skips certificate and hostname checks, like 2.x's
-        // verify_peer/verify_host. Unlike 2.x, every command says so on stderr,
-        // since the environment and profile forms are otherwise silent.
+        // Every command says on stderr that checks are off, because the
+        // environment and profile forms are easy to forget.
         if !connection.tls_verify {
             warn_tls_verification_disabled(&connection.server);
         }
@@ -125,13 +124,12 @@ impl Context {
     }
 
     /// One request for a resource outside the workflow response contract,
-    /// such as a schedule: one attempt, no redirect followed, the body
-    /// decoded as the 2.x client decodes it.
+    /// such as a schedule: one attempt, no redirect followed.
     pub fn resource_request(&self, request: RawRequest) -> Result<Value, CliError> {
         self.namespace_request(request)
     }
 
-    /// One workflow read with the PHP CLI's workflow response contract. Each
+    /// One workflow read with the checks of a workflow response. Each
     /// segment is encoded by the SDK; `path` names the request in errors.
     pub fn workflow_get(
         &self,
@@ -178,8 +176,7 @@ impl Context {
         self.workflow_read(request, path)
     }
 
-    /// A history export: 2.x passes the Server's bundle through without the
-    /// workflow response contract.
+    /// A history export, passed through as the Server sent it.
     pub fn workflow_history_export(
         &self,
         workflow_id: &str,
@@ -203,15 +200,14 @@ impl Context {
                 .await
                 .map_err(map_error)
         })?;
-        // The PHP Server client decodes non-array or invalid JSON as an empty array.
-        let body = Value::Object(crate::php::array_map(decode_body(&response)));
         if !response.is_success() {
+            let body = String::from_utf8_lossy(response.body_bytes()).into_owned();
             return Err(self.http_error(response.status(), &body));
         }
-        Ok(body)
+        decode_body(&response)
     }
 
-    /// One SDK request, with the PHP CLI's workflow response contract.
+    /// One SDK request, with the checks of a workflow response.
     pub fn workflow_list(&self, query: &[(String, String)]) -> Result<Value, CliError> {
         let mut request = RawRequest::get(["workflows"]);
         for (name, value) in query {
@@ -276,26 +272,20 @@ impl Context {
         path: &str,
     ) -> Result<Value, CliError> {
         let status = response.status();
-        let body = decode_body(response);
-        let normalized = workflow_response::normalize(
-            body.clone(),
-            response.control_plane_version(),
-            status,
-            path,
-        );
         if status >= 400 {
-            let payload = if status == 401 || status == 403 {
-                body
-            } else {
-                normalized.unwrap_or(body)
-            };
-            return Err(self.http_error(status, &payload));
+            let body = String::from_utf8_lossy(response.body_bytes());
+            return Err(self.http_error(status, &body));
         }
-        normalized.map_err(CliError::Failure)
+        workflow_response::normalize(
+            decode_body(response)?,
+            response.control_plane_version(),
+            path,
+        )
+        .map_err(CliError::Failure)
     }
 
-    fn http_error(&self, status: u16, body: &Value) -> CliError {
-        let mut error = CliError::from_http(status, &crate::php::json_encode(body));
+    fn http_error(&self, status: u16, body: &str) -> CliError {
+        let mut error = CliError::from_http(status, body);
         if status == 403 && self.managed_namespace() {
             if let CliError::Http { message, .. } = &mut error {
                 message.push_str(" This client/control-plane operation requires a client runtime credential; worker runtime credentials are limited to worker-protocol operations.");
@@ -314,21 +304,12 @@ impl Context {
             })
     }
 
-    /// The 2.x preflight every server command except `doctor`,
-    /// `server:health` and `server:start-dev` runs before its first request:
-    /// refuse with exit 8 when the Server is outside what this CLI supports.
+    /// The cluster info, or exit code 8 for a Server that this CLI can't
+    /// operate. Commands call it before their first request.
     pub fn preflight(&self) -> Result<Value, CliError> {
         let info = self.cluster_info(Some(PREFLIGHT_TIMEOUT))?;
         compat::assert_compatible(&info, build_info::version()).map_err(CliError::Compatibility)?;
         Ok(info)
-    }
-
-    /// The 2.x session warning: the first compatibility warning, on stderr,
-    /// before the command runs. Any failure to fetch cluster info is ignored.
-    pub fn warn_if_incompatible(&self, literal: bool) {
-        if let Ok(info) = self.cluster_info(Some(PREFLIGHT_TIMEOUT)) {
-            write_warning(&info, literal);
-        }
     }
 }
 
@@ -397,31 +378,16 @@ fn warn_token_withheld(profile: &str, server: &str) {
     });
 }
 
-pub fn warn_first(info: &Value) {
-    write_warning(info, false);
-}
-
-fn write_warning(info: &Value, literal: bool) {
-    if let Some(warning) = compat::warnings(info, build_info::version()).first() {
-        let warning = if literal {
-            crate::formatter::display_text(warning)
-        } else {
-            warning.clone()
-        };
-        crate::formatter::writeln_err(&format!(
-            "<comment>{}{}</comment>",
-            warning,
-            compat::WARNING_SUFFIX
-        ));
+/// The JSON object of a successful response. No body counts as an empty one.
+fn decode_body(response: &durable_workflow::RawResponse) -> Result<Value, CliError> {
+    let bytes = response.body_bytes();
+    if bytes.trim_ascii().is_empty() {
+        return Ok(json!({}));
     }
-}
-
-/// The response body as 2.x's `json_decode($content, true)` reads it: up to
-/// 512 levels deep, PHP's number rules, and `null` for anything invalid.
-fn decode_body(response: &durable_workflow::RawResponse) -> Value {
-    crate::php_json::decode(response.body_bytes())
-        .map(|decoded| decoded.value)
-        .unwrap_or(Value::Null)
+    serde_json::from_slice(bytes)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| CliError::Failure("Server error: the response isn't a JSON object.".into()))
 }
 
 /// Maps SDK failures onto the CLI's exit categories.

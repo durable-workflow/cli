@@ -16,6 +16,7 @@ pub mod schedule;
 pub mod schema;
 pub mod search_attribute;
 pub mod server;
+pub mod shared;
 pub mod start_dev;
 mod start_dev_data;
 pub mod system;

@@ -1,5 +1,5 @@
 //! Named environment profiles. The file format, location, permissions and
-//! resolution order match the 2.x CLI, so existing profiles keep working.
+//! resolution order are stable, so existing profiles keep working.
 
 use crate::error::CliError;
 use serde_json::{json, Map, Value};
@@ -31,18 +31,6 @@ fn non_empty(value: Option<&Value>) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .map(str::to_string)
-}
-
-/// PHP casts the stored value with `(bool)`, so mirror its truthiness.
-fn php_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !(text.is_empty() || text == "0"),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
-    }
 }
 
 impl Profile {
@@ -77,7 +65,10 @@ impl Profile {
             server: non_empty(data.get("server")),
             namespace: non_empty(data.get("namespace")),
             token_source,
-            tls_verify: data.get("tls_verify").map(php_truthy).unwrap_or(true),
+            tls_verify: data
+                .get("tls_verify")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             output,
         })
     }
@@ -142,7 +133,7 @@ pub fn env_string(name: &str) -> Option<String> {
 
 pub struct Config {
     pub current_env: Option<String>,
-    /// Sorted by name, as the 2.x CLI lists and writes them.
+    /// Sorted by name, as they are listed and written.
     pub envs: BTreeMap<String, Profile>,
 }
 
@@ -190,8 +181,6 @@ impl ProfileStore {
         let mut envs = BTreeMap::new();
         match document.get("envs") {
             None | Some(Value::Null) => {}
-            // An empty PHP array is written as [].
-            Some(Value::Array(items)) if items.is_empty() => {}
             Some(Value::Object(entries)) => {
                 for (name, entry) in entries {
                     if let Value::Object(entry) = entry {
@@ -431,7 +420,7 @@ fn contract_source(source: &str) -> &str {
 }
 
 /// Flag values that were written with a non-empty value. An empty or
-/// valueless flag falls through to the environment, as in 2.x.
+/// valueless flag falls through to the environment.
 pub struct ConnectionFlags<'a> {
     pub env: Option<&'a str>,
     pub server: Option<&'a str>,

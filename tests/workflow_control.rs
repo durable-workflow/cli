@@ -650,7 +650,7 @@ fn redirects_are_refused_without_following() {
 }
 
 #[test]
-fn bodies_match_2x() {
+fn bodies_hold_only_the_given_options() {
     let scratch = Scratch::new();
     let server = Server::new(info(), Box::new(cancelled_any));
     for args in [
@@ -673,11 +673,11 @@ fn bodies_match_2x() {
             "{args:?}"
         );
     }
-    assert_eq!(server.body(0), json!([]));
+    assert_eq!(server.body(0), json!({}));
     assert_eq!(server.body(1), json!({"reason": ""}));
-    assert_eq!(server.body(2), json!([]));
+    assert_eq!(server.body(2), json!({}));
     assert_eq!(server.body(3), json!({"request_id": "incident-42"}));
-    assert_eq!(server.body(4), json!([]));
+    assert_eq!(server.body(4), json!({}));
 }
 
 #[test]
@@ -710,7 +710,7 @@ fn migrate_v1_sends_the_unwrapped_projection_from_stdin() {
     );
     assert_eq!(
         server.body(0),
-        json!({"source_id": "legacy", "workflow": {"id": 42, "logs": [], "0": "kept"}, "dry_run": true})
+        json!({"source_id": "legacy", "workflow": {"id": 42, "logs": {}, "0": "kept"}, "dry_run": true})
     );
 }
 
@@ -730,14 +730,9 @@ fn migrate_v1_refuses_bad_input_before_any_request() {
             "Waterline projection must be a JSON object.",
         ),
         (
-            "{}",
-            vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be a JSON object.",
-        ),
-        (
             "{",
             vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be valid JSON: Syntax error",
+            "Waterline projection must be valid JSON: EOF while parsing an object at line 1 column 1",
         ),
     ] {
         let output = scratch.run_with_stdin(&server.url, &args, stdin);

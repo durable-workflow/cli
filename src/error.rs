@@ -1,6 +1,7 @@
 //! Exit codes, error kinds and the error envelope. These are part of the
-//! published automation contract and match the 2.x CLI.
+//! published automation contract.
 
+use crate::fields;
 use serde_json::{json, Map, Value};
 
 pub mod exit {
@@ -84,7 +85,7 @@ impl CliError {
         }
     }
 
-    /// Builds the HTTP error the way the 2.x client does: the Server's
+    /// Builds the HTTP error: the Server's
     /// message, error or first validation message, else the rejection
     /// reason, else the status.
     pub fn from_http(status: u16, raw_body: &str) -> Self {
@@ -166,14 +167,14 @@ fn first_validation_message(body: &Map<String, Value>) -> Option<String> {
 pub struct ErrorContext<'a> {
     pub command: &'a str,
     pub namespace: Option<String>,
-    /// 2.x `errorArgumentContext()`: trimmed, non-empty identifiers from
+    /// Trimmed, non-empty identifiers from
     /// the command line, such as `workflow_id`, in that order.
     pub arguments: Vec<(&'static str, String)>,
-    /// 2.x `errorRequestIdContext()`: the command key this invocation sent,
+    /// The command key this invocation sent,
     /// or the caller's `--request-id` when the command failed before
     /// choosing one.
     pub request_id: Option<String>,
-    /// True once the command chose its key (2.x `$commandRequestId`), so an
+    /// True once the command chose its key, so an
     /// unknown outcome is reported as keyed.
     pub keyed: bool,
     /// The request a failed `workflow:update` was sending, for its error
@@ -206,7 +207,7 @@ const REQUEST_ID_CONFLICT_REASON: &str = "request_id_conflict";
 /// retained command, so no receipt can be selected.
 const REQUEST_ID_AMBIGUOUS_REASON: &str = "request_id_ambiguous";
 
-/// 2.x `errorRecommendations()`: the error's next step, then, for a keyed
+/// The error's next step, then, for a keyed
 /// command whose outcome is unknown, the inspect-before-retry warning.
 pub fn recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> {
     let mut next = base_recommendations(error, context);
@@ -225,27 +226,14 @@ pub fn recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> {
     next
 }
 
-/// Non-empty trimmed text of a scalar, as 2.x `nonEmptyScalarString()`.
-fn scalar_text(value: Option<&Value>) -> Option<String> {
-    let value = value.filter(|value| crate::php::is_scalar(Some(value)))?;
-    let text = crate::php::trim(&crate::php::to_string(Some(value))).to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-/// 2.x `requestIdConflictParts()`.
+/// What differs from the retained command.
 fn conflict_parts(body: &Map<String, Value>) -> Vec<String> {
-    body.get("conflict")
-        .filter(|value| crate::php::is_array(value))
-        .map(|conflict| {
-            crate::php::values(conflict)
-                .into_iter()
-                .filter_map(|part| scalar_text(Some(part)))
-                .collect()
-        })
-        .unwrap_or_default()
+    fields::items(body.get("conflict"))
+        .iter()
+        .filter_map(|part| fields::scalar(Some(part)))
+        .collect()
 }
 
-/// 2.x `requestIdConflictLines()`.
 fn conflict_lines(body: &Map<String, Value>) -> Vec<String> {
     let mut lines = Vec::new();
     let retained: Vec<String> = [
@@ -254,7 +242,9 @@ fn conflict_lines(body: &Map<String, Value>) -> Vec<String> {
         ("outcome", "retained_outcome"),
     ]
     .into_iter()
-    .filter_map(|(label, key)| scalar_text(body.get(key)).map(|value| format!("{label} {value}")))
+    .filter_map(|(label, key)| {
+        fields::scalar(body.get(key)).map(|value| format!("{label} {value}"))
+    })
     .collect();
     if !retained.is_empty() {
         lines.push(format!("Retained command: {}", retained.join(", ")));
@@ -290,7 +280,7 @@ fn retirement_refusal<'a>(
 const RETENTION_PLAN_COMMANDS: &[&str] = &["namespace:retention-plan", "namespace:retention-apply"];
 
 /// The next step for a guarded retention apply the Server refused, which
-/// changed nothing, or for a Server without the retention plan routes.
+/// changed nothing.
 fn retention_plan_recommendation(error: &CliError, context: &ErrorContext) -> Option<Value> {
     let CliError::Http { status, body, .. } = error else {
         return None;
@@ -300,7 +290,7 @@ fn retention_plan_recommendation(error: &CliError, context: &ErrorContext) -> Op
     }
     let namespace = body
         .as_ref()
-        .and_then(|body| scalar_text(body.get("namespace")))
+        .and_then(|body| fields::scalar(body.get("namespace")))
         .unwrap_or_else(|| "<name>".into());
     let plan = context
         .retention_replan
@@ -311,7 +301,7 @@ fn retention_plan_recommendation(error: &CliError, context: &ErrorContext) -> Op
         (409, Some("retention_policy_revision_stale")) => {
             let current = body
                 .as_ref()
-                .and_then(|body| scalar_text(body.get("policy_revision")))
+                .and_then(|body| fields::scalar(body.get("policy_revision")))
                 .map(|revision| format!(" Its current policy revision is {revision}."))
                 .unwrap_or_default();
             Some(json!({
@@ -346,7 +336,7 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
         if error.reason() == Some(REQUEST_ID_CONFLICT_REASON) {
             let empty = Map::new();
             let body = body.as_ref().unwrap_or(&empty);
-            let request_id = scalar_text(body.get("request_id"))
+            let request_id = fields::scalar(body.get("request_id"))
                 .or_else(|| context.request_id.clone())
                 .unwrap_or_else(|| "given".into());
             let parts = conflict_parts(body);
@@ -355,7 +345,7 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
                 "severity": "error",
                 "message": format!(
                     "Request id [{request_id}] already identifies a {} command with a different {}. Repeat that original command unchanged to read its receipt, or pass a new --request-id to record a new command.",
-                    scalar_text(body.get("retained_command_type")).unwrap_or_else(|| "retained".into()),
+                    fields::scalar(body.get("retained_command_type")).unwrap_or_else(|| "retained".into()),
                     if parts.is_empty() { "intent".to_string() } else { parts.join("/") },
                 ),
             })];
@@ -363,7 +353,7 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
         if error.reason() == Some(REQUEST_ID_AMBIGUOUS_REASON) {
             let empty = Map::new();
             let body = body.as_ref().unwrap_or(&empty);
-            let request_id = scalar_text(body.get("request_id"))
+            let request_id = fields::scalar(body.get("request_id"))
                 .or_else(|| context.request_id.clone())
                 .unwrap_or_else(|| "given".into());
             return vec![json!({
@@ -377,7 +367,7 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
     }
     // A refused retirement changed nothing; the Server names what to do.
     if let Some(refusal) = retirement_refusal(error, context) {
-        let resolution = scalar_text(refusal.get("expected_resolution")).unwrap_or_else(|| {
+        let resolution = fields::scalar(refusal.get("expected_resolution")).unwrap_or_else(|| {
             "Nothing was retired. Resolve the blockers, inspect again with dw task-queue:retirement, then retry.".into()
         });
         return vec![json!({
@@ -468,9 +458,9 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
             )],
             _ => vec![],
         },
-        CliError::Compatibility(failure) => vec![item(
+        CliError::Compatibility(_) => vec![item(
             "compatibility.unsupported",
-            &failure.next_step,
+            crate::compat::NEXT_STEP,
             context.doctor_command(),
         )],
         CliError::Failure(_) => vec![],
@@ -499,7 +489,7 @@ const SERVER_DIAGNOSTIC_FIELDS: &[&str] = &[
     "rejection_reason",
     "rejection_category",
     "request_id",
-    // The 2.x command-key receipts (cli#61).
+    // The command-key receipts.
     "retained",
     "intent_verified",
     "retained_command_id",
@@ -617,10 +607,7 @@ pub fn envelope(error: &CliError, context: &ErrorContext) -> Value {
             crate::commands::workflow_message::update_error_diagnostics(envelope, error, update);
     }
     if let CliError::Compatibility(failure) = error {
-        envelope.insert(
-            "compatibility".into(),
-            Value::Object(failure.diagnostic.clone()),
-        );
+        envelope.insert("compatibility".into(), failure.diagnostic.clone());
     }
     let next = recommendations(error, context);
     if !next.is_empty() {
@@ -678,7 +665,7 @@ fn next_step_lines(next: &[Value]) -> Vec<String> {
     lines
 }
 
-/// 2.x `humanOutputText()`: control characters become spaces and console
+/// Control characters become spaces and console
 /// markup is escaped.
 pub fn human_output_text(text: &str) -> String {
     let plain: String = text
@@ -877,7 +864,7 @@ mod tests {
     #[test]
     fn existing_commands_keep_their_ansi_placeholder_boundaries() {
         let error = CliError::Invalid("Use <name>.".into());
-        // A local command: its own messages keep 2.x's markup handling.
+        // A local command: its own messages keep their markup.
         let context = ErrorContext {
             command: "env:set",
             ..context()

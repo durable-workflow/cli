@@ -7,12 +7,13 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::workflow::with_namespace;
-use crate::commands::workflow_run::{failure_line, is_terminal, status};
-use crate::compat::RequestContract;
+use crate::commands::shared::{
+    fill, status_cell, text, text_or, with_namespace, write_namespace_line,
+};
+use crate::commands::workflow_run::{failure_line, is_terminal};
 use crate::error::{human_output_text, CliError};
-use crate::payload::{self, Payload};
-use crate::{formatter, output, php};
+use crate::payload;
+use crate::{compat, fields, formatter, output};
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 /// The longest caller command key, in Unicode code points.
 const REQUEST_ID_MAX_CHARACTERS: usize = 255;
 
-/// The key this invocation chose (2.x `$commandRequestId`), for its errors.
+/// The key this invocation chose, for its errors.
 static REQUEST_ID: Mutex<Option<String>> = Mutex::new(None);
 
 /// The command key this invocation sent or was about to send, once chosen.
@@ -28,20 +29,13 @@ pub fn command_request_id() -> Option<String> {
     REQUEST_ID.lock().ok().and_then(|id| id.clone())
 }
 
-/// 2.x `commandRequestId()`: the caller's `--request-id`, validated, or one
+/// The caller's `--request-id`, validated, or one
 /// key generated for this invocation (`cli-<kind>-<32 hex digits>`).
 fn choose_request_id(input: &Input, kind: &str) -> Result<String, CliError> {
     let id = if input.provided("request-id") {
-        let Some(explicit) = input.opt("request-id").flatten() else {
-            return Err(CliError::Invalid(
-                "--request-id must not be empty or whitespace-only.".into(),
-            ));
-        };
-        if is_blank(explicit) {
-            return Err(CliError::Invalid(
-                "--request-id must not be empty or whitespace-only.".into(),
-            ));
-        }
+        let explicit = optional_string(input, "request-id").ok_or_else(|| {
+            CliError::Invalid("--request-id must not be empty or whitespace-only.".into())
+        })?;
         let characters = explicit.chars().count();
         if characters > REQUEST_ID_MAX_CHARACTERS {
             return Err(CliError::Invalid(format!(
@@ -63,74 +57,24 @@ fn choose_request_id(input: &Input, kind: &str) -> Result<String, CliError> {
     Ok(id)
 }
 
-/// 2.x `isBlankCommandRequestId()`: PHP `trim()` leaves nothing, or every
-/// character is ASCII whitespace or a Unicode separator.
-fn is_blank(value: &str) -> bool {
-    php::trim(value).is_empty()
-        || value.chars().all(|character| {
-            matches!(character, ' ' | '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r')
-                || matches!(
-                    character,
-                    '\u{a0}' | '\u{1680}' | '\u{2000}'
-                        ..='\u{200a}'
-                            | '\u{2028}'
-                            | '\u{2029}'
-                            | '\u{202f}'
-                            | '\u{205f}'
-                            | '\u{3000}'
-                )
-        })
-}
-
-/// 2.x `errorRequestIdContext()`: the chosen key, else the caller's
-/// non-blank `--request-id`.
+/// The chosen key, else the caller's `--request-id`.
 pub fn error_request_id(input: &Input) -> Option<String> {
-    command_request_id().or_else(|| {
-        input
-            .opt("request-id")
-            .flatten()
-            .filter(|value| !is_blank(value))
-            .map(str::to_owned)
-    })
+    command_request_id().or_else(|| optional_string(input, "request-id").map(str::to_owned))
 }
 
-/// A non-empty trimmed scalar, as 2.x `hasNonEmptyString()` tests it.
-fn nonempty_scalar(value: Option<&Value>) -> bool {
-    php::is_scalar(value) && !php::trim(&php::to_string(value)).is_empty()
-}
-
-/// 2.x `writeNamespaceLine()`.
-fn namespace_line(result: &Value) {
-    let namespace = result
-        .get("namespace")
-        .filter(|value| nonempty_scalar(Some(value)))
-        .map(|value| php::to_string(Some(value)))
-        .unwrap_or_else(|| "-".into());
-    formatter::writeln_out(&format!(
-        "  Namespace: {}",
-        formatter::display_text(&namespace)
-    ));
-}
-
-/// `$result[$key]` concatenated into a line, as data.
 fn field(result: &Value, key: &str) -> String {
-    formatter::display_text(&php::to_string(result.get(key)))
+    text(result.get(key))
 }
 
-/// `if (isset($result[$key])) writeln("  Label: ".$result[$key])`.
 fn optional_line(result: &Value, label: &str, key: &str) {
     if result.get(key).is_some_and(|value| !value.is_null()) {
         formatter::writeln_out(&format!("  {label}: {}", field(result, key)));
     }
 }
 
-/// 2.x `writeCommandReceiptLines()`.
 fn receipt_lines(result: &Value) {
-    if nonempty_scalar(result.get("request_id")) {
-        formatter::writeln_out(&format!(
-            "  Request ID: {}",
-            human_output_text(&php::to_string(result.get("request_id")))
-        ));
+    if let Some(id) = fields::scalar(result.get("request_id")) {
+        formatter::writeln_out(&format!("  Request ID: {}", human_output_text(&id)));
     }
     if let Some(Value::Bool(retained)) = result.get("retained") {
         formatter::writeln_out(&format!(
@@ -150,16 +94,16 @@ fn receipt_lines(result: &Value) {
     }
 }
 
-/// 2.x `optionalString()`: a trimmed non-empty string option.
+/// A trimmed non-empty string option.
 fn optional_string<'a>(input: &'a Input, name: &str) -> Option<&'a str> {
     input
         .opt(name)
         .flatten()
-        .map(php::trim)
+        .map(str::trim)
         .filter(|value| !value.is_empty())
 }
 
-/// The path a workflow message targets, as segments and as 2.x names it.
+/// The path a workflow message targets, as segments and as text.
 pub(crate) fn message_path<'a>(
     workflow_id: &'a str,
     run_id: Option<&'a str>,
@@ -178,17 +122,16 @@ pub(crate) fn message_path<'a>(
     }
 }
 
-/// 2.x waits at least this long for a query response.
+/// How long a query may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(35);
 
 pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = input.arg("workflow-id").unwrap_or_default();
     let query_name = input.arg("query-name").unwrap_or_default();
-    // 2.x reads the payload before any request.
     let arguments = payload::parse_arguments(input)?;
     let mut body = Map::new();
     if let Some(arguments) = &arguments {
-        body.insert("input".into(), arguments.value.clone());
+        body.insert("input".into(), arguments.clone());
     }
     context.preflight()?;
     let (segments, path) = message_path(
@@ -197,7 +140,7 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
         "query",
         query_name,
     );
-    let body = payload::request_body(Value::Object(body), &[arguments.as_ref()])?;
+    let body = Value::Object(body);
     let result = with_namespace(
         context.workflow_post(&segments, body, &path, Some(QUERY_TIMEOUT))?,
         &context.connection.namespace,
@@ -208,7 +151,7 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
         return Ok(0);
     }
     formatter::writeln_out("<info>Query result</info>");
-    namespace_line(&result);
+    write_namespace_line(&result);
     optional_line(&result, "Query", "query_name");
     if let Some(label) = result
         .get("result_envelope")
@@ -217,7 +160,7 @@ pub fn query(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out(label);
     } else {
         // Pretty JSON keeps its line breaks; only console markup is escaped.
-        formatter::writeln_out(&formatter::escape(&php::json_encode_pretty(
+        formatter::writeln_out(&formatter::escape(&output::encode_pretty(
             result.get("result").unwrap_or(&Value::Null),
         )));
     }
@@ -232,7 +175,7 @@ pub fn signal(context: &Context, input: &Input) -> Result<i32, CliError> {
     body.insert("request_id".into(), json!(request_id));
     let arguments = payload::parse_arguments(input)?;
     if let Some(arguments) = &arguments {
-        body.insert("input".into(), arguments.value.clone());
+        body.insert("input".into(), arguments.clone());
     }
     let (segments, path) = message_path(
         workflow_id,
@@ -241,25 +184,20 @@ pub fn signal(context: &Context, input: &Input) -> Result<i32, CliError> {
         signal_name,
     );
     context.preflight()?;
-    let body = payload::request_body(Value::Object(body), &[arguments.as_ref()])?;
-    let mut result = php::array_map(with_namespace(
+    let body = Value::Object(body);
+    let mut result = with_namespace(
         context.workflow_post(&segments, body, &path, None)?,
         &context.connection.namespace,
         None,
-    ));
-    // Servers that predate keyed signals do not echo the key; the operator
-    // still needs it to retry after a lost response.
-    if !matches!(result.get("request_id"), Some(Value::String(id)) if !id.is_empty()) {
-        result.insert("request_id".into(), json!(request_id));
-    }
-    let result = Value::Object(result);
+    );
+    fill(&mut result, "request_id", &request_id);
     if context.mode.machine_readable() {
         output::print_json(&result);
         return Ok(0);
     }
     formatter::writeln_out("<info>Signal sent</info>");
     formatter::writeln_out(&format!("  Workflow ID: {}", field(&result, "workflow_id")));
-    namespace_line(&result);
+    write_namespace_line(&result);
     formatter::writeln_out(&format!("  Signal: {}", field(&result, "signal_name")));
     formatter::writeln_out(&format!("  Outcome: {}", field(&result, "outcome")));
     optional_line(&result, "Command Status", "command_status");
@@ -274,10 +212,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     let run_id = input.opt("run-id").flatten();
     let info = context.preflight()?;
     let wait_for = optional_string(input, "wait").unwrap_or("accepted");
-    RequestContract::from_cluster_info(&info)
-        .map_err(CliError::Invalid)?
-        .assert_canonical_value("update", "wait_for", Some(wait_for), Some("--wait"))
-        .map_err(CliError::Invalid)?;
+    compat::check_value(&info, "update", "wait_for", "--wait", wait_for)?;
     let mut request = Map::new();
     request.insert("wait_for".into(), json!(wait_for));
     request.insert(
@@ -286,21 +221,21 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     );
     let arguments = payload::parse_arguments(input)?;
     if let Some(arguments) = &arguments {
-        request.insert("input".into(), arguments.value.clone());
+        request.insert("input".into(), arguments.clone());
     }
     let (segments, path) = message_path(workflow_id, run_id, "update", update_name);
-    let body = payload::request_body(Value::Object(request.clone()), &[arguments.as_ref()])?;
+    let body = Value::Object(request.clone());
     let result = with_namespace(
         context.workflow_post(&segments, body, &path, None)?,
         &context.connection.namespace,
         None,
     );
     let result = Value::Object(with_update_diagnostics(
-        php::array_map(result),
+        into_map(result),
         workflow_id,
         update_name,
         run_id.filter(|run_id| !run_id.is_empty()),
-        &php_shaped(request),
+        &request,
         None,
     ));
     if context.mode.machine_readable() {
@@ -309,7 +244,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     }
     formatter::writeln_out("<info>Update sent</info>");
     formatter::writeln_out(&format!("  Workflow ID: {}", field(&result, "workflow_id")));
-    namespace_line(&result);
+    write_namespace_line(&result);
     formatter::writeln_out(&format!("  Update: {}", field(&result, "update_name")));
     formatter::writeln_out(&format!("  Update ID: {}", field(&result, "update_id")));
     formatter::writeln_out(&format!("  Outcome: {}", field(&result, "outcome")));
@@ -324,7 +259,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out(&format!("  Result: {label}"));
     }
     if result.get("update_status").and_then(Value::as_str) == Some("accepted")
-        && nonempty_scalar(result.get("update_id"))
+        && result["update_id"].is_string()
     {
         let timed_out = result.get("wait_timed_out") == Some(&Value::Bool(true));
         formatter::writeln_out("");
@@ -357,26 +292,13 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
     let update_id = input.arg("update-id").unwrap_or_default();
     let info = context.preflight()?;
     let wait_for = optional_string(input, "wait").unwrap_or("accepted");
-    RequestContract::from_cluster_info(&info)
-        .map_err(CliError::Invalid)?
-        .assert_canonical_value("update", "wait_for", Some(wait_for), Some("--wait"))
-        .map_err(CliError::Invalid)?;
+    compat::check_value(&info, "update", "wait_for", "--wait", wait_for)?;
     if !matches!(wait_for, "accepted" | "completed") {
         return Err(CliError::Invalid(format!(
             "--wait must be accepted or completed; got [{wait_for}]."
         )));
     }
-    let wait_timeout = match input.opt("wait-timeout").flatten().map(php::trim) {
-        None => None,
-        Some(value) => match value.parse::<u64>() {
-            Ok(seconds) if seconds > 0 && php::ctype_digit(value) => Some(seconds),
-            _ => {
-                return Err(CliError::Invalid(format!(
-                    "--wait-timeout must be a whole number of seconds, at least 1; got [{value}]."
-                )))
-            }
-        },
-    };
+    let wait_timeout = input.number("wait-timeout", 1..=i64::MAX)?;
     if wait_timeout.is_some() && wait_for != "completed" {
         return Err(CliError::Invalid(
             "--wait-timeout applies only with --wait=completed.".into(),
@@ -389,6 +311,7 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
     let timeout = wait_timeout.map(|seconds| {
         Duration::from_secs(
             seconds
+                .unsigned_abs()
                 .saturating_add(UPDATE_READ_TIMEOUT_GRACE)
                 .max(UPDATE_READ_TIMEOUT_FLOOR),
         )
@@ -417,7 +340,7 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
         output::print_json(&result);
         return Ok(0);
     }
-    let status = reported_text(&result, "update_status");
+    let status = fields::scalar(result.get("update_status"));
     formatter::writeln_out(&match status.as_deref() {
         Some("completed") => "<info>Update completed</info>".to_string(),
         Some("accepted") => "<comment>Update accepted, not finished yet</comment>".to_string(),
@@ -425,7 +348,7 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
         None => "Update receipt".to_string(),
     });
     formatter::writeln_out(&format!("  Workflow ID: {}", field(&result, "workflow_id")));
-    namespace_line(&result);
+    write_namespace_line(&result);
     optional_line(&result, "Update", "update_name");
     formatter::writeln_out(&format!("  Update ID: {}", field(&result, "update_id")));
     optional_line(&result, "Run ID", "run_id");
@@ -441,7 +364,7 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
                 formatter::writeln_out(&format!("  Result: {label}"));
             } else {
                 formatter::writeln_out("  Result Envelope:");
-                for line in php::json_encode_pretty(envelope).lines() {
+                for line in output::encode_pretty(envelope).lines() {
                     formatter::writeln_out(&format!("    {}", formatter::escape(line)));
                 }
             }
@@ -449,7 +372,7 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
         Some("accepted") => {
             formatter::writeln_out("");
             if result.get("wait_timed_out") == Some(&Value::Bool(true)) {
-                let waited = reported_text(&result, "wait_timeout_seconds")
+                let waited = fields::scalar(result.get("wait_timeout_seconds"))
                     .map(|seconds| format!(" after {} seconds", formatter::display_text(&seconds)))
                     .unwrap_or_default();
                 formatter::writeln_out(&format!(
@@ -470,14 +393,6 @@ pub fn update_outcome(context: &Context, input: &Input) -> Result<i32, CliError>
     Ok(0)
 }
 
-/// A non-empty trimmed scalar field as text.
-fn reported_text(result: &Value, key: &str) -> Option<String> {
-    result
-        .get(key)
-        .filter(|value| nonempty_scalar(Some(value)))
-        .map(|value| php::trim(&php::to_string(Some(value))).to_owned())
-}
-
 /// The Server's answer for an update that did not complete, said plainly.
 /// The status, exit code and body stay the Server's, so the JSON error
 /// envelope keeps every receipt field.
@@ -495,10 +410,7 @@ fn update_outcome_error(
     else {
         return error;
     };
-    let text = |key: &str| {
-        body.as_ref()
-            .and_then(|body| reported_text(&Value::Object(body.clone()), key))
-    };
+    let text = |key: &str| body.as_ref().and_then(|body| fields::scalar(body.get(key)));
     let update_status = text("update_status");
     let message = if status == 404 && text("reason").as_deref() == Some("update_not_found") {
         format!(
@@ -529,13 +441,14 @@ fn update_outcome_error(
     }
 }
 
-/// The request as PHP holds it: an empty JSON object is an empty array.
-fn php_shaped(request: Map<String, Value>) -> Map<String, Value> {
-    php::array_map(crate::php_json::php_array_shape(Value::Object(request)))
+fn into_map(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
 }
 
-/// What a failed `workflow:update` was sending, read from the command line
-/// as 2.x `withWorkflowUpdateErrorDiagnostics()` reads it.
+/// What a failed `workflow:update` was sending, read from the command line.
 #[derive(Debug)]
 pub struct UpdateErrorRequest {
     workflow_id: Option<String>,
@@ -551,19 +464,16 @@ impl UpdateErrorRequest {
         let argument = |name: &str| {
             input
                 .arg(name)
-                .map(php::trim)
+                .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
         };
         let option = |name: &str| optional_string(input, name).map(str::to_owned);
-        // 2.x does not reread --input-file here, so stdin stays untouched.
+        // --input-file isn't read again, so stdin stays untouched.
         let input_value = if option("input-file").is_some() {
             None
         } else {
-            payload::parse_arguments(input)
-                .ok()
-                .flatten()
-                .map(|payload: Payload| payload.value)
+            payload::parse_arguments(input).ok().flatten()
         };
         UpdateErrorRequest {
             workflow_id: argument("workflow-id"),
@@ -576,13 +486,7 @@ impl UpdateErrorRequest {
     }
 }
 
-fn scalar_string(value: Option<&Value>) -> Option<String> {
-    value
-        .filter(|value| php::is_scalar(Some(value)))
-        .map(|value| php::to_string(Some(value)))
-}
-
-/// 2.x `withWorkflowUpdateErrorDiagnostics()`: the error envelope with the
+/// The error envelope with the
 /// update request and its diagnostics.
 pub fn update_error_diagnostics(
     envelope: Map<String, Value>,
@@ -592,12 +496,12 @@ pub fn update_error_diagnostics(
     let workflow_id = request
         .workflow_id
         .clone()
-        .or_else(|| scalar_string(envelope.get("workflow_id")))
+        .or_else(|| fields::scalar(envelope.get("workflow_id")))
         .unwrap_or_default();
     let update_name = request
         .update_name
         .clone()
-        .or_else(|| scalar_string(envelope.get("update_name")))
+        .or_else(|| fields::scalar(envelope.get("update_name")))
         .unwrap_or_default();
     if workflow_id.is_empty() || update_name.is_empty() {
         return envelope;
@@ -605,20 +509,20 @@ pub fn update_error_diagnostics(
     let run_id = request
         .run_id
         .clone()
-        .or_else(|| scalar_string(envelope.get("run_id")));
+        .or_else(|| fields::scalar(envelope.get("run_id")));
     let mut sent = Map::new();
     sent.insert(
         "wait_for".into(),
         json!(request
             .wait_for
             .clone()
-            .or_else(|| scalar_string(envelope.get("wait_for")))
+            .or_else(|| fields::scalar(envelope.get("wait_for")))
             .unwrap_or_else(|| "accepted".into())),
     );
     if let Some(request_id) = request
         .request_id
         .clone()
-        .or_else(|| scalar_string(envelope.get("request_id")))
+        .or_else(|| fields::scalar(envelope.get("request_id")))
     {
         sent.insert("request_id".into(), json!(request_id));
     }
@@ -661,19 +565,17 @@ pub fn update_error_diagnostics(
     )
 }
 
-/// PHP `$value ?? null` for a key: missing and null are both absent.
+/// A field that is set and not null.
 fn present<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     map.get(key).filter(|value| !value.is_null())
 }
 
-/// PHP `$payload[$key] ??= $value`.
 fn default_to(map: &mut Map<String, Value>, key: &str, value: Value) {
     if present(map, key).is_none() {
         map.insert(key.into(), value);
     }
 }
 
-/// 2.x `withWorkflowUpdateDiagnostics()`.
 fn with_update_diagnostics(
     mut payload: Map<String, Value>,
     workflow_id: &str,
@@ -709,11 +611,9 @@ fn with_update_diagnostics(
     if let Some(input) = present(request, "input") {
         envelope.insert("input".into(), input.clone());
     }
-    // array_replace(): the CLI's request, then any Server request fields.
-    if let Some(existing) = payload.get("request").filter(|value| php::is_array(value)) {
-        for (key, value) in php::array_map(existing.clone()) {
-            envelope.insert(key, value);
-        }
+    // The CLI's request, then any request fields the Server sent.
+    if let Some(Value::Object(existing)) = payload.get("request") {
+        envelope.extend(existing.clone());
     }
     payload.insert("request".into(), Value::Object(envelope));
 
@@ -727,7 +627,7 @@ fn with_update_diagnostics(
             default_to(&mut payload, "state", json!(state));
         }
     }
-    if !nonempty_scalar(payload.get("outcome")) {
+    if fields::scalar(payload.get("outcome")).is_none() {
         let outcome = match state.as_deref() {
             Some("accepted") => Some("update_accepted"),
             Some("completed") => Some("update_completed"),
@@ -816,14 +716,12 @@ fn with_update_diagnostics(
     payload
 }
 
-/// 2.x `workflowUpdateDiagnosticState()`.
 fn diagnostic_state(
     payload: &Map<String, Value>,
     error: Option<&Map<String, Value>>,
 ) -> Option<String> {
-    let normalized = |value: Option<&Value>| {
-        nonempty_scalar(value).then(|| php::trim(&php::to_string(value)).to_ascii_lowercase())
-    };
+    let normalized =
+        |value: Option<&Value>| fields::scalar(value).map(|text| text.to_ascii_lowercase());
     let command_status = normalized(payload.get("command_status")).map(|status| {
         if matches!(status.as_str(), "rejected" | "refused") {
             "refused".to_string()
@@ -860,7 +758,6 @@ fn diagnostic_state(
         .or_else(|| error.map(|_| "refused".to_string()))
 }
 
-/// 2.x `workflowUpdateDiagnosticEnvelope()`.
 fn diagnostic_envelope(payload: &Map<String, Value>) -> Map<String, Value> {
     let mut diagnostics = Map::new();
     for key in [
@@ -906,8 +803,7 @@ fn diagnostic_envelope(payload: &Map<String, Value>) -> Map<String, Value> {
     }
     if let Some(input) = payload
         .get("request")
-        .filter(|request| php::is_array(request))
-        .and_then(|request| php::get(request, "input"))
+        .and_then(|request| fields::get(request, "input"))
     {
         diagnostics.insert("payload".into(), input.clone());
     }
@@ -917,7 +813,6 @@ fn diagnostic_envelope(payload: &Map<String, Value>) -> Map<String, Value> {
     diagnostics
 }
 
-/// 2.x `workflowUpdateCliFields()`.
 fn cli_fields(payload: &Map<String, Value>) -> Value {
     let present_fields: Vec<String> = [
         "workflow_id",
@@ -991,21 +886,17 @@ pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
     let info = context.preflight()?;
     let duplicate_policy = optional_string(input, "duplicate-policy");
     if let Some(policy) = duplicate_policy {
-        RequestContract::from_cluster_info(&info)
-            .map_err(CliError::Invalid)?
-            .assert_canonical_value(
-                "start",
-                "duplicate_policy",
-                Some(policy),
-                Some("--duplicate-policy"),
-            )
-            .map_err(CliError::Invalid)?;
+        compat::check_value(
+            &info,
+            "start",
+            "duplicate_policy",
+            "--duplicate-policy",
+            policy,
+        )?;
     }
-    let int_option = |name: &str| {
-        input
-            .opt(name)
-            .flatten()
-            .map(|value| json!(php::string_to_int(value)))
+    let int_option = |name: &str, max: i64| -> Result<Option<Value>, CliError> {
+        let min = i64::from(max == i64::MAX);
+        Ok(input.number(name, min..=max)?.map(|number| json!(number)))
     };
     let text_option = |name: &str| input.opt(name).flatten().map(|value| json!(value));
     let arguments = payload::parse_arguments(input)?;
@@ -1020,19 +911,19 @@ pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
             "duplicate_policy",
             duplicate_policy.map(|policy| json!(policy)),
         ),
+        ("input", arguments.clone()),
+        ("memo", memo.clone()),
         (
-            "input",
-            arguments.as_ref().map(|arguments| arguments.value.clone()),
+            "execution_timeout_seconds",
+            int_option("execution-timeout", i64::MAX)?,
         ),
-        ("memo", memo.as_ref().map(|memo| memo.value.clone())),
-        ("execution_timeout_seconds", int_option("execution-timeout")),
-        ("run_timeout_seconds", int_option("run-timeout")),
-        ("priority", int_option("priority")),
+        ("run_timeout_seconds", int_option("run-timeout", i64::MAX)?),
+        ("priority", int_option("priority", 9)?),
         (
             "fairness_key",
             optional_string(input, "fairness-key").map(|key| json!(key)),
         ),
-        ("fairness_weight", int_option("fairness-weight")),
+        ("fairness_weight", int_option("fairness-weight", i64::MAX)?),
     ] {
         if let Some(value) = value {
             body.insert(key.into(), value);
@@ -1050,7 +941,7 @@ pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
         }
         body.insert("search_attributes".into(), Value::Object(map));
     }
-    let body = payload::request_body(Value::Object(body), &[arguments.as_ref(), memo.as_ref()])?;
+    let body = Value::Object(body);
     let result = with_namespace(
         context.workflow_post(&["workflows"], body, "/workflows", None)?,
         &context.connection.namespace,
@@ -1071,14 +962,17 @@ pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
 fn start_banner(result: &Value) {
     formatter::writeln_out("<info>Workflow started</info>");
     formatter::writeln_out(&format!("  Workflow ID: {}", field(result, "workflow_id")));
-    namespace_line(result);
+    write_namespace_line(result);
     formatter::writeln_out(&format!("  Run ID: {}", field(result, "run_id")));
     optional_line(result, "Business Key", "business_key");
     optional_line(result, "Payload Codec", "payload_codec");
-    formatter::writeln_out(&format!("  Outcome: {}", status(result.get("outcome"), "")));
+    formatter::writeln_out(&format!(
+        "  Outcome: {}",
+        status_cell(result.get("outcome"))
+    ));
 }
 
-/// 2.x `waitAndEmit()`: poll the execution until it is terminal. Exit 0
+/// Polls the execution until it is terminal. Exit 0
 /// only when it completed.
 fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Result<i32, CliError> {
     if !json_mode {
@@ -1086,8 +980,8 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
         formatter::writeln_out("");
         formatter::writeln_out("<comment>Waiting for workflow to complete...</comment>");
     }
-    let namespace = php::to_string(started.get("namespace"));
-    let workflow_id = php::to_string(started.get("workflow_id"));
+    let namespace = fields::text(started.get("namespace"));
+    let workflow_id = fields::text(started.get("workflow_id"));
     let path = format!("/workflows/{workflow_id}");
     let mut last_diagnostic: Option<Instant> = None;
     let mut next_worker_check = Some(Instant::now() + WAIT_WORKER_GRACE);
@@ -1125,22 +1019,25 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
         if formatter::verbosity() == formatter::Verbosity::Normal {
             formatter::emit(
                 formatter::Stream::Stdout,
-                &(php::json_encode_pretty(&describe) + "\n"),
+                &(output::encode_pretty(&describe) + "\n"),
             );
         }
         return Ok(exit);
     }
     formatter::writeln_out("");
     formatter::writeln_out("<info>Workflow reached terminal state</info>");
-    namespace_line(&describe);
-    formatter::writeln_out(&format!("  Status: {}", status(describe.get("status"), "")));
+    write_namespace_line(&describe);
+    formatter::writeln_out(&format!(
+        "  Status: {}",
+        status_cell(describe.get("status"))
+    ));
     formatter::writeln_out(&format!(
         "  Closed Reason: {}",
-        formatter::display_text(&php::or(describe.get("closed_reason"), "-"))
+        text_or(describe.get("closed_reason"), "-")
     ));
     formatter::writeln_out(&format!(
         "  Closed At: {}",
-        formatter::display_text(&php::or(describe.get("closed_at"), "-"))
+        text_or(describe.get("closed_at"), "-")
     ));
     if let Some(line) = failure_line(&describe) {
         formatter::writeln_out(&line);
@@ -1148,7 +1045,7 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
     if let Some(value) = describe.get("output").filter(|value| !value.is_null()) {
         formatter::writeln_out(&format!(
             "  Output: {}",
-            formatter::display_text(&php::json_encode(value))
+            formatter::display_text(&output::encode(value))
         ));
     }
     Ok(exit)
@@ -1176,7 +1073,7 @@ fn no_worker_line(describe: &Value) -> String {
     )
 }
 
-/// 2.x `emitWaitDiagnostic()`: one JSON line on stderr describing why the
+/// One JSON line on stderr describing why the
 /// workflow is still waiting.
 fn wait_diagnostic(context: &Context, workflow_id: &str, describe: &Value) {
     let path = format!("/workflows/{workflow_id}/debug");
@@ -1189,53 +1086,36 @@ fn wait_diagnostic(context: &Context, workflow_id: &str, describe: &Value) {
     if formatter::verbosity() == formatter::Verbosity::Normal {
         formatter::emit(
             formatter::Stream::Stderr,
-            &(php::json_encode(&diagnostic) + "\n"),
+            &(output::encode(&diagnostic) + "\n"),
         );
     }
 }
 
-/// 2.x `compactDiagnostic()`: drop nulls and empty arrays.
+/// Leaves out nulls and empty lists.
 fn compact(values: Vec<(&str, Option<Value>)>) -> Value {
     Value::Object(
         values
             .into_iter()
-            .filter_map(|(key, value)| {
-                let value = value?;
-                let empty = match &value {
-                    Value::Null => true,
-                    Value::Array(items) => items.is_empty(),
-                    Value::Object(map) => map.is_empty(),
-                    _ => false,
-                };
-                (!empty).then(|| (key.to_string(), value))
-            })
+            .filter_map(|(key, value)| Some((key.to_string(), value?)))
+            .filter(|(_, value)| ![json!(null), json!([]), json!({})].contains(value))
             .collect(),
     )
 }
 
-/// `$array[$key] ?? null` on any value.
 fn lookup(value: Option<&Value>, key: &str) -> Option<Value> {
     value
-        .and_then(|value| php::get(value, key))
+        .and_then(|value| fields::get(value, key))
         .filter(|value| !value.is_null())
         .cloned()
 }
 
-/// 2.x `mapDiagnosticList()`: array items only, at most `limit`.
+/// At most `limit` items of a list.
 fn diagnostic_list(items: Option<&Value>, limit: usize, mapper: impl Fn(&Value) -> Value) -> Value {
-    Value::Array(
-        items
-            .filter(|items| php::is_array(items))
-            .map(|items| {
-                php::values(items)
-                    .into_iter()
-                    .filter(|item| php::is_array(item))
-                    .take(limit)
-                    .map(mapper)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    )
+    fields::items(items)
+        .iter()
+        .take(limit)
+        .map(mapper)
+        .collect()
 }
 
 fn pick(item: &Value, keys: &[&'static str]) -> Value {
@@ -1246,16 +1126,13 @@ fn pick(item: &Value, keys: &[&'static str]) -> Value {
     )
 }
 
-/// 2.x `waitDiagnostic()`.
 fn build_wait_diagnostic(
     workflow_id: &str,
     describe: &Value,
     debug: Option<&Value>,
     debug_error: Option<String>,
 ) -> Value {
-    let execution = debug
-        .and_then(|debug| php::get(debug, "execution"))
-        .filter(|execution| php::is_array(execution));
+    let execution = debug.and_then(|debug| fields::get(debug, "execution"));
     let first = |sources: &[(Option<&Value>, &str)]| {
         sources
             .iter()
@@ -1306,21 +1183,19 @@ fn build_wait_diagnostic(
         lookup(debug, "pending_activities").as_ref(),
         5,
         |activity| {
-            let attempt = php::get(activity, "current_attempt")
-                .filter(|attempt| php::is_array(attempt))
-                .map(|attempt| {
-                    pick(
-                        attempt,
-                        &[
-                            "activity_attempt_id",
-                            "attempt_number",
-                            "status",
-                            "lease_owner",
-                            "lease_expires_at",
-                            "lease_expired",
-                        ],
-                    )
-                });
+            let attempt = fields::get(activity, "current_attempt").map(|attempt| {
+                pick(
+                    attempt,
+                    &[
+                        "activity_attempt_id",
+                        "attempt_number",
+                        "status",
+                        "lease_owner",
+                        "lease_expires_at",
+                        "lease_expired",
+                    ],
+                )
+            });
             let mut fields: Vec<(&str, Option<Value>)> = [
                 "activity_execution_id",
                 "activity_type",
@@ -1335,43 +1210,38 @@ fn build_wait_diagnostic(
             compact(fields)
         },
     );
-    let queues = lookup(debug, "activity_task_queues")
-        .filter(php::is_array)
-        .map(|queues| {
-            Value::Object(
-                php::entries(&queues)
-                    .into_iter()
-                    .filter(|(_, queue)| php::is_array(queue))
-                    .map(|(name, queue)| {
-                        let stats = php::get(queue, "stats")
-                            .and_then(|stats| php::get(stats, "pollers"))
-                            .filter(|pollers| php::is_array(pollers));
-                        let pollers = diagnostic_list(php::get(queue, "pollers"), 5, |poller| {
-                            pick(
-                                poller,
-                                &[
-                                    "worker_id",
-                                    "runtime",
-                                    "sdk_version",
-                                    "build_id",
-                                    "status",
-                                    "is_stale",
-                                    "supported_activity_types",
-                                ],
-                            )
-                        });
-                        (
-                            name.text(),
-                            compact(vec![
-                                ("active_pollers", lookup(stats, "active_count")),
-                                ("stale_pollers", lookup(stats, "stale_count")),
-                                ("pollers", Some(pollers)),
-                            ]),
+    let queues = lookup(debug, "activity_task_queues").map(|queues| {
+        Value::Object(
+            into_map(queues)
+                .iter()
+                .map(|(name, queue)| {
+                    let stats = queue.pointer("/stats/pollers");
+                    let pollers = diagnostic_list(fields::get(queue, "pollers"), 5, |poller| {
+                        pick(
+                            poller,
+                            &[
+                                "worker_id",
+                                "runtime",
+                                "sdk_version",
+                                "build_id",
+                                "status",
+                                "is_stale",
+                                "supported_activity_types",
+                            ],
                         )
-                    })
-                    .collect(),
-            )
-        });
+                    });
+                    (
+                        name.clone(),
+                        compact(vec![
+                            ("active_pollers", lookup(stats, "active_count")),
+                            ("stale_pollers", lookup(stats, "stale_count")),
+                            ("pollers", Some(pollers)),
+                        ]),
+                    )
+                })
+                .collect(),
+        )
+    });
     let failures = diagnostic_list(lookup(debug, "recent_failures").as_ref(), 3, |failure| {
         pick(
             failure,
@@ -1421,26 +1291,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blank_request_ids_follow_2x() {
-        for blank in [
-            "",
-            " ",
-            "\t\n",
-            "\u{0b}\u{0c}",
-            "\u{a0}",
-            "\u{3000} \u{2028}",
-            "\0",
-        ] {
-            assert!(is_blank(blank), "{blank:?}");
-        }
-        for key in ["a", " a ", "\u{200b}", "-"] {
-            assert!(!is_blank(key), "{key:?}");
-        }
-    }
-
-    #[test]
-    fn update_diagnostics_follow_2x_for_an_accepted_update() {
-        let payload = php::array_map(json!({
+    fn update_diagnostics_describe_an_accepted_update() {
+        let payload = into_map(json!({
             "workflow_id": "chk-42",
             "update_name": "approve",
             "update_id": "upd-1",
@@ -1450,7 +1302,7 @@ mod tests {
             "namespace": "default",
         }));
         let request =
-            php::array_map(json!({"wait_for": "accepted", "request_id": "req-1", "input": [1]}));
+            into_map(json!({"wait_for": "accepted", "request_id": "req-1", "input": [1]}));
         let result = Value::Object(with_update_diagnostics(
             payload, "chk-42", "approve", None, &request, None,
         ));
@@ -1479,7 +1331,7 @@ mod tests {
         let debug = json!({
             "run_id": "run-1",
             "execution": {"status": "waiting"},
-            "findings": [{"code": "no_workers", "extra": 1}, "skip", {}, {}, {}, {}, {}],
+            "findings": [{"code": "no_workers", "extra": 1}, {}, {}, {}, {}, {}],
             "activity_task_queues": {"default": {"stats": {"pollers": {"active_count": 0}}, "pollers": []}},
             "recent_failures": [{"failure_id": "f1"}, {"failure_id": "f2"}, {"failure_id": "f3"}, {"failure_id": "f4"}],
         });

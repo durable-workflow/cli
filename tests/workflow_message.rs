@@ -438,7 +438,7 @@ fn update_lost_response_keeps_the_request_in_the_error() {
 }
 
 #[test]
-fn start_sends_the_2x_body() {
+fn start_sends_the_options() {
     let scratch = Scratch::new();
     let server = Server::new(vec![ok(json!({
         "workflow_id": "chk-42",
@@ -463,7 +463,7 @@ fn start_sends_the_2x_body() {
             "env=prod",
             "--search-attr",
             "env=stage",
-            "--execution-timeout=3600x",
+            "--execution-timeout=3600",
             "--priority=3",
             "--fairness-key= tenant-a ",
             "--fairness-weight=5",
@@ -479,7 +479,7 @@ fn start_sends_the_2x_body() {
             "workflow_id": "chk-42",
             "task_queue": "default",
             "input": [42],
-            "memo": {"source": "cli", "tags": []},
+            "memo": {"source": "cli", "tags": {}},
             "execution_timeout_seconds": 3600,
             "priority": 3,
             "fairness_key": "tenant-a",
@@ -563,7 +563,7 @@ fn start_wait_polls_until_terminal_and_explains_the_wait_in_json() {
     assert_eq!(final_state["status"], "failed");
     assert_eq!(final_state["namespace"], "orders");
     assert!(
-        String::from_utf8_lossy(&output.stdout).starts_with("{\n    "),
+        String::from_utf8_lossy(&output.stdout).starts_with("{\n  "),
         "pretty JSON"
     );
     let diagnostic: Value = serde_json::from_slice(&output.stderr).unwrap();

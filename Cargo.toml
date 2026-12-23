@@ -26,9 +26,7 @@ path = "src/main.rs"
 durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "2743a9d9b350a67507998f5c17da6919ce17d5be" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 # Without its default msrv-1-86 feature (sdk-rust#279) the SDK composes with
-# the native Server's newer Avro dependency. The start-dev tests also run an
-# SDK worker against the embedded Server, which from Native 3.50.0 needs a
-# worker that sends its registration token (SDK 5.11.0 and later).
+# the native Server's newer Avro dependency. `dw` uses only its HTTP client.
 durable-workflow = { version = "=5.12.1", default-features = false }
 base64 = "0.22"
 semver = "1"

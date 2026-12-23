@@ -135,6 +135,28 @@ pub(crate) fn failure_line(result: &Value) -> Option<String> {
     (!error.is_empty()).then(|| format!("  Failure: {}", formatter::display_text(error)))
 }
 
+/// Why the last attempt of an open activity failed, and when the Server
+/// offers the next one.
+pub(crate) fn last_failure(activity: &Value) -> Option<String> {
+    let failure = activity.get("last_failure").filter(|failure| failure.is_object())?;
+    let field = |name: &str| {
+        failure
+            .get(name)
+            .filter(|value| !value.is_null() && *value != "")
+            .map(|value| formatter::display_text(&php::to_string(Some(value))))
+    };
+    let message = field("message")
+        .or_else(|| field("type"))
+        .unwrap_or_else(|| "no message".into());
+    let next = field("next_attempt_at")
+        .map(|at| format!(" (next attempt at {at})"))
+        .unwrap_or_default();
+    Some(format!(
+        "attempt {} failed: {message}{next}",
+        field("attempt").unwrap_or_else(|| "-".into())
+    ))
+}
+
 fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -190,6 +212,17 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         format!("  Wait Reason: {}", field("wait_reason")),
     ];
     lines.extend(failure_line(result));
+    for activity in result
+        .get("retrying_activities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(failure) = last_failure(activity) {
+            let kind = formatter::display_text(&php::or(activity.get("activity_type"), "-"));
+            lines.push(format!("  Retrying: {kind}, {failure}"));
+        }
+    }
     for (label, key) in [
         ("Input", "input"),
         ("Output", "output"),

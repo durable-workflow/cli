@@ -315,6 +315,10 @@ fn pending_activities(activities: Option<&Value>, next: Option<&Value>) {
 /// An activity between two attempts looks idle, so say that its last attempt
 /// failed and when the Server offers the next one.
 fn retry_line(activity: &Value, next: Option<&Value>) -> Option<String> {
+    if let Some(failure) = super::workflow_run::last_failure(activity) {
+        let kind = or(php::get(activity, "activity_type"), "-");
+        return Some(format!("  {kind}: {failure}."));
+    }
     let attempt = php::get(activity, "current_attempt")?;
     if php::get(activity, "status") != Some(&json!("pending"))
         || php::get(attempt, "status") != Some(&json!("failed"))
@@ -775,5 +779,10 @@ mod tests {
         );
         activity["current_attempt"]["status"] = json!("running");
         assert_eq!(retry_line(&activity, None), None);
+        activity["last_failure"] = json!({"attempt": 50, "message": "card service is down", "next_attempt_at": "2026-12-22T20:31:33Z"});
+        assert_eq!(
+            retry_line(&activity, None).unwrap(),
+            "  orders.charge: attempt 50 failed: card service is down (next attempt at 2026-12-22T20:31:33Z)."
+        );
     }
 }

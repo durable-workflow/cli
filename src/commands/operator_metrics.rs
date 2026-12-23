@@ -1,52 +1,44 @@
-//! The human `system:operator-metrics` snapshot, section by section as 2.x
-//! renders it.
+//! The human `system:operator-metrics` snapshot, section by section.
 
-use crate::commands::schedule::truthy;
-use crate::{formatter, output, php};
-use serde_json::{json, Value};
+use crate::commands::shared::{text_or, yes_no};
+use crate::{fields, formatter, output};
+use serde_json::Value;
 
 fn out(line: &str) {
     formatter::writeln_out(line);
 }
 
-/// `(int) ($section[$key] ?? 0)`.
 fn int(section: &Value, key: &str) -> i64 {
-    php::int_cast(php::get(section, key))
+    fields::int(fields::get(section, key))
 }
 
 fn has(section: &Value, key: &str) -> bool {
-    php::is_array(section) && php::has_key(section, key)
+    section.get(key).is_some()
 }
 
-/// `is_string($section[$key] ?? null)`, as display text.
 fn string(section: &Value, key: &str) -> Option<String> {
-    php::get(section, key)
+    fields::get(section, key)
         .and_then(Value::as_str)
         .map(formatter::display_text)
 }
 
 /// A non-empty string field.
 fn nonempty(section: &Value, key: &str) -> Option<String> {
-    php::get(section, key)
+    fields::get(section, key)
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .map(formatter::display_text)
 }
 
-/// `is_array($value) ? $value : []`.
-fn section<'a>(value: Option<&'a Value>, empty: &'a Value) -> &'a Value {
-    value.filter(|value| php::is_array(value)).unwrap_or(empty)
-}
-
-/// `$section === []`.
-fn is_empty(section: &Value) -> bool {
-    !php::non_empty_array(section)
+/// The items of a list that isn't empty.
+fn list(value: Option<&Value>) -> Option<String> {
+    let text = fields::joined(value);
+    (!text.is_empty()).then(|| formatter::display_text(&text))
 }
 
 pub fn render(result: &Value) {
-    let empty = json!([]);
     let namespace = result.get("namespace").and_then(Value::as_str);
-    let metrics = section(result.get("operator_metrics"), &empty);
+    let metrics = &result["operator_metrics"];
     out(&format!(
         "<info>Operator metrics</info>{}{}",
         namespace
@@ -57,7 +49,7 @@ pub fn render(result: &Value) {
             .unwrap_or_default(),
     ));
     out("");
-    let part = |key: &str| section(php::get(metrics, key), &empty);
+    let part = |key: &str| &metrics[key];
     runs(part("runs"));
     tasks(part("tasks"));
     backlog(part("backlog"));
@@ -221,8 +213,7 @@ fn repair(repair: &Value) {
 }
 
 fn projections(projections: &Value) {
-    let empty = json!([]);
-    let summaries = section(php::get(projections, "run_summaries"), &empty);
+    let summaries = &projections["run_summaries"];
     let age = has(summaries, "max_missing_run_age_ms");
     let started = string(summaries, "oldest_missing_run_started_at");
     if !age && started.is_none() {
@@ -242,10 +233,7 @@ fn projections(projections: &Value) {
 }
 
 fn workers(workers: &Value) {
-    let required = php::get(workers, "required_compatibility")
-        .filter(|value| php::is_scalar(Some(value)) && !php::to_string(Some(value)).is_empty())
-        .map(|value| formatter::display_text(&php::to_string(Some(value))))
-        .unwrap_or_else(|| "(unset)".into());
+    let required = text_or(workers.get("required_compatibility"), "(unset)");
     let active = int(workers, "active_workers");
     let scopes = int(workers, "active_worker_scopes");
     let supporting = int(workers, "active_workers_supporting_required");
@@ -257,40 +245,16 @@ fn workers(workers: &Value) {
     if active > 0 && supporting == 0 {
         out("  <comment>No active worker supports the required compatibility marker — new ready tasks will remain claim-blocked.</comment>");
     }
-    let empty = json!([]);
-    let fleet = section(php::get(workers, "fleet"), &empty);
+    let fleet = fields::items(workers.get("fleet"));
     let mut rows = Vec::new();
-    for entry in php::values(fleet) {
-        if !php::is_array(entry) {
-            continue;
-        }
-        let supported = php::get(entry, "supported")
-            .filter(|value| php::is_array(value))
-            .map(|value| {
-                php::values(value)
-                    .into_iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-            .unwrap_or_default();
-        let field = |key: &str, default: &str| {
-            formatter::display_text(&php::or(php::get(entry, key), default))
-        };
+    for entry in fleet {
+        let field = |key: &str, default: &str| text_or(entry.get(key), default);
         rows.push(vec![
             field("worker_id", ""),
             field("connection", "-"),
             field("queue", "-"),
-            if supported.is_empty() {
-                "-".into()
-            } else {
-                formatter::display_text(&supported)
-            },
-            if php::get(entry, "supports_required") == Some(&Value::Bool(true)) {
-                "yes".into()
-            } else {
-                "no".into()
-            },
+            list(entry.get("supported")).unwrap_or_else(|| "-".into()),
+            yes_no(entry.get("supports_required")).into(),
             string(entry, "recorded_at").unwrap_or_else(|| "-".into()),
         ]);
     }
@@ -312,51 +276,42 @@ fn workers(workers: &Value) {
 }
 
 fn backend(backend: &Value) {
-    let supported = php::get(backend, "supported") == Some(&Value::Bool(true));
     out("<info>Backend capabilities (admission roll-up)</info>");
     out(&format!(
         "  Supported:            {}",
-        if supported { "yes" } else { "no" }
+        yes_no(backend.get("supported"))
     ));
     if let Some(severity) = nonempty(backend, "severity") {
         out(&format!("  Severity:             {severity}"));
     }
-    let empty = json!([]);
-    for component in ["database", "queue", "cache"] {
-        let detail = section(php::get(backend, component), &empty);
+    for (component, title) in [
+        ("database", "Database:"),
+        ("queue", "Queue:"),
+        ("cache", "Cache:"),
+    ] {
+        let detail = &backend[component];
         let first = if component == "cache" {
             "store"
         } else {
             "connection"
         };
-        let label = format!(
-            "{}/{}",
-            php::or(php::get(detail, first), "unknown"),
-            php::or(php::get(detail, "driver"), "unknown")
-        );
         out(&format!(
-            "  {:<22} {}",
-            format!("{}:", php::ucfirst(component)),
-            formatter::display_text(&label)
+            "  {title:<22} {}/{}",
+            text_or(detail.get(first), "unknown"),
+            text_or(detail.get("driver"), "unknown")
         ));
     }
-    let issues = section(php::get(backend, "issues"), &empty);
-    if !is_empty(issues) {
+    let issues = fields::items(backend.get("issues"));
+    if !issues.is_empty() {
         out("  <comment>Issues:</comment>");
-        for issue in php::values(issues) {
-            if !php::is_array(issue) {
-                continue;
-            }
+        for issue in issues {
             let summary = ["summary", "code", "component"]
                 .into_iter()
-                .find_map(|key| php::get(issue, key).filter(|value| !value.is_null()))
-                .map(|value| php::to_string(Some(value)))
-                .unwrap_or_else(|| "capability issue".into());
-            let severity = php::or(php::get(issue, "severity"), "warning");
+                .find_map(|key| fields::get(issue, key));
             out(&format!(
                 "    [{}] {}",
-                formatter::display_text(&severity),
-                formatter::display_text(&summary)
+                text_or(issue.get("severity"), "warning"),
+                text_or(summary, "capability issue")
             ));
         }
     }
@@ -364,18 +319,14 @@ fn backend(backend: &Value) {
 }
 
 fn matching_role(role: &Value) {
-    if is_empty(role) {
+    if !fields::filled(role) {
         return;
     }
     out("<info>Matching-role (this node)</info>");
     if has(role, "queue_wake_enabled") {
         out(&format!(
             "  Queue wake enabled:   {}",
-            if truthy(php::get(role, "queue_wake_enabled")) {
-                "yes"
-            } else {
-                "no"
-            }
+            yes_no(role.get("queue_wake_enabled"))
         ));
     }
     if let Some(shape) = nonempty(role, "shape") {
@@ -384,29 +335,14 @@ fn matching_role(role: &Value) {
     if let Some(mode) = nonempty(role, "task_dispatch_mode") {
         out(&format!("  Task dispatch mode:   {mode}"));
     }
-    let primitives = php::get(role, "partition_primitives")
-        .filter(|value| php::is_array(value))
-        .map(|value| {
-            php::values(value)
-                .into_iter()
-                .filter_map(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .map(formatter::display_text)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if !primitives.is_empty() {
-        out(&format!(
-            "  Partition primitives: {}",
-            primitives.join(", ")
-        ));
+    if let Some(primitives) = list(role.get("partition_primitives")) {
+        out(&format!("  Partition primitives: {primitives}"));
     }
     if let Some(model) = nonempty(role, "backpressure_model") {
         out(&format!("  Backpressure model:  {model}"));
     }
-    let empty = json!([]);
-    let limits = section(php::get(role, "discovery_limits"), &empty);
-    if !is_empty(limits) {
+    let limits = &role["discovery_limits"];
+    if fields::filled(limits) {
         out("  Discovery limits:");
         for (key, label, unit) in [
             ("poll_batch_cap", "    Poll batch cap:              ", ""),
@@ -440,7 +376,7 @@ fn matching_role(role: &Value) {
 }
 
 fn schedules(schedules: &Value) {
-    if is_empty(schedules) {
+    if !fields::filled(schedules) {
         return;
     }
     out("<info>Schedules</info>");
@@ -463,7 +399,7 @@ fn schedules(schedules: &Value) {
 }
 
 fn activities(activities: &Value) {
-    if is_empty(activities) {
+    if !fields::filled(activities) {
         return;
     }
     out("<info>Activities</info>");

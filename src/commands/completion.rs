@@ -694,7 +694,7 @@ fn run_complete(input: &Input) -> Result<i32, String> {
         truthy("api-version")
     };
     if let Some(version) = version {
-        if crate::compat::version::php_version_compare(version, COMPLETION_API_VERSION) < 0 {
+        if version.parse::<u32>().unwrap_or(0) < 1 {
             let message = format!("Completion script version is not supported (\"{version}\" given, \">={COMPLETION_API_VERSION}\" required).");
             log(std::slice::from_ref(&message))?;
             writeln_out(&format!("{message} Install the Symfony completion script again by using the \"completion\" command."));

@@ -1,10 +1,9 @@
 //! `schema:list`, `schema:manifest` and `schema:show`: the JSON Schemas
-//! bundled with the CLI, served from the files embedded at build time. A port
-//! of 2.x `SchemaCommand\*`, `OutputSchemaRegistry` and
-//! `ConfigSchemaRegistry`.
+//! bundled with the CLI, served from the files embedded at build time.
 
 use crate::cli::Input;
 use crate::error::{exit, CliError};
+use crate::fields;
 use crate::formatter::writeln_out;
 use crate::output::render_table;
 use serde_json::{Map, Value};
@@ -91,7 +90,7 @@ fn config_schema(name: &str) -> Result<Map<String, Value>, String> {
 fn text(entry: &Map<String, Value>, key: &str) -> String {
     match entry.get(key) {
         None | Some(Value::Null) => "-".into(),
-        value => crate::php::to_string(value),
+        value => fields::text(value),
     }
 }
 
@@ -111,7 +110,7 @@ pub fn list(_input: &Input) -> Result<i32, CliError> {
     let output_of = |entry: &Map<String, Value>| {
         entry
             .get("output")
-            .map(|value| crate::php::to_string(Some(value)))
+            .map(|value| fields::text(Some(value)))
             .unwrap_or_default()
     };
     outputs.sort_by(|(left, a), (right, b)| {
@@ -160,7 +159,7 @@ pub fn manifest(_input: &Input) -> Result<i32, CliError> {
         .cloned()
         .unwrap_or_else(|| Value::Array(vec![]));
     manifest.insert("config_schemas".into(), schemas);
-    writeln_out(&crate::php::json_encode_pretty(&Value::Object(manifest)));
+    writeln_out(&crate::output::encode_pretty(&Value::Object(manifest)));
     Ok(exit::SUCCESS)
 }
 
@@ -179,7 +178,7 @@ pub fn show(input: &Input) -> Result<i32, CliError> {
     };
     match schema {
         Ok(schema) => {
-            writeln_out(&crate::php::json_encode_pretty(&Value::Object(schema)));
+            writeln_out(&crate::output::encode_pretty(&Value::Object(schema)));
             Ok(exit::SUCCESS)
         }
         Err(message) => {
@@ -221,14 +220,5 @@ mod tests {
             "No JSON output schema is published for command [nope]."
         );
         assert!(safe_path("schemas/output/../config/x.json", "schemas/output/").is_err());
-    }
-
-    #[test]
-    fn pretty_json_matches_php() {
-        let value: Value = serde_json::from_str(r#"{"a":[1,{}],"b":{"c":"x/é"},"d":[]}"#).unwrap();
-        assert_eq!(
-            crate::php::json_encode_pretty(&value),
-            "{\n    \"a\": [\n        1,\n        []\n    ],\n    \"b\": {\n        \"c\": \"x/\\u00e9\"\n    },\n    \"d\": []\n}"
-        );
     }
 }

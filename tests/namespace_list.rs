@@ -356,28 +356,18 @@ fn namespace_http_errors_keep_diagnostics_without_a_resolved_namespace() {
 }
 
 #[test]
-fn non_array_or_invalid_namespace_success_bodies_keep_php_empty_array_decoding() {
+fn an_answer_that_is_not_a_json_object_is_an_error() {
     let scratch = Scratch::new();
     for value in ["null", "true", "42", "\"scalar\"", "not JSON"] {
         let server = Server::new(info(), 200, value);
-        assert_eq!(success(scratch.run(&server.url, &["--json"])), json!([]));
+        let output = scratch.run(&server.url, &["--json"]);
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            error["error"],
+            "Server error: the response isn't a JSON object."
+        );
         assert_eq!(server.namespace_requests().len(), 1);
-    }
-}
-
-#[test]
-fn malformed_namespace_list_is_preserved_in_json_and_refused_by_the_human_table() {
-    let scratch = Scratch::new();
-    for value in [json!(true), json!(7), json!("text")] {
-        let server = Server::new(info(), 200, &json!({"namespaces":value}).to_string());
-        let machine = success(scratch.run(&server.url, &["--json"]));
-        assert_eq!(machine["namespaces"], value);
-        let human = scratch.run(&server.url, &[]);
-        assert_eq!(human.status.code(), Some(1));
-        assert!(human.stdout.is_empty());
-        assert!(String::from_utf8(human.stderr)
-            .unwrap()
-            .contains("must be of type array"));
     }
 }
 
@@ -447,14 +437,6 @@ fn namespace_describe_encodes_the_name_and_preserves_the_resource() {
         .to_lowercase()
         .starts_with("get /prefix/api/namespaces/bill%20%2f%3f%23%c3%a9 http/1.1"));
     assert!(requests[0].contains("Bearer fixture-token"));
-}
-
-#[test]
-fn namespace_list_does_not_change_list_shaped_items_without_a_resource_name() {
-    let scratch = Scratch::new();
-    let payload = json!({"namespaces": [[], ["unnamed"], {"name": " "}]});
-    let server = Server::new(info(), 200, &payload.to_string());
-    assert_eq!(success(scratch.run(&server.url, &["--json"])), payload);
 }
 
 #[test]
@@ -536,7 +518,7 @@ fn request_body(request: &str) -> Value {
 }
 
 #[test]
-fn namespace_create_posts_the_exact_php_payload_once_with_sdk_auth() {
+fn namespace_create_posts_the_options_once() {
     let scratch = Scratch::new();
     for (args, expected) in [
         (
@@ -544,15 +526,11 @@ fn namespace_create_posts_the_exact_php_payload_once_with_sdk_auth() {
             json!({"name":"billing", "description":null, "retention_days":30}),
         ),
         (
-            vec!["--description=", "--retention=0"],
-            json!({"name":"billing", "description":"", "retention_days":0}),
+            vec!["--description=", "--retention=1"],
+            json!({"name":"billing", "description":"", "retention_days":1}),
         ),
         (
-            vec!["--description", "--retention"],
-            json!({"name":"billing", "description":null, "retention_days":0}),
-        ),
-        (
-            vec!["-d", "details", "-r", "7.9days"],
+            vec!["-d", "details", "-r", "7"],
             json!({"name":"billing", "description":"details", "retention_days":7}),
         ),
     ] {
@@ -571,19 +549,15 @@ fn namespace_create_posts_the_exact_php_payload_once_with_sdk_auth() {
 }
 
 #[test]
-fn namespace_update_sends_only_php_selected_fields_and_keeps_the_empty_array_body() {
+fn namespace_update_sends_only_the_given_fields() {
     let scratch = Scratch::new();
     for (flags, expected) in [
-        (vec![], json!([])),
-        (vec!["--description"], json!([])),
+        (vec![], json!({})),
+        (vec!["--description"], json!({})),
         (vec!["--description="], json!({"description":""})),
-        (vec!["--retention=0"], json!([])),
-        (vec!["--retention="], json!([])),
-        (vec!["--retention=0.0"], json!({"retention_days":0})),
-        (vec!["--retention=noise"], json!({"retention_days":0})),
         (
-            vec!["--retention=-4", "--description=changed"],
-            json!({"retention_days":-4,"description":"changed"}),
+            vec!["--retention=4", "--description=changed"],
+            json!({"retention_days":4,"description":"changed"}),
         ),
     ] {
         let server = Server::new(info(), 200, "{}");
@@ -742,4 +716,23 @@ fn namespace_reads_refuse_redirects_without_following_or_reporting_success() {
             assert!(!target[0].contains("unexpected-redirect"));
         }
     }
+}
+
+#[test]
+fn a_retention_that_is_not_a_number_of_days_is_refused() {
+    let scratch = Scratch::new();
+    let server = Server::new(info(), 200, "{}");
+    for verb in ["create", "update"] {
+        for value in ["0", "-4", "366", "7.9days", "noise"] {
+            let flag = format!("--retention={value}");
+            let output = scratch.mutation(&server.url, verb, "billing", &[&flag, "--json"]);
+            assert_eq!(output.status.code(), Some(2), "{verb} {flag}");
+            let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                error["error"],
+                "--retention must be a whole number from 1 to 365."
+            );
+        }
+    }
+    assert!(server.resource_requests().is_empty());
 }

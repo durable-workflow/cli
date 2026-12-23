@@ -8,10 +8,10 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::schedule::{nonempty_scalar, text, text_or};
+use crate::commands::shared::{shown, text, text_or};
 use crate::commands::task_queue::sample_label;
 use crate::error::CliError;
-use crate::{formatter, output, php};
+use crate::{fields, formatter, output};
 use durable_workflow::RawRequest;
 use serde_json::{json, Map, Value};
 
@@ -25,7 +25,7 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
     let name = input.arg("name").unwrap_or_default();
     let mut body = proposal(input)?;
     for option in ["scan-limit", "hold-scan-limit"] {
-        if let Some(limit) = positive_option(input, option)? {
+        if let Some(limit) = input.number(option, 1..=i64::MAX)? {
             body.insert(option.replace('-', "_"), json!(limit));
         }
     }
@@ -41,34 +41,29 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
     formatter::writeln_out(&format!(
         "<info>Retention plan for namespace {namespace}</info>"
     ));
-    let field = |key: &str| {
-        php::get(&result, key)
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
-            .unwrap_or_else(|| "-".into())
-    };
+    let field = |key: &str| shown(result.get(key)).unwrap_or_else(|| "-".into());
     formatter::writeln_out(&format!("  Evaluated at: {}", field("evaluated_at")));
     formatter::writeln_out(&format!(
         "  Current policy: {}",
-        policy_label(php::get(&result, "current_policy"))
+        policy_label(fields::get(&result, "current_policy"))
     ));
     formatter::writeln_out(&format!(
         "  Proposed policy: {}",
-        policy_label(php::get(&result, "proposed_policy"))
+        policy_label(fields::get(&result, "proposed_policy"))
     ));
     formatter::writeln_out(&format!(
         "  Retroactive: {}",
-        yes_no(php::get(&result, "retroactive"))
+        yes_no(fields::get(&result, "retroactive"))
     ));
     formatter::writeln_out(&format!(
         "  Complete: {}",
-        yes_no(php::get(&result, "complete"))
+        yes_no(fields::get(&result, "complete"))
     ));
     formatter::writeln_out(&format!("  Policy revision: {}", field("policy_revision")));
     formatter::writeln_out(&format!("  Plan revision: {}", field("plan_revision")));
 
-    let changes = php::get(&result, "changes");
-    let exclusions = php::get(&result, "exclusions");
+    let changes = fields::get(&result, "changes");
+    let exclusions = fields::get(&result, "exclusions");
     for (title, heading, section) in [
         ("Changes (closed, unarchived runs):", "Change", changes),
         (
@@ -88,46 +83,33 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
         }
     }
 
-    let incomplete = php::get(&result, "incomplete")
-        .filter(|value| value.is_array())
-        .map(php::values)
-        .unwrap_or_default();
+    let incomplete = fields::items(result.get("incomplete"));
     if !incomplete.is_empty() {
         formatter::writeln_out("");
         formatter::writeln_out(
             "<comment>Incomplete: these counts reached their scan limit and are minimums, not exact figures.</comment>",
         );
         for item in incomplete {
-            let field = text_or(php::get(item, "field"), "-");
-            match php::get(item, "reason").filter(|value| nonempty_scalar(Some(value))) {
-                Some(reason) => {
-                    formatter::writeln_out(&format!("  {field}: {}", text(Some(reason))))
-                }
+            let field = text_or(fields::get(item, "field"), "-");
+            match shown(item.get("reason")) {
+                Some(reason) => formatter::writeln_out(&format!("  {field}: {reason}")),
                 None => formatter::writeln_out(&format!("  {field}")),
             }
         }
     }
 
-    let holds = php::get(&result, "hold_inspection").filter(|value| value.is_object());
+    let holds = fields::get(&result, "hold_inspection").filter(|value| value.is_object());
     if let Some(holds) = holds {
         formatter::writeln_out("");
         formatter::writeln_out(&format!(
             "Hold inspection: {} eligible runs inspected, complete: {}, backup hold active: {}",
-            text_or(php::get(holds, "inspected"), "-"),
-            yes_no(php::get(holds, "complete")),
-            yes_no(php::get(holds, "backup_hold_active")),
+            text_or(fields::get(holds, "inspected"), "-"),
+            yes_no(fields::get(holds, "complete")),
+            yes_no(fields::get(holds, "backup_hold_active")),
         ));
-        let skipped = php::get(holds, "not_evaluated")
-            .filter(|value| value.is_array())
-            .map(|value| {
-                php::values(value)
-                    .into_iter()
-                    .map(|item| text(Some(item)))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let skipped = formatter::display_text(&fields::joined(holds.get("not_evaluated")));
         if !skipped.is_empty() {
-            formatter::writeln_out(&format!("  Not evaluated: {}", skipped.join(", ")));
+            formatter::writeln_out(&format!("  Not evaluated: {skipped}"));
         }
     }
 
@@ -135,10 +117,7 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
         .into_iter()
         .flat_map(entries)
         .filter_map(|(key, entry)| {
-            let runs = php::get(entry, "examples")
-                .filter(|value| value.is_array())
-                .map(php::values)
-                .unwrap_or_default();
+            let runs = fields::items(entry.get("examples"));
             (!runs.is_empty()).then_some((key, runs))
         })
         .collect::<Vec<_>>();
@@ -154,10 +133,10 @@ pub fn plan(context: &Context, input: &Input) -> Result<i32, CliError> {
     }
 
     let mut closing = Vec::new();
-    if let Some(scope) = php::get(&result, "scope").filter(|value| nonempty_scalar(Some(value))) {
-        closing.push(text(Some(scope)));
+    if let Some(scope) = shown(result.get("scope")) {
+        closing.push(scope);
     }
-    let retroactive = php::get(&result, "retroactive") == Some(&Value::Bool(true));
+    let retroactive = fields::get(&result, "retroactive") == Some(&Value::Bool(true));
     if retroactive {
         closing.push("<comment>This policy is retroactive: closed runs the current policy keeps become eligible for irreversible pruning at the next retention pass.</comment>".into());
     }
@@ -201,7 +180,7 @@ pub fn apply(context: &Context, input: &Input) -> Result<i32, CliError> {
             for option in ["policy-revision", "plan-revision"] {
                 let value = input
                     .opt_str(option)
-                    .map(php::trim)
+                    .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| {
                         CliError::Invalid(format!(
@@ -229,24 +208,19 @@ pub fn apply(context: &Context, input: &Input) -> Result<i32, CliError> {
     formatter::writeln_out(&format!(
         "<info>Retention policy applied to namespace {namespace}.</info>"
     ));
-    let field = |key: &str| {
-        php::get(&result, key)
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
-            .unwrap_or_else(|| "-".into())
-    };
+    let field = |key: &str| shown(result.get(key)).unwrap_or_else(|| "-".into());
     formatter::writeln_out(&format!("  Applied at: {}", field("applied_at")));
     formatter::writeln_out(&format!(
         "  Previous policy: {}",
-        policy_label(php::get(&result, "previous_policy"))
+        policy_label(fields::get(&result, "previous_policy"))
     ));
     formatter::writeln_out(&format!(
         "  Policy: {}",
-        policy_label(php::get(&result, "policy"))
+        policy_label(fields::get(&result, "policy"))
     ));
     let retroactive = match (
-        php::get(&result, "retroactive"),
-        php::get(&result, "confirmed_retroactive_pruning"),
+        fields::get(&result, "retroactive"),
+        fields::get(&result, "confirmed_retroactive_pruning"),
     ) {
         (Some(Value::Bool(true)), Some(Value::Bool(true))) => "yes, pruning confirmed",
         (Some(Value::Bool(true)), _) => "yes",
@@ -259,9 +233,9 @@ pub fn apply(context: &Context, input: &Input) -> Result<i32, CliError> {
         field("previous_policy_revision")
     ));
     formatter::writeln_out(&format!("  Policy revision: {}", field("policy_revision")));
-    if let Some(scope) = php::get(&result, "scope").filter(|value| nonempty_scalar(Some(value))) {
+    if let Some(scope) = shown(result.get("scope")) {
         formatter::writeln_out("");
-        formatter::writeln_out(&text(Some(scope)));
+        formatter::writeln_out(&scope);
     }
     Ok(0)
 }
@@ -292,7 +266,7 @@ pub fn replan_command(input: &Input) -> String {
 /// field left out keeps the namespace's current value on the Server.
 fn proposal(input: &Input) -> Result<Map<String, Value>, CliError> {
     let mut body = Map::new();
-    let mode = input.opt_str("retention-mode").map(php::trim);
+    let mode = input.opt_str("retention-mode").map(str::trim);
     if let Some(mode) = mode {
         if !MODES.contains(&mode) {
             return Err(CliError::Invalid(
@@ -301,7 +275,7 @@ fn proposal(input: &Input) -> Result<Map<String, Value>, CliError> {
         }
         body.insert("retention_mode".into(), json!(mode));
     }
-    if let Some(days) = positive_option(input, "retention")? {
+    if let Some(days) = input.number("retention", 1..=365)? {
         if mode == Some("forever") {
             return Err(CliError::Invalid(
                 "--retention cannot be combined with --retention-mode=forever; a forever policy has no days.".into(),
@@ -310,19 +284,6 @@ fn proposal(input: &Input) -> Result<Map<String, Value>, CliError> {
         body.insert("retention_days".into(), json!(days));
     }
     Ok(body)
-}
-
-/// A written option as a positive integer; the Server enforces its range.
-fn positive_option(input: &Input, option: &str) -> Result<Option<i64>, CliError> {
-    let Some(value) = input.opt(option).flatten().map(php::trim) else {
-        return Ok(None);
-    };
-    match value.parse::<i64>() {
-        Ok(number) if number > 0 && php::ctype_digit(value) => Ok(Some(number)),
-        _ => Err(CliError::Invalid(format!(
-            "--{option} must be a positive integer."
-        ))),
-    }
 }
 
 /// The apply body a saved plan (`namespace:retention-plan --json`) names:
@@ -345,7 +306,7 @@ fn plan_file_body(path: &str, name: &str) -> Result<Map<String, Value>, CliError
         .get("namespace")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !planned.eq_ignore_ascii_case(php::trim(name)) {
+    if !planned.eq_ignore_ascii_case(name.trim()) {
         return Err(CliError::Invalid(format!(
             "--plan-file {path} plans namespace {}, not {}.",
             formatter::display_text(planned),
@@ -381,15 +342,11 @@ fn plan_file_body(path: &str, name: &str) -> Result<Map<String, Value>, CliError
 /// The `dw namespace:retention-apply` command that applies this plan: the
 /// resolved proposal, so it matches the plan revision, and both revisions.
 fn apply_command(result: &Value, name: &str, retroactive: bool) -> Option<String> {
-    let revision = |key: &str| {
-        php::get(result, key)
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
-    };
+    let revision = |key: &str| shown(result.get(key));
     let (policy_revision, plan_revision) =
         (revision("policy_revision")?, revision("plan_revision")?);
-    let proposed = php::get(result, "proposed_policy")?;
-    let mode = php::get(proposed, "retention_mode")
+    let proposed = fields::get(result, "proposed_policy")?;
+    let mode = fields::get(proposed, "retention_mode")
         .and_then(Value::as_str)
         .filter(|mode| MODES.contains(mode))?;
     let mut command = format!(
@@ -397,7 +354,7 @@ fn apply_command(result: &Value, name: &str, retroactive: bool) -> Option<String
         formatter::display_text(name)
     );
     if mode == "bounded" {
-        let days = php::get(proposed, "retention_days").and_then(Value::as_i64)?;
+        let days = fields::get(proposed, "retention_days").and_then(Value::as_i64)?;
         command.push_str(&format!(" --retention={days}"));
     }
     command.push_str(&format!(
@@ -410,10 +367,7 @@ fn apply_command(result: &Value, name: &str, retroactive: bool) -> Option<String
 }
 
 fn shown_namespace(result: &Value, name: &str) -> String {
-    match php::get(result, "namespace").filter(|value| nonempty_scalar(Some(value))) {
-        Some(value) => text(Some(value)),
-        None => formatter::display_text(name),
-    }
+    shown(result.get("namespace")).unwrap_or_else(|| formatter::display_text(name))
 }
 
 /// `bounded, 7 days (cutoff ...)` or `forever (no cutoff)`.
@@ -421,18 +375,16 @@ fn policy_label(policy: Option<&Value>) -> String {
     let Some(policy) = policy.filter(|value| value.is_object()) else {
         return "-".into();
     };
-    let mode = text_or(php::get(policy, "retention_mode"), "-");
+    let mode = text_or(fields::get(policy, "retention_mode"), "-");
     if mode == "forever" {
         return "forever (no cutoff)".into();
     }
     let mut label = mode;
-    if let Some(days) =
-        php::get(policy, "retention_days").filter(|value| nonempty_scalar(Some(value)))
-    {
-        label.push_str(&format!(", {} days", text(Some(days))));
+    if let Some(days) = shown(policy.get("retention_days")) {
+        label.push_str(&format!(", {days} days"));
     }
-    if let Some(cutoff) = php::get(policy, "cutoff").filter(|value| nonempty_scalar(Some(value))) {
-        label.push_str(&format!(" (cutoff {})", text(Some(cutoff))));
+    if let Some(cutoff) = shown(policy.get("cutoff")) {
+        label.push_str(&format!(" (cutoff {cutoff})"));
     }
     label
 }
@@ -452,10 +404,10 @@ fn entries(section: Option<&Value>) -> Vec<(&String, &Value)> {
 
 /// An exact count, or `at least N` for a count that reached its bound.
 fn count_label(entry: &Value) -> String {
-    let complete = php::get(entry, "complete") == Some(&Value::Bool(true));
-    match php::get(entry, "count").filter(|value| value.is_number()) {
+    let complete = fields::get(entry, "complete") == Some(&Value::Bool(true));
+    match fields::get(entry, "count").filter(|value| value.is_number()) {
         Some(count) if complete => text(Some(count)),
-        _ => match php::get(entry, "lower_bound").filter(|value| value.is_number()) {
+        _ => match fields::get(entry, "lower_bound").filter(|value| value.is_number()) {
             Some(bound) => format!("at least {}", text(Some(bound))),
             None => "-".into(),
         },

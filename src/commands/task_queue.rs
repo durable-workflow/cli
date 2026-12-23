@@ -4,12 +4,11 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::schedule::{
-    nonempty_scalar, status_cell, text, text_or, truthy, value_name, with_namespace,
-    write_namespace_line,
+use crate::commands::shared::{
+    shown, status_cell, text, text_or, with_namespace, write_namespace_line, yes_no,
 };
 use crate::error::CliError;
-use crate::{formatter, output, php};
+use crate::{fields, formatter, output};
 use durable_workflow::RawRequest;
 use serde_json::{json, Value};
 
@@ -25,32 +24,29 @@ pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
         return Ok(0);
     }
     let namespace = text(result.get("namespace"));
-    let queues = php::get(&result, "task_queues");
-    if !truthy(queues) {
+    let queues = fields::items(result.get("task_queues"));
+    if queues.is_empty() {
         formatter::writeln_out(&format!(
             "<comment>No task queues found in namespace {namespace}.</comment>"
         ));
         return Ok(0);
     }
     formatter::writeln_out(&format!("Namespace: {namespace}"));
-    let queues = array_items(queues)?;
-    // Only a Server that reports activity_dispatch (native, Server #577)
-    // adds the column; 2.x output is unchanged.
     let dispatch_column = queues
         .iter()
         .any(|queue| reported_dispatch(queue).is_some());
     let rows = queues
-        .into_iter()
+        .iter()
         .map(|queue| {
             let mut row = vec![
-                text(php::get(queue, "name")),
-                status_cell(&json!(admission_status(queue, "workflow_tasks"))),
-                status_cell(&json!(admission_status(queue, "activity_tasks"))),
-                status_cell(&json!(admission_status(queue, "query_tasks"))),
+                text(fields::get(queue, "name")),
+                admission_cell(queue, "workflow_tasks"),
+                admission_cell(queue, "activity_tasks"),
+                admission_cell(queue, "query_tasks"),
             ];
             if dispatch_column {
                 row.push(match reported_dispatch(queue) {
-                    Some(dispatch) => status_cell(&json!(dispatch_state(Some(dispatch)))),
+                    Some(dispatch) => output::format_status(&dispatch_state(Some(dispatch))),
                     None => "-".into(),
                 });
             }
@@ -70,36 +66,22 @@ pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// The items of a non-empty list value; 2.x's `array_map()` refuses others.
-fn array_items(value: Option<&Value>) -> Result<Vec<&Value>, CliError> {
-    match value {
-        Some(value) if php::is_array(value) => Ok(php::values(value)),
-        Some(value) => Err(CliError::Failure(format!(
-            "array_map(): Argument #2 ($array) must be of type array, {} given",
-            value_name(value)
-        ))),
-        None => Ok(Vec::new()),
-    }
+/// The first of `keys` that is set.
+fn first<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().find_map(|key| fields::get(value, key))
 }
 
-/// The first of `keys` with a non-null value: `$a[k1] ?? $a[k2] ?? null`.
-fn first<'a>(value: Option<&'a Value>, keys: &[&str]) -> Option<&'a Value> {
-    keys.iter()
-        .find_map(|key| php::array_get(value, key).filter(|value| !value.is_null()))
+fn admission_cell(queue: &Value, kind: &str) -> String {
+    output::format_status(&formatter::display_text(&admission_status(queue, kind)))
 }
 
-/// 2.x `admissionStatus()`.
 fn admission_status(queue: &Value, kind: &str) -> String {
-    let admission = php::get(queue, "admission");
-    let Some(entry) = php::array_get(admission, kind).filter(|value| php::is_array(value)) else {
-        return "-".into();
-    };
-    let entry = Some(entry);
-    let status = php::or(php::array_get(entry, "status"), "-");
+    let entry = &queue["admission"][kind];
+    let status = fields::text_or(entry.get("status"), "-");
     if kind == "query_tasks" {
         return match first(entry, &["remaining_pending_capacity"]) {
             None => status,
-            Some(remaining) => format!("{status} ({} left)", php::to_string(Some(remaining))),
+            Some(remaining) => format!("{status} ({} left)", fields::text(Some(remaining))),
         };
     }
     let mut details = Vec::new();
@@ -112,7 +94,7 @@ fn admission_status(queue: &Value, kind: &str) -> String {
         ],
     );
     if let Some(remaining) = remaining {
-        details.push(format!("{} leases left", php::to_string(Some(remaining))));
+        details.push(format!("{} leases left", fields::text(Some(remaining))));
     }
     for (key, template) in [
         (
@@ -126,24 +108,19 @@ fn admission_status(queue: &Value, kind: &str) -> String {
         ),
     ] {
         if let Some(value) = first(entry, &[key]) {
-            details.push(format!("{}{template}", php::to_string(Some(value))));
+            details.push(format!("{}{template}", fields::text(Some(value))));
         }
     }
-    // `$group !== null && $group !== ''`: only an empty string is blank.
-    let group = first(entry, &["server_dispatch_budget_group"])
-        .filter(|group| !matches!(group, Value::String(text) if text.is_empty()));
+    let group = fields::scalar(entry.get("server_dispatch_budget_group"));
     let group_remaining = first(entry, &["server_remaining_budget_group_dispatch_capacity"]);
     if let Some(group) = group {
-        let mut detail = format!("group {}", php::to_string(Some(group)));
+        let mut detail = format!("group {group}");
         if let Some(remaining) = group_remaining {
-            detail.push_str(&format!(" {}/min left", php::to_string(Some(remaining))));
+            detail.push_str(&format!(" {}/min left", fields::text(Some(remaining))));
         }
         details.push(detail);
     } else if let Some(remaining) = group_remaining {
-        details.push(format!(
-            "{} group/min left",
-            php::to_string(Some(remaining))
-        ));
+        details.push(format!("{} group/min left", fields::text(Some(remaining))));
     }
     if details.is_empty() {
         status
@@ -167,67 +144,44 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
     let mut lines = vec![
         format!(
             "<info>Task Queue: {}</info>",
-            text(php::get(&result, "name"))
+            text(fields::get(&result, "name"))
         ),
         format!("Namespace: {}", text(result.get("namespace"))),
         String::new(),
         "Stats:".into(),
     ];
-    let stats = php::get(&result, "stats");
-    let stat = |path: &[&str], default: &str| {
-        let value = path
-            .iter()
-            .try_fold(stats, |value, key| Some(php::array_get(value, key)))
-            .flatten();
-        text_or(value, default)
-    };
+    let stats = &result["stats"];
+    let stat = |path: &str, default: &str| text_or(stats.pointer(path), default);
     for (label, path, default) in [
-        ("Backlog", &["approximate_backlog_count"][..], "0"),
-        ("Backlog Age", &["approximate_backlog_age"][..], "-"),
-        (
-            "Workflow Ready",
-            &["workflow_tasks", "ready_count"][..],
-            "0",
-        ),
-        (
-            "Workflow Leased",
-            &["workflow_tasks", "leased_count"][..],
-            "0",
-        ),
+        ("Backlog", "/approximate_backlog_count", "0"),
+        ("Backlog Age", "/approximate_backlog_age", "-"),
+        ("Workflow Ready", "/workflow_tasks/ready_count", "0"),
+        ("Workflow Leased", "/workflow_tasks/leased_count", "0"),
         (
             "Workflow Expired Leases",
-            &["workflow_tasks", "expired_lease_count"][..],
+            "/workflow_tasks/expired_lease_count",
             "0",
         ),
-        (
-            "Activity Ready",
-            &["activity_tasks", "ready_count"][..],
-            "0",
-        ),
-        (
-            "Activity Leased",
-            &["activity_tasks", "leased_count"][..],
-            "0",
-        ),
+        ("Activity Ready", "/activity_tasks/ready_count", "0"),
+        ("Activity Leased", "/activity_tasks/leased_count", "0"),
         (
             "Activity Expired Leases",
-            &["activity_tasks", "expired_lease_count"][..],
+            "/activity_tasks/expired_lease_count",
             "0",
         ),
     ] {
         lines.push(format!("  {label}: {}", stat(path, default)));
     }
-    let pollers = php::array_get(stats, "pollers");
     lines.push(format!(
         "  Pollers: active={} stale={}",
-        php::int_cast(php::array_get(pollers, "active_count")),
-        php::int_cast(php::array_get(pollers, "stale_count")),
+        stat("/pollers/active_count", "0"),
+        stat("/pollers/stale_count", "0"),
     ));
     lines.push(String::new());
     if let Some(dispatch) = reported_dispatch(&result) {
         lines.push(format!(
             "Activity Dispatch: {}",
-            status_cell(&json!(dispatch_state(Some(dispatch))))
+            output::format_status(&dispatch_state(Some(dispatch)))
         ));
         lines.extend(
             dispatch_detail_lines(Some(dispatch))
@@ -240,9 +194,7 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out(&line);
     }
 
-    if let Some(admission) =
-        php::get(&result, "admission").filter(|value| php::non_empty_array(value))
-    {
+    if let Some(admission) = fields::get(&result, "admission") {
         formatter::writeln_out("Admission:");
         let rows = [
             ("Workflow Tasks", "workflow_tasks", false),
@@ -250,7 +202,7 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
             ("Query Tasks", "query_tasks", true),
         ]
         .into_iter()
-        .map(|(label, kind, query)| admission_row(label, php::get(admission, kind), query))
+        .map(|(label, kind, query)| admission_row(label, &admission[kind], query))
         .collect::<Vec<_>>();
         formatter::writeln_out(&output::render_table(
             &["Kind", "Status", "Capacity", "Dispatch", "Source"],
@@ -259,24 +211,18 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out("");
     }
 
-    let leases = php::get(&result, "current_leases");
-    if truthy(leases) {
+    let leases = fields::items(result.get("current_leases"));
+    if !leases.is_empty() {
         let mut rows = Vec::new();
-        for lease in array_items(leases)? {
-            if !php::is_array(lease) {
-                return Err(CliError::Failure(format!(
-                    "DurableWorkflow\\Cli\\Commands\\TaskQueueCommand\\DescribeCommand::{{closure:DurableWorkflow\\Cli\\Commands\\TaskQueueCommand\\DescribeCommand::execute():74}}(): Argument #1 ($lease) must be of type array, {} given",
-                    value_name(lease)
-                )));
-            }
-            let expired = truthy(php::get(lease, "is_expired"));
+        for lease in leases {
+            let expired = fields::is_true(lease.get("is_expired"));
             rows.push(vec![
-                text_or(php::get(lease, "task_id"), "-"),
-                text_or(php::get(lease, "task_type"), "-"),
-                text_or(php::get(lease, "workflow_id"), "-"),
-                text_or(php::get(lease, "lease_owner"), "-"),
-                text_or(php::get(lease, "lease_expires_at"), "-"),
-                output::format_status(Some(&json!(if expired { "EXPIRED" } else { "active" }))),
+                text_or(fields::get(lease, "task_id"), "-"),
+                text_or(fields::get(lease, "task_type"), "-"),
+                text_or(fields::get(lease, "workflow_id"), "-"),
+                text_or(fields::get(lease, "lease_owner"), "-"),
+                text_or(fields::get(lease, "lease_expires_at"), "-"),
+                output::format_status(if expired { "EXPIRED" } else { "active" }),
             ]);
         }
         formatter::writeln_out("Current Leases:");
@@ -294,20 +240,20 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out("");
     }
 
-    let pollers = php::get(&result, "pollers");
-    if !truthy(pollers) {
+    let pollers = fields::items(result.get("pollers"));
+    if pollers.is_empty() {
         formatter::writeln_out("<comment>No active pollers.</comment>");
         return Ok(0);
     }
-    let rows = array_items(pollers)?
-        .into_iter()
+    let rows = pollers
+        .iter()
         .map(|poller| {
             vec![
-                text_or(php::get(poller, "worker_id"), "-"),
-                text_or(php::get(poller, "runtime"), "-"),
-                text_or(php::get(poller, "build_id"), "-"),
-                text_or(php::get(poller, "last_heartbeat_at"), "-"),
-                status_cell(php::get(poller, "status").unwrap_or(&Value::Null)),
+                text_or(fields::get(poller, "worker_id"), "-"),
+                text_or(fields::get(poller, "runtime"), "-"),
+                text_or(fields::get(poller, "build_id"), "-"),
+                text_or(fields::get(poller, "last_heartbeat_at"), "-"),
+                status_cell(fields::get(poller, "status")),
             ]
         })
         .collect::<Vec<_>>();
@@ -325,18 +271,12 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// `$value ?? '-'` for a sprintf `%s` part.
 fn dash(value: Option<&Value>) -> String {
-    php::or(value, "-")
+    fields::text_or(value, "-")
 }
 
-/// 2.x `admissionRow()`.
-fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> Vec<String> {
-    let Some(fields) = admission.filter(|value| php::is_array(value)) else {
-        return vec![label.into(), "-".into(), "-".into(), "-".into(), "-".into()];
-    };
-    let entry = Some(fields);
-    let get = |key: &str| first(entry, &[key]);
+fn admission_row(label: &str, entry: &Value, query_tasks: bool) -> Vec<String> {
+    let get = |key: &str| fields::get(entry, key);
     let mut capacity = Vec::new();
     let mut dispatch = Vec::new();
     let mut source = get("budget_source");
@@ -348,15 +288,11 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
         if pending.is_some() || limit.is_some() {
             capacity.push(format!("pending {}/{}", dash(pending), dash(limit)));
         }
-        if php::has_key(fields, "remaining_pending_capacity") {
-            capacity.push(format!(
-                "remaining {}",
-                php::to_string(php::get(fields, "remaining_pending_capacity"))
-            ));
+        if let Some(remaining) = get("remaining_pending_capacity") {
+            capacity.push(format!("remaining {}", fields::text(Some(remaining))));
         }
-        if php::has_key(fields, "lock_supported") {
-            let supported = truthy(php::get(fields, "lock_supported"));
-            capacity.push(format!("lock {}", if supported { "yes" } else { "no" }));
+        if let Some(supported) = get("lock_supported") {
+            capacity.push(format!("lock {}", yes_no(Some(supported))));
         }
     } else {
         let active = first(
@@ -382,7 +318,7 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
             .or_else(|| get("remaining_server_capacity"))
             .or_else(|| get("available_slot_count"))
         {
-            capacity.push(format!("remaining {}", php::to_string(Some(remaining))));
+            capacity.push(format!("remaining {}", fields::text(Some(remaining))));
         }
         let (namespace_active, namespace_limit) = (
             get("server_namespace_active_lease_count"),
@@ -398,7 +334,7 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
         if let Some(remaining) = get("server_remaining_namespace_active_lease_capacity") {
             capacity.push(format!(
                 "namespace remaining {}",
-                php::to_string(Some(remaining))
+                fields::text(Some(remaining))
             ));
         }
         let (count, limit) = (
@@ -411,7 +347,7 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
         if let Some(remaining) = get("server_remaining_dispatch_capacity") {
             dispatch.push(format!(
                 "dispatch remaining {}",
-                php::to_string(Some(remaining))
+                fields::text(Some(remaining))
             ));
         }
         let (count, limit) = (
@@ -428,33 +364,24 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
         if let Some(remaining) = get("server_remaining_namespace_dispatch_capacity") {
             dispatch.push(format!(
                 "namespace dispatch remaining {}",
-                php::to_string(Some(remaining))
+                fields::text(Some(remaining))
             ));
         }
-        let group = get("server_dispatch_budget_group")
-            .filter(|group| !matches!(group, Value::String(text) if text.is_empty()));
+        let group = fields::scalar(get("server_dispatch_budget_group"));
         let (count, limit) = (
             get("server_budget_group_dispatch_count_this_minute"),
             get("server_max_dispatches_per_minute_per_budget_group"),
         );
         if count.is_some() || limit.is_some() {
             dispatch.push(match group {
-                Some(group) => format!(
-                    "group {} {}/{}/min",
-                    php::to_string(Some(group)),
-                    dash(count),
-                    dash(limit)
-                ),
+                Some(group) => format!("group {group} {}/{}/min", dash(count), dash(limit)),
                 None => format!("group {}/{}/min", dash(count), dash(limit)),
             });
         } else if let Some(group) = group {
-            dispatch.push(format!("group {}", php::to_string(Some(group))));
+            dispatch.push(format!("group {group}"));
         }
         if let Some(remaining) = get("server_remaining_budget_group_dispatch_capacity") {
-            dispatch.push(format!(
-                "group remaining {}",
-                php::to_string(Some(remaining))
-            ));
+            dispatch.push(format!("group remaining {}", fields::text(Some(remaining))));
         }
         if first(
             entry,
@@ -476,16 +403,12 @@ fn admission_row(label: &str, admission: Option<&Value>, query_tasks: bool) -> V
             formatter::display_text(&parts.join("; "))
         }
     };
-    let source = source
-        .filter(|value| php::is_scalar(Some(value)) && !php::to_string(Some(value)).is_empty())
-        .map(|value| text(Some(value)))
-        .unwrap_or_else(|| "-".into());
     vec![
         label.into(),
-        status_cell(php::array_get(entry, "status").unwrap_or(&Value::Null)),
+        status_cell(entry.get("status")),
         joined(capacity),
         joined(dispatch),
-        source,
+        text_or(source, "-"),
     ]
 }
 
@@ -501,49 +424,37 @@ pub fn build_ids(context: &Context, input: &Input) -> Result<i32, CliError> {
         output::print_json(&result);
         return Ok(0);
     }
-    let shown_queue = match php::get(&result, "task_queue").filter(|value| !value.is_null()) {
-        Some(value) => text(Some(value)),
-        None => formatter::display_text(task_queue),
-    };
+    let shown_queue = text_or(result.get("task_queue"), task_queue);
     formatter::writeln_out(&format!("<info>Task Queue: {shown_queue}</info>"));
     formatter::writeln_out(&format!("Namespace: {}", text(result.get("namespace"))));
-    if let Some(stale) = php::get(&result, "stale_after_seconds").filter(|value| !value.is_null()) {
+    if let Some(stale) = fields::get(&result, "stale_after_seconds") {
         formatter::writeln_out(&format!("Stale threshold: {}s", text(Some(stale))));
     }
     formatter::writeln_out("");
-    let build_ids = php::get(&result, "build_ids");
-    if !truthy(build_ids) {
+    let build_ids = fields::items(result.get("build_ids"));
+    if build_ids.is_empty() {
         formatter::writeln_out("<comment>No workers have registered on this task queue.</comment>");
         return Ok(0);
     }
     let mut rows = Vec::new();
-    for entry in array_items(build_ids)? {
-        if !php::is_array(entry) {
-            return Err(CliError::Failure(format!(
-                "DurableWorkflow\\Cli\\Commands\\TaskQueueCommand\\BuildIdsCommand::{{closure:DurableWorkflow\\Cli\\Commands\\TaskQueueCommand\\BuildIdsCommand::execute():70}}(): Argument #1 ($entry) must be of type array, {} given",
-                value_name(entry)
-            )));
-        }
-        let field = |name: &str, default: &str| text_or(php::get(entry, name), default);
+    for entry in build_ids {
+        let field = |name: &str, default: &str| text_or(fields::get(entry, name), default);
         rows.push(vec![
-            formatter::display_text(&build_id_label(php::get(entry, "build_id"))),
-            status_cell(php::get(entry, "rollout_status").unwrap_or(&Value::Null)),
+            build_id_label(entry.get("build_id")),
+            status_cell(fields::get(entry, "rollout_status")),
             field("active_worker_count", "0"),
             field("draining_worker_count", "0"),
             field("stale_worker_count", "0"),
             field("total_worker_count", "0"),
-            if php::get(entry, "new_start_selected") == Some(&Value::Bool(true)) {
+            if fields::get(entry, "new_start_selected") == Some(&Value::Bool(true)) {
                 "yes".into()
             } else {
                 "-".into()
             },
             field("promoted_at", "-"),
-            formatter::display_text(&fingerprint_conflicts(php::get(
-                entry,
-                "workflow_definition_fingerprint_conflicts",
-            ))),
-            formatter::display_text(&join_list(php::get(entry, "runtimes"))),
-            formatter::display_text(&join_list(php::get(entry, "sdk_versions"))),
+            fingerprint_conflicts(&entry["workflow_definition_fingerprint_conflicts"]),
+            join_list(entry.get("runtimes")),
+            join_list(entry.get("sdk_versions")),
             field("last_heartbeat_at", "-"),
             field("first_seen_at", "-"),
         ]);
@@ -569,55 +480,37 @@ pub fn build_ids(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// 2.x `formatBuildId()`.
 fn build_id_label(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(text)) if !text.is_empty() => text.clone(),
-        _ => "(unversioned)".into(),
+    match fields::scalar(value) {
+        Some(id) => formatter::display_text(&id),
+        None => "(unversioned)".into(),
     }
 }
 
-/// 2.x `formatFingerprintConflicts()`.
-fn fingerprint_conflicts(value: Option<&Value>) -> String {
-    let Some(conflicts) = value.filter(|value| php::non_empty_array(value)) else {
-        return "-".into();
-    };
-    let rendered = php::values(conflicts)
-        .into_iter()
-        .filter(|conflict| php::is_array(conflict))
-        .filter_map(|conflict| {
-            let workflow_type = php::get(conflict, "workflow_type")?.as_str()?;
-            let count = php::get(conflict, "fingerprint_count")?;
-            let numeric = match count {
-                Value::Number(_) => true,
-                Value::String(text) => crate::commands::schedule::numeric(text).is_some(),
-                _ => false,
-            };
-            numeric.then(|| format!("{workflow_type}:{}", php::int_cast(Some(count))))
+/// `type:count` for each workflow type with several definitions.
+fn fingerprint_conflicts(conflicts: &Value) -> String {
+    let shown: Vec<String> = fields::items(Some(conflicts))
+        .iter()
+        .map(|conflict| {
+            format!(
+                "{}:{}",
+                text_or(conflict.get("workflow_type"), "-"),
+                fields::int(conflict.get("fingerprint_count"))
+            )
         })
-        .collect::<Vec<_>>();
-    if rendered.is_empty() {
-        "-".into()
-    } else {
-        rendered.join(", ")
-    }
+        .collect();
+    or_dash(shown.join(", "))
 }
 
-/// 2.x `joinList()`: the string entries, comma separated.
 fn join_list(value: Option<&Value>) -> String {
-    let strings = value
-        .filter(|value| php::is_array(value))
-        .map(|values| {
-            php::values(values)
-                .into_iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if strings.is_empty() {
+    or_dash(formatter::display_text(&fields::joined(value)))
+}
+
+fn or_dash(text: String) -> String {
+    if text.is_empty() {
         "-".into()
     } else {
-        strings.join(", ")
+        text
     }
 }
 
@@ -681,24 +574,17 @@ fn build_id_change(
         output::print_json(&result);
         return Ok(0);
     }
-    let rendered = match php::get(&result, "build_id").filter(|value| !value.is_null()) {
-        Some(value) => build_id_label(Some(value)),
-        None => build_id_label(build_id.map(|id| json!(id)).as_ref()),
-    };
-    let shown_queue = match php::get(&result, "task_queue").filter(|value| !value.is_null()) {
-        Some(value) => text(Some(value)),
-        None => formatter::display_text(task_queue),
-    };
+    let sent = build_id.map(|id| json!(id));
+    let shown_build = build_id_label(fields::get(&result, "build_id").or(sent.as_ref()));
+    let shown_queue = text_or(result.get("task_queue"), task_queue);
     formatter::writeln_out(&format!(
         "<info>{done} build_id {} on task queue {shown_queue}.</info>",
-        formatter::display_text(&rendered)
+        shown_build
     ));
     write_namespace_line(&result);
     if let Some((key, label)) = timestamp {
-        if let Some(Value::String(at)) = php::get(&result, key)
-            .filter(|value| matches!(value, Value::String(text) if !text.is_empty()))
-        {
-            formatter::writeln_out(&format!("{label}: {}", formatter::display_text(at)));
+        if let Some(at) = fields::get(&result, key) {
+            formatter::writeln_out(&format!("{label}: {}", text(Some(at))));
         }
     }
     formatter::writeln_out("");
@@ -706,9 +592,7 @@ fn build_id_change(
     Ok(0)
 }
 
-/// 2.x `resolveTargetBuildId()`: a build_id, or `None` for the unversioned
-/// cohort. 2.x throws Symfony's console option exception for a missing or
-/// conflicting target, so the refusal is a usage error.
+/// A build_id, or `None` for the unversioned cohort.
 fn target_build_id(input: &Input) -> Result<Option<&str>, &'static str> {
     let unversioned = input.flag("unversioned");
     let build_id = input.opt("build-id").flatten().filter(|id| !id.is_empty());
@@ -767,12 +651,9 @@ fn activity_dispatch_request(
         output::print_json(&result);
         return Ok(0);
     }
-    let shown_queue = match php::get(&result, "task_queue").filter(|value| !value.is_null()) {
-        Some(value) => text(Some(value)),
-        None => formatter::display_text(task_queue),
-    };
-    let dispatch = php::get(&result, "activity_dispatch");
-    let outcome = php::get(&result, "outcome").and_then(Value::as_str);
+    let shown_queue = text_or(result.get("task_queue"), task_queue);
+    let dispatch = fields::get(&result, "activity_dispatch");
+    let outcome = fields::get(&result, "outcome").and_then(Value::as_str);
     let state = dispatch_state(dispatch);
     let headline = match (action, outcome) {
         (None, _) => format!("<info>Task Queue: {shown_queue}</info>"),
@@ -794,7 +675,7 @@ fn activity_dispatch_request(
     write_namespace_line(&result);
     formatter::writeln_out(&format!(
         "  Activity Dispatch: {}",
-        status_cell(&json!(state))
+        output::format_status(&state)
     ));
     for line in dispatch_detail_lines(dispatch) {
         formatter::writeln_out(&format!("  {line}"));
@@ -822,9 +703,9 @@ fn activity_dispatch_request(
 
 /// `paused` or `active`: the Server's `state`, else its `paused` flag.
 fn dispatch_state(dispatch: Option<&Value>) -> String {
-    match php::array_get(dispatch, "state") {
+    match dispatch.and_then(|value| fields::get(value, "state")) {
         Some(Value::String(state)) if !state.is_empty() => formatter::display_text(state),
-        _ => match php::array_get(dispatch, "paused") {
+        _ => match dispatch.and_then(|value| fields::get(value, "paused")) {
             Some(Value::Bool(true)) => "paused".into(),
             Some(Value::Bool(false)) => "active".into(),
             _ => "-".into(),
@@ -836,12 +717,12 @@ fn dispatch_state(dispatch: Option<&Value>) -> String {
 /// each. A queue that was never paused has none.
 fn dispatch_detail_lines(dispatch: Option<&Value>) -> Vec<String> {
     let paused = dispatch_state(dispatch) == "paused";
-    let field = |key: &str| {
-        php::array_get(dispatch, key)
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
+    let field = |key: &str| shown(dispatch?.get(key));
+    let principal = |key: &str| {
+        dispatch
+            .and_then(|value| fields::get(value, key))
+            .and_then(principal_label)
     };
-    let principal = |key: &str| php::array_get(dispatch, key).and_then(principal_label);
     // A new pause replaces the last cycle, so a paused queue has no resume.
     let labels = if paused {
         vec![
@@ -868,14 +749,7 @@ fn dispatch_detail_lines(dispatch: Option<&Value>) -> Vec<String> {
 /// `Operator (auth:token role:operator)`, or `auth:token role:operator`
 /// without a label.
 fn principal_label(principal: &Value) -> Option<String> {
-    if !php::is_array(principal) {
-        return nonempty_scalar(Some(principal)).then(|| text(Some(principal)));
-    }
-    let part = |key: &str| {
-        php::get(principal, key)
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
-    };
+    let part = |key: &str| shown(principal.get(key));
     let identity = [part("type"), part("id")]
         .into_iter()
         .flatten()
@@ -891,7 +765,7 @@ fn principal_label(principal: &Value) -> Option<String> {
 
 /// The queue's `activity_dispatch` object when the Server reports one.
 fn reported_dispatch(queue: &Value) -> Option<&Value> {
-    php::get(queue, "activity_dispatch").filter(|value| value.is_object())
+    fields::get(queue, "activity_dispatch").filter(|value| value.is_object())
 }
 
 /// `task-queue:retirement`: one read of the live dependencies that block
@@ -971,14 +845,11 @@ fn retirement_request(context: &Context, input: &Input, retire: bool) -> Result<
         output::print_json(&result);
         return Ok(0);
     }
-    let shown_queue = match php::get(&result, "task_queue").filter(|value| !value.is_null()) {
-        Some(value) => text(Some(value)),
-        None => formatter::display_text(task_queue),
-    };
+    let shown_queue = text_or(result.get("task_queue"), task_queue);
     let subject = match target {
         Some(build) => format!(
             "build_id {} on task queue {shown_queue}",
-            formatter::display_text(&build_id_label(build.map(|id| json!(id)).as_ref()))
+            build_id_label(build.map(|id| json!(id)).as_ref())
         ),
         None => format!("task queue {shown_queue}"),
     };
@@ -991,25 +862,18 @@ fn retirement_request(context: &Context, input: &Input, retire: bool) -> Result<
     for line in retirement_lines(&result, !retire) {
         formatter::writeln_out(&line);
     }
-    let message = php::get(&result, "message").filter(|value| nonempty_scalar(Some(value)));
-    let mut closing = Vec::new();
-    if let Some(message) = message {
-        closing.push(text(Some(message)));
-    }
+    let mut closing: Vec<String> = shown(result.get("message")).into_iter().collect();
     if !retire {
-        if let Some(resolution) =
-            php::get(&result, "expected_resolution").filter(|value| nonempty_scalar(Some(value)))
-        {
-            closing.push(format!("Next: {}", text(Some(resolution))));
-        } else if php::get(&result, "retirable") == Some(&Value::Bool(true)) {
+        if let Some(resolution) = shown(result.get("expected_resolution")) {
+            closing.push(format!("Next: {resolution}"));
+        } else if fields::get(&result, "retirable") == Some(&Value::Bool(true)) {
             let target_flag = match target {
                 Some(Some(id)) => format!(" --build-id={}", formatter::display_text(id)),
                 Some(None) => " --unversioned".into(),
                 None => String::new(),
             };
-            let revision = php::array_get(php::get(&result, "observation"), "inventory_revision")
-                .filter(|value| nonempty_scalar(Some(value)))
-                .map(|value| format!(" --expected-revision={}", text(Some(value))))
+            let revision = shown(result["observation"].get("inventory_revision"))
+                .map(|revision| format!(" --expected-revision={revision}"))
                 .unwrap_or_default();
             closing.push(format!(
                 "Retire it with <info>dw task-queue:retire {}{target_flag}{revision}</info>; the Server repeats this check atomically and refuses if anything changed.",
@@ -1031,56 +895,42 @@ fn retirement_request(context: &Context, input: &Input, retire: bool) -> Result<
 /// count, details, recovery and sample. `verdict` adds whether it is
 /// retirable and why not, which a receipt and a refusal already state.
 pub(crate) fn retirement_lines(result: &Value, verdict: bool) -> Vec<String> {
-    let field = |value: Option<&Value>| {
-        value
-            .filter(|value| nonempty_scalar(Some(value)))
-            .map(|value| text(Some(value)))
-    };
     let mut lines = Vec::new();
     if verdict {
-        let retirable = match php::get(result, "retirable") {
+        let retirable = match fields::get(result, "retirable") {
             Some(Value::Bool(true)) => "yes",
             Some(Value::Bool(false)) => "no",
             _ => "-",
         };
         lines.push(format!("  Retirable: {retirable}"));
-        if let Some(reason) = field(php::get(result, "reason")) {
+        if let Some(reason) = shown(result.get("reason")) {
             lines.push(format!("  Reason: {reason}"));
         }
     }
-    if let Some(at) = field(php::get(result, "retired_at")) {
+    if let Some(at) = shown(result.get("retired_at")) {
         lines.push(format!("  Retired at: {at}"));
     }
-    if let Some(by) = php::get(result, "retired_by").and_then(principal_label) {
+    if let Some(by) = fields::get(result, "retired_by").and_then(principal_label) {
         lines.push(format!("  Retired by: {by}"));
     }
-    let observation = php::get(result, "observation");
     for (label, key) in [
         ("Inventory", "status"),
         ("Inventory revision", "inventory_revision"),
         ("Observed at", "observed_at"),
     ] {
-        if let Some(value) = field(php::array_get(observation, key)) {
+        if let Some(value) = shown(result["observation"].get(key)) {
             lines.push(format!("  {label}: {value}"));
         }
     }
-    let build_ids = php::get(result, "build_ids")
-        .filter(|value| value.is_array())
-        .map(|ids| {
-            php::values(ids)
-                .into_iter()
-                .map(|id| formatter::display_text(&build_id_label(Some(id))))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let build_ids: Vec<String> = fields::items(result.get("build_ids"))
+        .iter()
+        .map(|id| build_id_label(Some(id)))
+        .collect();
     if !build_ids.is_empty() {
         lines.push(format!("  Build IDs: {}", build_ids.join(", ")));
     }
-    let blockers = php::get(result, "blockers")
-        .filter(|value| value.is_array())
-        .map(php::values)
-        .unwrap_or_default();
-    if let Some(counts) = php::get(result, "counts").filter(|value| value.is_object()) {
+    let blockers = fields::items(result.get("blockers"));
+    if let Some(counts) = fields::get(result, "counts").filter(|value| value.is_object()) {
         let rows = counts
             .as_object()
             .into_iter()
@@ -1097,8 +947,8 @@ pub(crate) fn retirement_lines(result: &Value, verdict: bool) -> Vec<String> {
         lines.push("Blockers:".into());
     }
     for blocker in blockers {
-        let kind = text_or(php::get(blocker, "kind"), "-");
-        let count = text_or(php::get(blocker, "count"), "-");
+        let kind = text_or(fields::get(blocker, "kind"), "-");
+        let count = text_or(fields::get(blocker, "count"), "-");
         let details = blocker
             .as_object()
             .into_iter()
@@ -1107,7 +957,7 @@ pub(crate) fn retirement_lines(result: &Value, verdict: bool) -> Vec<String> {
                 !matches!(
                     key.as_str(),
                     "kind" | "count" | "sample" | "sample_truncated" | "recovery"
-                ) && php::is_scalar(Some(*value))
+                ) && fields::scalar(Some(value)).is_some()
             })
             .map(|(key, value)| format!("{} {}", formatter::display_text(key), text(Some(value))))
             .collect::<Vec<_>>();
@@ -1116,17 +966,14 @@ pub(crate) fn retirement_lines(result: &Value, verdict: bool) -> Vec<String> {
         } else {
             lines.push(format!("  {kind}: {count} ({})", details.join(", ")));
         }
-        if let Some(recovery) = field(php::get(blocker, "recovery")) {
+        if let Some(recovery) = shown(blocker.get("recovery")) {
             lines.push(format!("    Recovery: {recovery}"));
         }
-        let samples = php::get(blocker, "sample")
-            .filter(|value| value.is_array())
-            .map(php::values)
-            .unwrap_or_default();
-        for sample in &samples {
+        let samples = fields::items(blocker.get("sample"));
+        for sample in samples {
             lines.push(format!("    - {}", sample_label(sample)));
         }
-        if truthy(php::get(blocker, "sample_truncated")) {
+        if fields::is_true(blocker.get("sample_truncated")) {
             lines.push(format!("    (showing {} of {count})", samples.len()));
         }
     }
@@ -1138,7 +985,7 @@ pub(crate) fn sample_label(sample: &Value) -> String {
     match sample.as_object() {
         Some(fields) => fields
             .iter()
-            .filter(|(_, value)| nonempty_scalar(Some(*value)))
+            .filter(|(_, value)| fields::scalar(Some(value)).is_some())
             .map(|(key, value)| format!("{}={}", formatter::display_text(key), text(Some(value))))
             .collect::<Vec<_>>()
             .join(", "),

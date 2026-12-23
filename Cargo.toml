@@ -30,14 +30,16 @@ axum = { version = "=0.8.9", default-features = false, features = ["http1", "tok
 # SDK worker against the embedded Server, which from Native 3.50.0 needs a
 # worker that sends its registration token (SDK 5.11.0 and later).
 durable-workflow = { version = "=5.12.1", default-features = false }
+base64 = "0.22"
+semver = "1"
 serde = "1"
 sha2 = "0.10"
-# Random generated request IDs, as 2.x random_bytes(); already in the release
+# Random generated request IDs; already in the release
 # graph through ring.
 getrandom = "0.2"
-# preserve_order keeps Server response keys in their original order, matching
-# the PHP CLI's pass-through JSON. float_roundtrip parses every float to the
-# exact value PHP decodes, so re-encoded output and checksums match 2.x.
+# preserve_order keeps the fields of the Server's answers in their order.
+# float_roundtrip keeps every number exact, so the checksums of saved
+# histories still match.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "signal", "fs", "io-util"] }
 # Release downloads for `dw upgrade`; the same version and TLS stack the SDK uses.
@@ -53,7 +55,7 @@ rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
-# access(2), for PHP's is_writable/is_executable checks in `dw upgrade`.
+# access(2), for the permission checks in `dw upgrade`.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

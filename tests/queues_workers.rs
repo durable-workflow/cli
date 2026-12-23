@@ -318,7 +318,7 @@ fn invalid_options_are_refused_before_any_request() {
             ],
             1,
         ),
-        (vec!["storage:test", "--small-bytes=0"], 1),
+        (vec!["storage:test", "--small-bytes=0"], 2),
         (vec!["storage:test", "--driver=ftp"], 1),
         (vec!["namespace:set-storage-driver", "billing", "ftp"], 1),
         (
@@ -328,7 +328,7 @@ fn invalid_options_are_refused_before_any_request() {
                 "local",
                 "--threshold-bytes=1.5",
             ],
-            1,
+            2,
         ),
         // Native stores external payloads only with the local driver
         // (cli#218); these fail like the 2.x driver check: exit 1.

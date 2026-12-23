@@ -10,10 +10,9 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::workflow::with_namespace;
-use crate::compat::RequestContract;
+use crate::commands::shared::{text, text_or, with_namespace, write_namespace_line};
 use crate::error::CliError;
-use crate::{formatter, output, php, php_json};
+use crate::{compat, fields, formatter, output};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -21,7 +20,7 @@ use std::io::{BufRead, Write};
 /// Most workflows one visibility page may return to a batch selection.
 const BATCH_PAGE_SIZE: i64 = 200;
 
-/// The exit code 2.x records for a target it could not address.
+/// The exit code recorded for a target it could not address.
 const COMPATIBILITY_EXIT: i64 = 8;
 
 pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
@@ -93,7 +92,7 @@ pub fn repair(context: &Context, input: &Input) -> Result<i32, CliError> {
     let result = post(
         context,
         &["workflows", workflow_id, "repair"],
-        empty_body(),
+        json!({}),
         &format!("/workflows/{workflow_id}/repair"),
     )?;
     command_result(context, "Repair requested", &result)
@@ -105,7 +104,7 @@ pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {
     let run_id = input.arg("run-id").unwrap_or_default();
     let body = match input.opt("request-id").flatten() {
         Some(request_id) if !request_id.is_empty() => json!({"request_id": request_id}),
-        _ => empty_body(),
+        _ => json!({}),
     };
     let result = post(
         context,
@@ -117,7 +116,7 @@ pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {
         output::print_json(&result);
         return Ok(0);
     }
-    let or = |key: &str, default: &str| formatter::display_text(&php::or(result.get(key), default));
+    let or = |key: &str, default: &str| text_or(result.get(key), default);
     formatter::writeln_out("<info>Redrive requested</info>");
     formatter::writeln_out(&format!(
         "  Workflow ID: {}",
@@ -140,14 +139,14 @@ pub fn migrate_v1(context: &Context, input: &Input) -> Result<i32, CliError> {
     let source_id = input
         .opt("source-id")
         .flatten()
-        .map(php::trim)
+        .map(str::trim)
         .filter(|source| !source.is_empty())
         .ok_or_else(|| CliError::Invalid("--source-id is required.".into()))?;
     let projection = read_projection(input.arg("projection").unwrap_or_default())?;
     context.preflight()?;
     let body = json!({
         "source_id": source_id,
-        "workflow": php_json::php_array_shape(projection),
+        "workflow": projection,
         "dry_run": input.flag("dry-run"),
     });
     let result = post(
@@ -160,55 +159,49 @@ pub fn migrate_v1(context: &Context, input: &Input) -> Result<i32, CliError> {
         output::print_json(&result);
         return Ok(0);
     }
-    let array = |value: Option<&Value>| value.filter(|value| php::is_array(value)).cloned();
-    let identity = array(result.get("identity")).unwrap_or(Value::Null);
-    let waterline = array(php::get(&identity, "waterline")).unwrap_or(Value::Null);
-    let standalone = array(php::get(&identity, "standalone")).unwrap_or(Value::Null);
-    let text =
-        |value: Option<&Value>, default: &str| formatter::display_text(&php::or(value, default));
-    let namespace = match php::get(&standalone, "namespace") {
-        Some(value) if !value.is_null() => text(Some(value), "-"),
-        _ => text(result.get("namespace"), "-"),
-    };
+    let waterline = &result["identity"]["waterline"];
+    let standalone = &result["identity"]["standalone"];
+    let namespace = fields::get(standalone, "namespace").or(result.get("namespace"));
     for line in [
         "<info>Waterline v1 projection</info>".to_string(),
-        format!("  Status: {}", text(result.get("status"), "-")),
-        format!("  Source: {}", text(php::get(&waterline, "source_id"), "-")),
+        format!("  Status: {}", text_or(result.get("status"), "-")),
+        format!(
+            "  Source: {}",
+            text_or(fields::get(waterline, "source_id"), "-")
+        ),
         format!(
             "  Waterline ID: {}",
-            text(php::get(&waterline, "qualified_workflow_id"), "-")
+            text_or(fields::get(waterline, "qualified_workflow_id"), "-")
         ),
         format!(
             "  Workflow ID: {}",
-            text(php::get(&standalone, "workflow_id"), "-")
+            text_or(fields::get(standalone, "workflow_id"), "-")
         ),
-        format!("  Run ID: {}", text(php::get(&standalone, "run_id"), "-")),
-        format!("  Namespace: {namespace}"),
+        format!(
+            "  Run ID: {}",
+            text_or(fields::get(standalone, "run_id"), "-")
+        ),
+        format!("  Namespace: {}", text_or(namespace, "-")),
         "  Read Only: yes".to_string(),
     ] {
         formatter::writeln_out(&line);
     }
-    if let Some(unsupported) = result
-        .get("unsupported_fields")
-        .filter(|value| php::non_empty_array(value))
-    {
+    let unsupported = fields::items(result.get("unsupported_fields"));
+    if !unsupported.is_empty() {
         formatter::writeln_out("  Unsupported Fields:");
-        for field in php::values(unsupported) {
-            if !php::is_array(field) {
-                continue;
-            }
+        for field in unsupported {
             formatter::writeln_out(&format!(
                 "    - {}: {} ({})",
-                text(php::get(field, "field"), "-"),
-                text(php::get(field, "reason"), "-"),
-                text(php::get(field, "remediation"), "-"),
+                text_or(fields::get(field, "field"), "-"),
+                text_or(fields::get(field, "reason"), "-"),
+                text_or(fields::get(field, "remediation"), "-"),
             ));
         }
     }
     Ok(0)
 }
 
-/// 2.x `readProjection()`: a Waterline v1 detail object, from a file or
+/// A Waterline v1 detail object, from a file or
 /// stdin, unwrapping a `data` envelope.
 fn read_projection(path: &str) -> Result<Value, CliError> {
     use std::io::Read;
@@ -217,9 +210,6 @@ fn read_projection(path: &str) -> Result<Value, CliError> {
         std::io::stdin()
             .read_to_end(&mut contents)
             .map(|_| contents)
-    } else if std::path::Path::new(path).is_dir() {
-        // PHP reads a directory as empty text.
-        Ok(Vec::new())
     } else {
         std::fs::read(path)
     }
@@ -228,20 +218,16 @@ fn read_projection(path: &str) -> Result<Value, CliError> {
             "Unable to read Waterline projection from [{path}]."
         ))
     })?;
-    let decoded = php_json::decode(&contents).map_err(|error| {
-        CliError::Invalid(format!(
-            "Waterline projection must be valid JSON: {}",
-            error.message()
-        ))
+    let value: Value = serde_json::from_slice(&contents).map_err(|error| {
+        CliError::Invalid(format!("Waterline projection must be valid JSON: {error}"))
     })?;
-    let value = decoded.value;
-    if !php::is_array(&value) || php::is_list(&value) {
+    if !value.is_object() {
         return Err(CliError::Invalid(
             "Waterline projection must be a JSON object.".into(),
         ));
     }
     match value.get("data") {
-        Some(data) if php::is_array(data) && !php::is_list(data) => Ok(data.clone()),
+        Some(data) if data.is_object() => Ok(data.clone()),
         _ => Ok(value),
     }
 }
@@ -254,16 +240,10 @@ fn post(context: &Context, segments: &[&str], body: Value, path: &str) -> Result
     ))
 }
 
-/// PHP's empty request array, sent as `[]`.
-fn empty_body() -> Value {
-    Value::Array(Vec::new())
-}
-
-/// `array_filter(['reason' => --reason], fn ($v) => $v !== null)`.
 fn reason_body(input: &Input) -> Value {
     match input.opt("reason").flatten() {
         Some(reason) => json!({"reason": reason}),
-        None => empty_body(),
+        None => json!({}),
     }
 }
 
@@ -273,7 +253,7 @@ fn command_result(context: &Context, title: &str, result: &Value) -> Result<i32,
         output::print_json(result);
         return Ok(0);
     }
-    let field = |key: &str| formatter::display_text(&php::to_string(result.get(key)));
+    let field = |key: &str| text(result.get(key));
     formatter::writeln_out(&format!("<info>{title}</info>"));
     formatter::writeln_out(&format!("  Workflow ID: {}", field("workflow_id")));
     write_namespace_line(result);
@@ -287,23 +267,6 @@ fn command_result(context: &Context, title: &str, result: &Value) -> Result<i32,
         }
     }
     Ok(0)
-}
-
-/// 2.x `writeNamespaceLine()`.
-fn write_namespace_line(result: &Value) {
-    formatter::writeln_out(&format!("  Namespace: {}", namespace_text(result)));
-}
-
-fn namespace_text(result: &Value) -> String {
-    match result.get("namespace") {
-        Some(value)
-            if php::is_scalar(Some(value))
-                && !php::trim(&php::to_string(Some(value))).is_empty() =>
-        {
-            formatter::display_text(&php::to_string(Some(value)))
-        }
-        _ => "-".into(),
-    }
 }
 
 /// One workflow the batch selected, pinned to the run the list reported.
@@ -326,21 +289,15 @@ pub(crate) fn filters<'a>(input: &'a Input, info: &Value) -> Result<Filters<'a>,
         .flatten()
         .filter(|value| !value.is_empty());
     if let Some(status) = status {
-        RequestContract::from_cluster_info(info)
-            .map_err(CliError::Failure)?
-            .assert_canonical_value("list", "status", Some(status), Some("--status"))
-            .map_err(CliError::Invalid)?;
+        compat::check_value(info, "list", "status", "--status", status)?;
     }
     let workflow_type = input
         .opt("type")
         .flatten()
         .filter(|value| !value.is_empty());
     let limit = input
-        .opt("limit")
-        .flatten()
-        .filter(|value| php::ctype_digit(value) && php::string_to_int(value) >= 1)
-        .map(php::string_to_int)
-        .ok_or_else(|| CliError::Invalid("--limit must be a positive integer.".into()))?;
+        .number("limit", 1..=i64::MAX)?
+        .ok_or_else(|| CliError::Invalid("--limit needs a number.".into()))?;
     Ok(Filters {
         workflow_type,
         status,
@@ -349,7 +306,7 @@ pub(crate) fn filters<'a>(input: &'a Input, info: &Value) -> Result<Filters<'a>,
 }
 
 fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, CliError> {
-    let query = php::trim(query);
+    let query = query.trim();
     if query.is_empty() {
         return Err(CliError::Invalid(
             "--all-matching must be a non-empty visibility query.".into(),
@@ -472,7 +429,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         );
         match outcome {
             Ok(result) => results.push(with_namespace(result, &namespace, None)),
-            // A malformed success response stops the batch, as in 2.x.
+            // A malformed success response stops the batch.
             Err(error @ CliError::Failure(_)) => return Err(error),
             Err(error) => {
                 let reason = match &error {
@@ -507,7 +464,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
     ));
     formatter::writeln_out(&format!(
         "  Namespace: {}",
-        if php::trim(&namespace).is_empty() {
+        if namespace.trim().is_empty() {
             "-".to_string()
         } else {
             formatter::display_text(&namespace)
@@ -523,7 +480,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         ));
     }
     for failure in &failures {
-        let text = |key: &str| formatter::display_text(&php::to_string(failure.get(key)));
+        let text = |key: &str| formatter::display_text(&fields::text(failure.get(key)));
         let run_id = failure
             .get("run_id")
             .and_then(Value::as_str)
@@ -543,13 +500,13 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
     Ok(exit)
 }
 
-/// The batch summary as 2.x prints it: pretty JSON through the console
+/// The batch summary: pretty JSON through the console
 /// writer, so it is silenced by `-q` like other output.
 fn print_batch_json(summary: &Value) {
-    formatter::writeln_out(&formatter::escape(&php::json_encode_pretty(summary)));
+    formatter::writeln_out(&formatter::escape(&output::encode_pretty(summary)));
 }
 
-/// 2.x `matchingWorkflows()`: at most `limit` workflows, each pinned to the
+/// At most `limit` workflows, each pinned to the
 /// run its first listing reported. Visibility pages are not a snapshot, so a
 /// workflow seen again keeps its first run. A page that adds nothing new, or
 /// a repeated page token, stops selection before anything is cancelled.
@@ -582,26 +539,24 @@ pub(crate) fn select(
             parameters.push(("next_page_token".into(), token.clone()));
         }
         let page = context.workflow_get(&["workflows"], &parameters, "/workflows")?;
-        if let Some(workflows) = page.get("workflows").filter(|value| php::is_array(value)) {
-            for workflow in php::values(workflows) {
-                let Some(workflow_id) = php::get(workflow, "workflow_id").and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                if !seen_workflows.insert(workflow_id.to_string()) {
-                    continue;
-                }
-                let run_id = php::get(workflow, "run_id")
-                    .and_then(Value::as_str)
-                    .filter(|run_id| !run_id.is_empty())
-                    .map(str::to_owned);
-                targets.push(Target {
-                    workflow_id: workflow_id.to_string(),
-                    run_id,
-                });
-                if targets.len() >= limit {
-                    break;
-                }
+        for workflow in fields::items(page.get("workflows")) {
+            let Some(workflow_id) = fields::get(workflow, "workflow_id").and_then(Value::as_str)
+            else {
+                continue;
+            };
+            if !seen_workflows.insert(workflow_id.to_string()) {
+                continue;
+            }
+            let run_id = fields::get(workflow, "run_id")
+                .and_then(Value::as_str)
+                .filter(|run_id| !run_id.is_empty())
+                .map(str::to_owned);
+            targets.push(Target {
+                workflow_id: workflow_id.to_string(),
+                run_id,
+            });
+            if targets.len() >= limit {
+                break;
             }
         }
         next_page_token = page
@@ -627,7 +582,7 @@ pub(crate) fn select(
     Ok(targets)
 }
 
-/// 2.x's confirmation: the question on stderr and one answer line from
+/// A confirmation: the question on stderr and one answer line from
 /// stdin, also when stdin is a pipe. `-n`, `-q` or end of input mean no.
 fn cancel_question(count: usize, query: &str) -> String {
     format!(
@@ -637,7 +592,7 @@ fn cancel_question(count: usize, query: &str) -> String {
     )
 }
 
-/// Ask `question` (console markup, already escaped) as 2.x asks for batch
+/// Ask `question` (console markup, already escaped) as asked for batch
 /// confirmation: on stderr, with one answer line read from stdin.
 pub(crate) fn confirm(input: &Input, question: &str) -> bool {
     if input.flag("no-interaction") || formatter::verbosity() != formatter::Verbosity::Normal {

@@ -321,11 +321,11 @@ fn list_refuses_invalid_options_before_any_schedule_request() {
     for (args, message) in [
         (
             &["--limit=0"][..],
-            "--limit must be an integer between 1 and 200.",
+            "--limit must be a whole number from 1 to 200.",
         ),
         (
             &["--limit=abc"],
-            "--limit must be an integer between 1 and 200.",
+            "--limit must be a whole number from 1 to 200.",
         ),
         (&["--status= "], "--status must not be blank."),
         (
@@ -472,11 +472,11 @@ fn history_first_page_reports_the_cursor_to_continue() {
     for (option, message) in [
         (
             "--limit=501",
-            "--limit must be an integer between 1 and 500.",
+            "--limit must be a whole number from 1 to 500.",
         ),
         (
             "--after-sequence=-1",
-            "--after-sequence must be a non-negative integer.",
+            "--after-sequence must be a whole number, 0 or more.",
         ),
     ] {
         let output = scratch.run(&server.url, &["schedule:history", "daily", option]);
@@ -487,7 +487,7 @@ fn history_first_page_reports_the_cursor_to_continue() {
 }
 
 #[test]
-fn create_sends_the_2x_body_once() {
+fn create_sends_the_schedule_once() {
     let scratch = Scratch::new();
     let server = Server::json(info(), json!({"schedule_id": "daily"}));
     let output = scratch.run(
@@ -498,7 +498,7 @@ fn create_sends_the_2x_body_once() {
             "--workflow-type=reports.Daily",
             "--cron=0 6 * * *",
             "--task-queue=reports",
-            "--execution-timeout=60x",
+            "--execution-timeout=60",
             "--jitter=5",
             "--paused",
             "--note=hello",
@@ -576,7 +576,7 @@ fn create_refuses_input_errors_before_mutation() {
         (&["--json"][..], "Either --cron or --interval is required."),
         (
             &["--cron=x", "--input={bad"],
-            "--input must be valid JSON: Syntax error",
+            "--input must be valid JSON: key must be a string at line 1 column 2",
         ),
         (
             &["--cron=x", "--input=1", "--input-file=x"],
@@ -588,7 +588,7 @@ fn create_refuses_input_errors_before_mutation() {
         ),
         (
             &["--cron=x", "--input=Y", "--input-encoding=base64"],
-            "--input must be valid base64 when --input-encoding=base64.",
+            "--input must be valid base64: Invalid input length: 1",
         ),
         (
             &["--cron=x", "--input-file=/nonexistent/input.json"],
@@ -603,24 +603,6 @@ fn create_refuses_input_errors_before_mutation() {
         assert_eq!(error["error"], message);
     }
     assert!(server.schedule_requests().is_empty());
-}
-
-#[test]
-fn create_reports_unencodable_input_after_the_preflight_without_sending() {
-    let scratch = Scratch::new();
-    let server = Server::json(info(), json!({}));
-    let output = scratch.run(
-        &server.url,
-        &["schedule:create", "--cron=x", "--input=[1e400]", "--json"],
-    );
-    assert_eq!(output.status.code(), Some(3));
-    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        error["error"],
-        "Server unreachable: Invalid value for \"json\" option: Inf and NaN cannot be JSON encoded"
-    );
-    assert!(server.schedule_requests().is_empty());
-    assert!(!server.requests.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -698,7 +680,7 @@ fn delete_pause_resume_and_backfill_make_one_request_each() {
         (
             &["schedule:resume", "daily"],
             "POST /prefix/api/schedules/daily/resume HTTP/1.1",
-            Some(json!([])),
+            Some(json!({})),
             "Schedule resumed: daily",
         ),
         (

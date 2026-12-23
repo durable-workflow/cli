@@ -13,10 +13,9 @@ use crate::cli::Input;
 use crate::client::Context;
 use crate::commands::workflow_control::{confirm, filters, select, Filters};
 use crate::commands::workflow_message::message_path;
-use crate::compat::RequestContract;
 use crate::error::CliError;
 use crate::output::{self, Mode};
-use crate::{build_info, formatter, payload, php};
+use crate::{build_info, compat, formatter, payload};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -64,7 +63,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     let wait_for = input
         .opt("wait")
         .flatten()
-        .map(php::trim)
+        .map(str::trim)
         .filter(|wait| !wait.is_empty())
         .unwrap_or("accepted")
         .to_owned();
@@ -72,10 +71,7 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
     // Checked against the Server's request contract before anything is
     // selected, as workflow:update does.
     start(context, input, "update", parameters, &|info| {
-        RequestContract::from_cluster_info(info)
-            .map_err(CliError::Invalid)?
-            .assert_canonical_value("update", "wait_for", Some(&wait_for), Some("--wait"))
-            .map_err(CliError::Invalid)
+        compat::check_value(info, "update", "wait_for", "--wait", &wait_for)
     })
 }
 
@@ -83,22 +79,19 @@ pub fn update(context: &Context, input: &Input) -> Result<i32, CliError> {
 /// input is decoded once, checked as the request will carry it, and kept in
 /// the manifest so resume sends exactly the same intent.
 fn message_parameters(input: &Input, kind: &str) -> Result<Map<String, Value>, CliError> {
-    let name = php::trim(input.arg(&format!("{kind}-name")).unwrap_or_default());
+    let name = input
+        .arg(&format!("{kind}-name"))
+        .unwrap_or_default()
+        .trim();
     if name.is_empty() {
         return Err(CliError::Invalid(format!(
             "The {kind} name must not be empty."
         )));
     }
-    let arguments = payload::parse_arguments(input)?;
-    let mut probe = Map::new();
-    if let Some(arguments) = &arguments {
-        probe.insert("input".into(), arguments.value.clone());
-    }
-    payload::request_body(Value::Object(probe), &[arguments.as_ref()])?;
     let mut parameters = Map::new();
     parameters.insert(format!("{kind}_name"), json!(name));
-    if let Some(arguments) = arguments {
-        parameters.insert("input".into(), arguments.value);
+    if let Some(arguments) = payload::parse_arguments(input)? {
+        parameters.insert("input".into(), arguments);
     }
     Ok(parameters)
 }
@@ -179,7 +172,7 @@ fn start(
     parameters: Map<String, Value>,
     check: &dyn Fn(&Value) -> Result<(), CliError>,
 ) -> Result<i32, CliError> {
-    let query = php::trim(input.opt("query").flatten().unwrap_or_default());
+    let query = input.opt("query").flatten().unwrap_or_default().trim();
     if query.is_empty() {
         return Err(CliError::Invalid(
             "--query must be a non-empty visibility query.".into(),
@@ -239,7 +232,7 @@ fn start(
             input,
             &format!(
                 "{} {} workflow{} matching [{}]? Progress is recorded in {}. [y/N] ",
-                php::ucfirst(operation),
+                capitalized(operation),
                 selected.len(),
                 if selected.len() == 1 { "" } else { "s" },
                 formatter::escape(query),
@@ -566,7 +559,7 @@ fn update_refused(body: &Value) -> bool {
     let text = |key: &str| {
         body.get(key)
             .and_then(Value::as_str)
-            .map(|value| php::trim(value).to_ascii_lowercase())
+            .map(|value| value.trim().to_ascii_lowercase())
             .unwrap_or_default()
     };
     let (status, outcome, update) = (
@@ -633,7 +626,7 @@ fn report(
         text(manifest.header_str("namespace"))
     ));
     for (state, count) in manifest.counts() {
-        formatter::writeln_out(&format!("  {}: {count}", php::ucfirst(&state)));
+        formatter::writeln_out(&format!("  {}: {count}", capitalized(&state)));
     }
     if let Some(stop) = stopped {
         formatter::writeln_out(&format!(
@@ -682,18 +675,16 @@ fn manifest_path(value: Option<&str>) -> Result<std::path::PathBuf, CliError> {
 }
 
 fn rate(input: &Input) -> Result<u32, CliError> {
-    input
-        .opt("rate")
-        .flatten()
-        .filter(|value| php::ctype_digit(value))
-        .map(php::string_to_int)
-        .filter(|rate| (1..=MAX_RATE).contains(rate))
-        .and_then(|rate| u32::try_from(rate).ok())
-        .ok_or_else(|| {
-            CliError::Invalid(format!(
-                "--rate must be a whole number of requests per second from 1 to {MAX_RATE}."
-            ))
-        })
+    let rate = input.number("rate", 1..=MAX_RATE)?;
+    rate.and_then(|rate| u32::try_from(rate).ok())
+        .ok_or_else(|| CliError::Invalid("--rate needs a number.".into()))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
 }
 
 /// `--deadline`: whole seconds, or a duration such as `90s`, `5m`, `1h30m`.
@@ -707,9 +698,9 @@ fn deadline(input: &Input) -> Result<Option<Duration>, CliError> {
             MAX_DEADLINE.as_secs() / 86_400
         ))
     };
-    let value = php::trim(value);
-    let seconds = if php::ctype_digit(value) {
-        value.parse::<u64>().map_err(|_| invalid())?
+    let value = value.trim();
+    let seconds = if let Ok(seconds) = value.parse::<u64>() {
+        seconds
     } else {
         let mut total = 0u64;
         let mut digits = String::new();

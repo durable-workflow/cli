@@ -676,15 +676,15 @@ fn invalid_options_and_plan_files_are_refused_before_any_request() {
         ),
         (
             vec!["namespace:retention-plan", "billing", "--retention=seven"],
-            "--retention must be a positive integer.",
+            "--retention must be a whole number from 1 to 365.",
         ),
         (
             vec!["namespace:retention-plan", "billing", "--retention=0"],
-            "--retention must be a positive integer.",
+            "--retention must be a whole number from 1 to 365.",
         ),
         (
             vec!["namespace:retention-plan", "billing", "--scan-limit=-1"],
-            "--scan-limit must be a positive integer.",
+            "--scan-limit must be a whole number, 1 or more.",
         ),
         (
             vec![

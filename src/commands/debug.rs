@@ -3,25 +3,15 @@
 
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::schedule::{status_cell, truthy};
+use crate::commands::shared::{status_cell, text_or as or};
 use crate::commands::workflow_run::is_terminal;
 use crate::error::{exit, CliError};
-use crate::{formatter, output, php};
+use crate::{fields, formatter, output};
 use serde_json::{json, Value};
 use std::time::Duration;
 
 fn out(line: &str) {
     formatter::writeln_out(line);
-}
-
-/// `$value ?? $default` as display text.
-fn or(value: Option<&Value>, default: &str) -> String {
-    formatter::display_text(&php::or(value, default))
-}
-
-/// `is_array($value) ? $value : []`.
-fn object<'a>(value: Option<&'a Value>, empty: &'a Value) -> &'a Value {
-    value.filter(|value| php::is_array(value)).unwrap_or(empty)
 }
 
 pub fn debug(context: &Context, input: &Input) -> Result<i32, CliError> {
@@ -37,16 +27,12 @@ pub fn debug(context: &Context, input: &Input) -> Result<i32, CliError> {
         Some(run_id) => context.workflow_get(
             &["workflows", workflow_id, "runs", run_id, "debug"],
             &[],
-            &format!(
-                "/workflows/{}/runs/{}/debug",
-                rawurlencode(workflow_id),
-                rawurlencode(run_id)
-            ),
+            &format!("/workflows/{workflow_id}/runs/{run_id}/debug"),
         )?,
         None => context.workflow_get(
             &["workflows", workflow_id, "debug"],
             &[],
-            &format!("/workflows/{}/debug", rawurlencode(workflow_id)),
+            &format!("/workflows/{workflow_id}/debug"),
         )?,
     };
     if context.mode.machine_readable() {
@@ -57,24 +43,9 @@ pub fn debug(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// PHP `rawurlencode()`, for the request path named in errors.
-fn rawurlencode(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
 fn render_debug(context: &Context, result: &Value) {
-    let empty = json!([]);
-    let execution = object(result.get("execution"), &empty);
-    let task_queue = object(result.get("task_queue"), &empty);
-    let stats = object(php::get(task_queue, "stats"), &empty);
+    let execution = &result["execution"];
+    let stats = &result["task_queue"]["stats"];
     out("<info>Workflow Debug</info>");
     out(&format!(
         "  Connection: {} namespace={} workflow={} run={}",
@@ -85,53 +56,50 @@ fn render_debug(context: &Context, result: &Value) {
     ));
     out(&format!(
         "  Status: {} ({})",
-        status(php::get(execution, "status")),
-        status(result.get("diagnostic_status")),
+        status_cell(fields::get(execution, "status")),
+        status_cell(result.get("diagnostic_status")),
     ));
     out(&format!(
         "  Type: {}",
-        or(php::get(execution, "workflow_type"), "-")
+        or(fields::get(execution, "workflow_type"), "-")
     ));
     out(&format!(
         "  Task Queue: {}",
-        or(php::get(execution, "task_queue"), "-")
+        or(fields::get(execution, "task_queue"), "-")
     ));
     out(&format!(
         "  Last Event: {}",
-        event_label(php::get(execution, "last_event"))
+        event_label(fields::get(execution, "last_event"))
     ));
     out(&format!(
         "  Next Scheduled: {}",
-        scheduled_label(php::get(execution, "next_scheduled_event"))
+        scheduled_label(fields::get(execution, "next_scheduled_event"))
     ));
     out("");
-    let findings = object(result.get("findings"), &empty);
-    if php::non_empty_array(findings) {
+    let findings = fields::items(result.get("findings"));
+    if !findings.is_empty() {
         out("Findings:");
-        for finding in php::values(findings) {
-            if !php::is_array(finding) {
-                continue;
-            }
+        for finding in findings {
             out(&format!(
                 "  [{}] {}: {}",
                 formatter::display_text(
-                    &php::or(php::get(finding, "severity"), "info").to_ascii_uppercase()
+                    &fields::text_or(fields::get(finding, "severity"), "info").to_ascii_uppercase()
                 ),
-                or(php::get(finding, "code"), "-"),
-                or(php::get(finding, "message"), "-"),
+                or(fields::get(finding, "code"), "-"),
+                or(fields::get(finding, "message"), "-"),
             ));
         }
         out("");
     }
-    let failure = object(result.get("latest_workflow_task_failure"), &empty);
-    if php::non_empty_array(failure) && php::get(execution, "is_terminal") != Some(&json!(true)) {
+    let failure = &result["latest_workflow_task_failure"];
+    if failure.is_object() && !fields::is_true(execution.get("is_terminal")) {
         out("Last Failed Workflow Task:");
         out(&format!(
             "  {}: {}",
-            or(php::get(failure, "recorded_at"), "-"),
-            or(php::get(failure, "message"), "-"),
+            or(fields::get(failure, "recorded_at"), "-"),
+            or(fields::get(failure, "message"), "-"),
         ));
-        if php::get(failure, "replay_blocked") == Some(&json!(true)) {
+        if fields::is_true(failure.get("replay_blocked")) {
             out(&format!(
                 "  Next step: run a worker whose code fits this history, then dw workflow:repair {}",
                 or(result.get("workflow_id"), "-"),
@@ -142,119 +110,89 @@ fn render_debug(context: &Context, result: &Value) {
     out("Task Queue:");
     out(&format!(
         "  Backlog: {}",
-        or(php::get(stats, "approximate_backlog_count"), "0")
+        or(fields::get(stats, "approximate_backlog_count"), "0")
     ));
     out(&format!(
         "  Backlog Age: {}",
-        or(php::get(stats, "approximate_backlog_age"), "-")
+        or(fields::get(stats, "approximate_backlog_age"), "-")
     ));
-    let count = |path: &str| php::int_cast(nested(stats, path));
+    let count = |path: &str| fields::int(stats.pointer(path));
     out(&format!(
         "  Workflow Tasks: ready={} leased={} expired={}",
-        count("workflow_tasks.ready_count"),
-        count("workflow_tasks.leased_count"),
-        count("workflow_tasks.expired_lease_count"),
+        count("/workflow_tasks/ready_count"),
+        count("/workflow_tasks/leased_count"),
+        count("/workflow_tasks/expired_lease_count"),
     ));
     out(&format!(
         "  Activity Tasks: ready={} leased={} expired={}",
-        count("activity_tasks.ready_count"),
-        count("activity_tasks.leased_count"),
-        count("activity_tasks.expired_lease_count"),
+        count("/activity_tasks/ready_count"),
+        count("/activity_tasks/leased_count"),
+        count("/activity_tasks/expired_lease_count"),
     ));
     out(&format!(
         "  Pollers: active={} stale={}",
-        count("pollers.active_count"),
-        count("pollers.stale_count"),
+        count("/pollers/active_count"),
+        count("/pollers/stale_count"),
     ));
     out("");
     cancellation_cascade(result);
     pending_workflow_tasks(result.get("pending_workflow_tasks"));
     pending_activities(
         result.get("pending_activities"),
-        php::get(execution, "next_scheduled_event"),
+        fields::get(execution, "next_scheduled_event"),
     );
     recent_failures(result.get("recent_failures"));
 }
 
-/// `formatStatus()` of a remote value.
-fn status(value: Option<&Value>) -> String {
-    value
-        .filter(|value| !value.is_null())
-        .map(status_cell)
-        .unwrap_or_else(|| "-".into())
-}
-
-/// 2.x `nested()`: a dotted path through arrays, `0`-like default when absent.
-fn nested<'a>(data: &'a Value, path: &str) -> Option<&'a Value> {
-    let mut value = data;
-    for segment in path.split('.') {
-        if !php::is_array(value) || !php::has_key(value, segment) {
-            return None;
-        }
-        value = php::raw_get(value, segment)?;
-    }
-    Some(value)
-}
-
 fn event_label(event: Option<&Value>) -> String {
-    let Some(event) = event.filter(|value| php::is_array(value)) else {
+    let Some(event) = event.filter(|value| value.is_object()) else {
         return "-".into();
     };
     format!(
         "#{} {} at {}",
-        or(php::get(event, "sequence"), "-"),
-        or(php::get(event, "event_type"), "-"),
-        or(php::get(event, "timestamp"), "-"),
+        or(fields::get(event, "sequence"), "-"),
+        or(fields::get(event, "event_type"), "-"),
+        or(fields::get(event, "timestamp"), "-"),
     )
 }
 
 fn scheduled_label(event: Option<&Value>) -> String {
-    let Some(event) = event.filter(|value| php::is_array(value)) else {
+    let Some(event) = event.filter(|value| value.is_object()) else {
         return "-".into();
     };
     let at = ["available_at", "lease_expires_at", "wait_deadline_at"]
         .into_iter()
-        .find_map(|key| php::get(event, key).filter(|value| !value.is_null()));
+        .find_map(|key| fields::get(event, key));
     format!(
         "{} {} at {}",
-        or(php::get(event, "task_type"), "task"),
-        or(php::get(event, "task_status"), "-"),
+        or(fields::get(event, "task_type"), "task"),
+        or(fields::get(event, "task_status"), "-"),
         or(at, "-"),
-    )
-}
-
-/// The array members of a non-empty list, or `None` for the "none" line.
-fn rows_of(value: Option<&Value>) -> Option<Vec<&Value>> {
-    let value = value.filter(|value| php::non_empty_array(value))?;
-    Some(
-        php::values(value)
-            .into_iter()
-            .filter(|item| php::is_array(item))
-            .collect(),
     )
 }
 
 fn cells(item: &Value, keys: &[&str]) -> Vec<String> {
     keys.iter()
-        .map(|key| or(php::get(item, key), "-"))
+        .map(|key| or(fields::get(item, key), "-"))
         .collect()
 }
 
 fn pending_workflow_tasks(tasks: Option<&Value>) {
-    let Some(tasks) = rows_of(tasks) else {
+    let tasks = fields::items(tasks);
+    if tasks.is_empty() {
         out("Pending Workflow Tasks: none");
         out("");
         return;
-    };
+    }
     let rows = tasks
-        .into_iter()
+        .iter()
         .map(|task| {
             let mut row = cells(
                 task,
                 &["task_id", "status", "lease_owner", "lease_expires_at"],
             );
             row.push(
-                if truthy(php::get(task, "lease_expired")) {
+                if fields::is_true(task.get("lease_expired")) {
                     "expired"
                 } else {
                     "-"
@@ -273,20 +211,20 @@ fn pending_workflow_tasks(tasks: Option<&Value>) {
 }
 
 fn pending_activities(activities: Option<&Value>, next: Option<&Value>) {
-    let Some(activities) = rows_of(activities) else {
+    let activities = fields::items(activities);
+    if activities.is_empty() {
         out("Pending Activities: none");
         out("");
         return;
-    };
-    let empty = json!([]);
+    }
     let retries = activities
         .iter()
         .filter_map(|activity| retry_line(activity, next))
         .collect::<Vec<_>>();
     let rows = activities
-        .into_iter()
+        .iter()
         .map(|activity| {
-            let attempt = object(php::get(activity, "current_attempt"), &empty);
+            let attempt = &activity["current_attempt"];
             let mut row = cells(
                 activity,
                 &["activity_execution_id", "activity_type", "status"],
@@ -316,34 +254,35 @@ fn pending_activities(activities: Option<&Value>, next: Option<&Value>) {
 /// failed and when the Server offers the next one.
 fn retry_line(activity: &Value, next: Option<&Value>) -> Option<String> {
     if let Some(failure) = super::workflow_run::last_failure(activity) {
-        let kind = or(php::get(activity, "activity_type"), "-");
+        let kind = or(fields::get(activity, "activity_type"), "-");
         return Some(format!("  {kind}: {failure}."));
     }
-    let attempt = php::get(activity, "current_attempt")?;
-    if php::get(activity, "status") != Some(&json!("pending"))
-        || php::get(attempt, "status") != Some(&json!("failed"))
+    let attempt = fields::get(activity, "current_attempt")?;
+    if fields::get(activity, "status") != Some(&json!("pending"))
+        || fields::get(attempt, "status") != Some(&json!("failed"))
     {
         return None;
     }
     let due = next
-        .filter(|next| php::get(next, "task_type") == Some(&json!("activity")))
-        .and_then(|next| php::get(next, "available_at"))
+        .filter(|next| fields::get(next, "task_type") == Some(&json!("activity")))
+        .and_then(|next| fields::get(next, "available_at"))
         .map(|at| format!(" at {}", or(Some(at), "-")))
         .unwrap_or_default();
     Some(format!(
         "  {} failed on attempt {} and will be tried again{due}.",
-        or(php::get(activity, "activity_type"), "-"),
-        or(php::get(attempt, "attempt_number"), "-"),
+        or(fields::get(activity, "activity_type"), "-"),
+        or(fields::get(attempt, "attempt_number"), "-"),
     ))
 }
 
 fn recent_failures(failures: Option<&Value>) {
-    let Some(failures) = rows_of(failures) else {
+    let failures = fields::items(failures);
+    if failures.is_empty() {
         out("Recent Failures: none");
         return;
-    };
+    }
     let rows = failures
-        .into_iter()
+        .iter()
         .map(|failure| cells(failure, &["exception_class", "message", "created_at"]))
         .collect::<Vec<_>>();
     out("Recent Failures:");
@@ -353,18 +292,18 @@ fn recent_failures(failures: Option<&Value>) {
     ));
 }
 
-/// 2.x `CancellationCascadeRenderer`: recorded evidence only, never an
+/// Recorded evidence only, never an
 /// inferred callback exit or renewed deadline.
 fn cancellation_cascade(diagnostics: &Value) {
-    if !php::has_key(diagnostics, "cancellation_cascade_supported")
-        && !php::has_key(diagnostics, "cancellation_cascade")
+    if diagnostics.get("cancellation_cascade_supported").is_none()
+        && diagnostics.get("cancellation_cascade").is_none()
     {
         return;
     }
     out("Cancellation Cascade:");
     let Some(view) = diagnostics
         .get("cancellation_cascade")
-        .filter(|value| php::is_array(value))
+        .filter(|value| value.is_object())
     else {
         out(
             if diagnostics.get("cancellation_cascade_supported") == Some(&Value::Bool(true)) {
@@ -376,17 +315,16 @@ fn cancellation_cascade(diagnostics: &Value) {
         out("");
         return;
     };
-    if php::get(view, "schema").and_then(Value::as_str)
+    if fields::get(view, "schema").and_then(Value::as_str)
         != Some("durable-workflow.cancellation-cascade/v1")
     {
         out("  Unrecognized cascade schema. Use --output=json to inspect the response.");
         out("");
         return;
     }
-    let empty = json!([]);
-    let get = |value: &Value, key: &str| php::get(value, key).cloned().unwrap_or(Value::Null);
-    let root = object(php::get(view, "root"), &empty);
-    let requester = object(php::get(root, "requester"), &empty);
+    let get = |value: &Value, key: &str| fields::get(value, key).cloned().unwrap_or(Value::Null);
+    let root = &view["root"];
+    let requester = &root["requester"];
     line("  Root request: %s", &[get(root, "root_request_id")]);
     line(
         "  Root workflow: %s run=%s",
@@ -399,9 +337,8 @@ fn cancellation_cascade(diagnostics: &Value) {
         "  Original request: %s deadline=%s",
         &[get(root, "requested_at"), get(root, "cleanup_deadline_at")],
     );
-    let requester_name = php::get(requester, "label")
-        .filter(|value| !value.is_null())
-        .or_else(|| php::get(requester, "id"))
+    let requester_name = fields::get(requester, "label")
+        .or_else(|| fields::get(requester, "id"))
         .cloned()
         .unwrap_or(Value::Null);
     line(
@@ -412,24 +349,26 @@ fn cancellation_cascade(diagnostics: &Value) {
         "  Evidence: %s%s",
         &[
             json!(
-                if php::get(view, "inspection_complete") == Some(&Value::Bool(true)) {
+                if fields::get(view, "inspection_complete") == Some(&Value::Bool(true)) {
                     "complete"
                 } else {
                     "partial"
                 }
             ),
-            json!(if php::get(view, "truncated") == Some(&Value::Bool(true)) {
-                " (inspection limits reached)"
-            } else {
-                ""
-            }),
+            json!(
+                if fields::get(view, "truncated") == Some(&Value::Bool(true)) {
+                    " (inspection limits reached)"
+                } else {
+                    ""
+                }
+            ),
         ],
     );
     let selected = get(view, "selected_run_id");
-    for run in objects(php::get(view, "runs")) {
-        let request = object(php::get(run, "request"), &empty);
-        let delivery = object(php::get(run, "delivery"), &empty);
-        let cleanup = object(php::get(run, "cleanup"), &empty);
+    for run in fields::items(view.get("runs")) {
+        let request = &run["request"];
+        let delivery = &run["delivery"];
+        let cleanup = &run["cleanup"];
         let run_id = get(run, "run_id");
         line(
             "  Run %s%s: %s workflow=%s phase=%s status=%s",
@@ -473,7 +412,7 @@ fn cancellation_cascade(diagnostics: &Value) {
                 get(run, "terminal_history_event_id"),
             ],
         );
-        for stop in objects(php::get(run, "activity_stops")) {
+        for stop in fields::items(run.get("activity_stops")) {
             line(
                 "    Activity %s (%s, %s): callback=%s fence=%s stop=%s source=%s",
                 &[
@@ -495,8 +434,8 @@ fn cancellation_cascade(diagnostics: &Value) {
                 ],
             );
         }
-        for recovery in objects(php::get(run, "cleanup_recovery")) {
-            let attempt = object(php::get(recovery, "attempt"), &empty);
+        for recovery in fields::items(run.get("cleanup_recovery")) {
+            let attempt = &recovery["attempt"];
             line(
                 "    Cleanup recovery: activity=%s event=%s at=%s",
                 &[
@@ -518,7 +457,7 @@ fn cancellation_cascade(diagnostics: &Value) {
                 ],
             );
         }
-        for propagation in objects(php::get(run, "child_propagation")) {
+        for propagation in fields::items(run.get("child_propagation")) {
             line(
                 "    Child %s: policy=%s outcome=%s rejection=%s event=%s terminal=%s",
                 &[
@@ -532,7 +471,7 @@ fn cancellation_cascade(diagnostics: &Value) {
             );
         }
     }
-    for edge in objects(php::get(view, "edges")) {
+    for edge in fields::items(view.get("edges")) {
         line(
             "  Relation: %s -> %s kind=%s state=%s",
             &[
@@ -543,7 +482,7 @@ fn cancellation_cascade(diagnostics: &Value) {
             ],
         );
     }
-    for finding in objects(php::get(view, "findings")) {
+    for finding in fields::items(view.get("findings")) {
         line(
             "  Finding [%s] run=%s: %s",
             &[
@@ -557,16 +496,15 @@ fn cancellation_cascade(diagnostics: &Value) {
 }
 
 fn budget(run: &Value, root: &Value) -> &'static str {
-    let empty = json!([]);
-    let request = object(php::get(run, "request"), &empty);
-    if !php::non_empty_array(request) || !php::non_empty_array(root) {
+    let request = &run["request"];
+    if !request.is_object() || !root.is_object() {
         return "unverified";
     }
-    if php::get(run, "same_root_budget") == Some(&Value::Bool(true)) {
+    if fields::get(run, "same_root_budget") == Some(&Value::Bool(true)) {
         return "original root";
     }
     let root_id = |value: &Value| {
-        php::get(value, "root_request_id")
+        fields::get(value, "root_request_id")
             .cloned()
             .unwrap_or(Value::Null)
     };
@@ -577,49 +515,15 @@ fn budget(run: &Value, root: &Value) -> &'static str {
     }
 }
 
-/// The array members of an array value.
-fn objects(value: Option<&Value>) -> Vec<&Value> {
-    value
-        .filter(|value| php::is_array(value))
-        .map(|value| {
-            php::values(value)
-                .into_iter()
-                .filter(|item| php::is_array(item))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `sprintf($format, ...array_map($this->text(...), $values))`.
+/// Fills each `%s` with a value.
 fn line(format: &str, values: &[Value]) {
     let mut parts = format.split("%s");
     let mut text = parts.next().unwrap_or_default().to_string();
     for (part, value) in parts.zip(values) {
-        text.push_str(&cascade_text(value));
+        text.push_str(&scalar(Some(value)));
         text.push_str(part);
     }
     out(&text);
-}
-
-/// The renderer's `text()`: scalars only, control characters as spaces,
-/// console markup escaped.
-fn cascade_text(value: &Value) -> String {
-    let text = match value {
-        Value::Bool(flag) => if *flag { "true" } else { "false" }.to_string(),
-        Value::Null | Value::Array(_) | Value::Object(_) => return "-".into(),
-        other => php::to_string(Some(other)),
-    };
-    let cleaned: String = text
-        .chars()
-        .map(|c| {
-            if matches!(u32::from(c), 0x00..=0x1F | 0x7F..=0x9F) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    formatter::escape(&cleaned)
 }
 
 /// The fields whose changes `watch` reports.
@@ -644,25 +548,8 @@ pub fn watch(context: &Context, input: &Input) -> Result<i32, CliError> {
     }
     let workflow_id = input.arg("id").unwrap_or_default();
     let run_id = input.opt("run-id").flatten();
-    let interval = match input.opt("interval").flatten() {
-        Some(value) if php::ctype_digit(value) => php::string_to_int(value),
-        _ => {
-            return Err(CliError::Invalid(
-                "--interval must be a non-negative integer.".into(),
-            ))
-        }
-    };
-    let max_polls = match input.opt("max-polls").flatten() {
-        None | Some("") => None,
-        Some(value) if php::ctype_digit(value) && php::string_to_int(value) >= 1 => {
-            Some(php::string_to_int(value))
-        }
-        Some(_) => {
-            return Err(CliError::Invalid(
-                "--max-polls must be a positive integer.".into(),
-            ))
-        }
-    };
+    let interval = input.number("interval", 0..=i64::MAX)?.unwrap_or(2);
+    let max_polls = input.number("max-polls", 1..=i64::MAX)?;
     context.preflight()?;
     let fetch = || match run_id {
         Some(run_id) => context.workflow_get(
@@ -722,8 +609,8 @@ pub fn watch(context: &Context, input: &Input) -> Result<i32, CliError> {
             for (field, before, after) in changes {
                 out(&format!(
                     "  {field}: {} -> {}",
-                    value_text(&before),
-                    value_text(&after)
+                    scalar(Some(&before)),
+                    scalar(Some(&after))
                 ));
             }
         }
@@ -739,22 +626,9 @@ fn terminal_exit_code(result: &Value) -> i32 {
     }
 }
 
-/// `formatValue()`: arrays as JSON, everything else as `formatScalar()`.
-fn value_text(value: &Value) -> String {
-    if php::is_array(value) {
-        return formatter::display_text(&php::json_encode(value));
-    }
-    scalar(Some(value))
-}
-
-/// `formatScalar()`.
+/// A value on one line, `-` when there is none.
 fn scalar(value: Option<&Value>) -> String {
-    match value {
-        None | Some(Value::Null) => "-".into(),
-        Some(Value::String(text)) if text.is_empty() => "-".into(),
-        Some(Value::Bool(flag)) => if *flag { "true" } else { "false" }.into(),
-        Some(other) => formatter::display_text(&php::to_string(Some(other))),
-    }
+    or(value.filter(|value| **value != ""), "-")
 }
 
 #[cfg(test)]

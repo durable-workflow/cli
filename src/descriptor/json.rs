@@ -1,15 +1,8 @@
-//! Symfony's JsonDescriptor: PHP `json_encode` with default flags, so
-//! slashes and non-ASCII characters are escaped.
+//! The command list as JSON.
 
 use super::{ApplicationView, CommandView};
-use crate::{build_info, lookup, php};
+use crate::{build_info, lookup, output::encode};
 use serde_json::{json, Map, Value};
-
-/// `json_encode($data)` without flags. Outside strings JSON has no `/`, so
-/// escaping every slash only touches string contents.
-fn encode(value: &Value) -> String {
-    php::json_encode(value).replace('/', "\\/")
-}
 
 fn command_data(view: &CommandView, short: bool) -> Value {
     let entry = view.entry;
@@ -72,10 +65,10 @@ mod tests {
     use crate::catalog;
 
     #[test]
-    fn command_json_matches_symfony_shape() {
+    fn command_json_has_the_help_and_definition() {
         let text = command(&CommandView::new(catalog::entry("env:use").unwrap()));
-        assert!(text.starts_with(r#"{"name":"env:use","description":"Set the default dw environment profile","usage":["env:use [--output OUTPUT] [--json] [--] <name>"],"help":"Persist <info>name<\/info>"#));
-        assert!(text.contains("\\u2014"));
+        assert!(text.starts_with(r#"{"name":"env:use","description":"Set the default dw environment profile","usage":["env:use [--output OUTPUT] [--json] [--] <name>"],"help":"Persist <info>name</info>"#));
+        assert!(text.contains('—'));
         assert!(text.ends_with(r#""hidden":false}"#));
     }
 }

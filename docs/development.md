@@ -4,7 +4,7 @@
 
 | Path | Holds |
 |---|---|
-| `src/` | The CLI. `src/php.rs` and `src/php_json.rs` reproduce the PHP conversions 2.x output depends on |
+| `src/` | The CLI. Each command has a file in `src/commands/` |
 | `src/catalog.json` | Every command's name, aliases, options and help text |
 | `src/scaffold/` | The scripts `dw scaffold` writes, with `{{placeholders}}` |
 | `schemas/` | The published JSON Schemas, embedded at build time |
@@ -104,13 +104,6 @@ the 511-level nesting limit, integers past 64 bits becoming floats, and `null`
 meaning no input. Input PHP decodes but cannot send, such as `1e400` or invalid
 UTF-8 from `--input-encoding=raw|base64`, is refused with exit 3 after the
 compatibility check, without a request, as 2.x reports it.
-
-## Recorded 2.x behaviour
-
-The version comparison (`src/compat`), the PHP conversions and the workflow
-response checks are compared, case by case, with what the 2.x PHP classes returned for the same
-generated inputs. `src/compat/fixtures/php-vectors.json.zlib` holds those
-results. They were generated once from the last PHP source and are not generated again.
 
 ## Commands, help and completion
 

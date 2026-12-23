@@ -11273,11 +11273,11 @@
   },
   {
    "name": "task-queue:drain",
-   "description": "Mark a build_id cohort as draining for a task queue",
+   "description": "Stop giving tasks to the workers of a build",
    "synopsis": "task-queue:drain [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--build-id BUILD-ID] [--unversioned] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Mark the workers registered under the given build_id as draining so\noperators can cut traffic off a build before deleting its workers. The\ncall is idempotent: repeated drains do not shift the recorded\ndrained_at timestamp. Drain intent persists on the server, so later\nworkers that register or heartbeat under the same build_id also land\nas draining.\n\nPass <info>--unversioned</info> to drain the unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\nUse <info>dw task-queue:resume</info> to reverse a drain.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:drain orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:drain orders --unversioned</info>",
+   "help": "An emergency stop for a bad build. Its workers finish the tasks they are\nrunning and get no new ones. Workers that you start later with the same\nbuild ID get none either.\n\nThe open runs of the build wait until you lift the stop with\n<info>dw task-queue:resume</info>. No other build takes them over. New runs go to the\nother builds. If there are none, the Server refuses to start a workflow on\nthis task queue.\n\nDon't use it to replace workers in a normal deployment. The steps for that\nare at https://durable-workflow.com/docs/polyglot/worker-build-id-rollout/\n\nName the build with --build-id, or pass --unversioned for the workers\nwithout a build ID.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:drain orders --build-id orders-v2</info>\n  <info>dw task-queue:drain orders --unversioned</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -11935,11 +11935,11 @@
   },
   {
    "name": "task-queue:resume",
-   "description": "Clear drain intent from a build_id cohort on a task queue",
+   "description": "Give tasks to the workers of a drained build again",
    "synopsis": "task-queue:resume [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--build-id BUILD-ID] [--unversioned] [--json] [--] <task-queue>",
    "aliases": [],
    "hidden": false,
-   "help": "Reverse a prior drain so the build_id cohort can accept new work again.\nThis is the rollback path: stamp the cohort as active, clear its\ndrained_at timestamp, and flip any draining worker rows back to active\nso the observed state matches the operator intent immediately. The\ncall is idempotent.\n\nPass <info>--unversioned</info> to resume the unversioned cohort\n(workers registered without a build_id). Otherwise a build_id value is\nrequired.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume orders --build-id build-2026.04.21-z9</info>\n  <info>dw task-queue:resume orders --unversioned</info>",
+   "help": "Lift the stop from <info>dw task-queue:drain</info>. The workers of the build get tasks\nagain, and its open runs go on.\n\nName the build with --build-id, or pass --unversioned for the workers\nwithout a build ID.\n\n<comment>Examples:</comment>\n\n  <info>dw task-queue:resume orders --build-id orders-v2</info>\n  <info>dw task-queue:resume orders --unversioned</info>",
    "definition": {
     "arguments": {
      "task-queue": {
@@ -12625,11 +12625,11 @@
   },
   {
    "name": "worker:deregister",
-   "description": "Deregister a worker from the server",
+   "description": "Remove the Server's record of a worker",
    "synopsis": "worker:deregister [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <worker-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Remove a stale or retired worker entry from the fleet roster. Active\nworkers re-register automatically on their next heartbeat.\n\n<comment>Examples:</comment>\n\n  <info>dw worker:deregister py-worker-abc123</info>\n  <info>dw worker:deregister py-worker-abc123 --json</info>",
+   "help": "Remove the Server's record of a worker, for example of one that crashed.\nThis doesn't stop the worker's process. A worker that still runs registers\nagain or ends, depending on its SDK version.\n\nTo stop a worker, stop its process, for example with SIGTERM.\n\n<comment>Examples:</comment>\n\n  <info>dw worker:deregister py-worker-abc123</info>\n  <info>dw worker:deregister py-worker-abc123 --json</info>",
    "definition": {
     "arguments": {
      "worker-id": {

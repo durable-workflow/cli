@@ -228,6 +228,29 @@ fn human_run_descriptions_label_protected_and_unavailable_external_payloads() {
 }
 
 #[test]
+fn a_description_says_when_a_cancelled_run_closes_at_the_latest() {
+    let scratch = Scratch::new();
+    let mut body = run_body("waiting");
+    body["cancellation_request"] = json!({
+        "requested_at": "2026-12-23T12:00:00.000000Z",
+        "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z",
+    });
+    let server = Server::new(info(), vec![ok(body), ok(run_body("waiting"))]);
+    let asked = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let asked = String::from_utf8(asked.stdout).unwrap();
+    assert!(
+        asked.contains(
+            "  Cancellation: requested at 2026-12-23T12:00:00.000000Z, \
+             closes at 2026-12-23T12:10:00.000000Z at the latest\n"
+        ),
+        "{asked}"
+    );
+    let open = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let open = String::from_utf8(open.stdout).unwrap();
+    assert!(!open.contains("Cancellation:"), "{open}");
+}
+
+#[test]
 fn describe_with_an_empty_run_id_reads_the_current_run() {
     let scratch = Scratch::new();
     let server = Server::new(info(), vec![ok(run_body("running"))]);

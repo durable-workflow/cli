@@ -127,6 +127,16 @@ pub(crate) fn last_failure(activity: &Value) -> Option<String> {
     ))
 }
 
+/// An open run that was asked to cancel, and when it closes at the latest.
+fn cancellation_line(result: &Value) -> Option<String> {
+    let request = fields::get(result, "cancellation_request")?;
+    Some(format!(
+        "  Cancellation: requested at {}, closes at {} at the latest",
+        text(request.get("requested_at")),
+        text(request.get("cleanup_deadline_at"))
+    ))
+}
+
 fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -169,6 +179,7 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         format!("  Wait Kind: {}", field("wait_kind")),
         format!("  Wait Reason: {}", field("wait_reason")),
     ];
+    lines.extend(cancellation_line(result));
     lines.extend(failure_line(result));
     for activity in fields::items(result.get("retrying_activities")) {
         if let Some(failure) = last_failure(activity) {

@@ -105,8 +105,14 @@ class PublishedServer:
         self.assertIn(name, self.dw("workflow:list", f"--type={kind}"))
         self.assertEqual(len(self.json("workflow:list-runs", name)["runs"]), 1)
         self.json("workflow:signal", name, "go", '--input=["x"]')
-        self.json("workflow:cancel", name, "--reason=check")
-        self.assertEqual(self.json("workflow:describe", name)["status"], "cancelled")
+        # No worker runs here, so the Server closes the workflow when its time to clean up is over.
+        asked = self.json("workflow:cancel", name, "--reason=check", "--cleanup-timeout=1")
+        self.assertEqual((asked["outcome"], asked["duplicate"]), ("cancellation_requested", False))
+        for _ in range(60):
+            if (status := self.json("workflow:describe", name)["status"]) == "cancelled":
+                break
+            time.sleep(1)
+        self.assertEqual(status, "cancelled")
 
     def test_terminate(self):
         name = f"{self.start()}-0"

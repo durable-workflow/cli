@@ -11,7 +11,9 @@
 use crate::batch_manifest::{self, Manifest, State};
 use crate::cli::Input;
 use crate::client::Context;
-use crate::commands::workflow_control::{confirm, filters, select, Filters};
+use crate::commands::workflow_control::{
+    cancel_body, cleanup_timeout, confirm, filters, select, Filters,
+};
 use crate::commands::workflow_message::message_path;
 use crate::error::CliError;
 use crate::output::{self, Mode};
@@ -50,6 +52,9 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
         "reason".into(),
         json!(input.opt("reason").flatten().map(str::to_owned)),
     );
+    if let Some(seconds) = cleanup_timeout(input)? {
+        parameters.insert("cleanup_timeout_seconds".into(), json!(seconds));
+    }
     start(context, input, "cancel", parameters, &|_| Ok(()))
 }
 
@@ -380,14 +385,19 @@ fn dispatch(
         };
         let workflow_id = target.workflow_id.clone();
         let key = target.command_key.clone();
-        let (segments, path, body): (Vec<String>, String, Value) = match operation.as_str() {
-            "cancel" => (
-                ["workflows", &workflow_id, "runs", &run_id, "cancel"]
-                    .map(str::to_owned)
-                    .to_vec(),
-                format!("/workflows/{workflow_id}/runs/{run_id}/cancel"),
-                cancel_body(&parameters),
-            ),
+        let send: Box<dyn Fn(Option<Duration>) -> _> = match operation.as_str() {
+            "cancel" => {
+                let body = cancel_body(
+                    parameters.get("reason").and_then(Value::as_str),
+                    parameters
+                        .get("cleanup_timeout_seconds")
+                        .and_then(Value::as_i64),
+                );
+                let (workflow_id, run_id) = (&workflow_id, &run_id);
+                Box::new(move |timeout| {
+                    context.request_cancellation(workflow_id, Some(run_id), body.clone(), timeout)
+                })
+            }
             kind @ ("signal" | "update") => {
                 let name = parameters
                     .get(&format!("{kind}_name"))
@@ -402,11 +412,10 @@ fn dispatch(
                 if let Some(input) = parameters.get("input") {
                     body.insert("input".into(), input.clone());
                 }
-                (
-                    segments.into_iter().map(str::to_owned).collect(),
-                    path,
-                    Value::Object(body),
-                )
+                let body = Value::Object(body);
+                Box::new(move |timeout| {
+                    context.workflow_post_observed(&segments, body.clone(), &path, timeout)
+                })
             }
             other => {
                 return Err(CliError::Invalid(format!(
@@ -415,7 +424,6 @@ fn dispatch(
                 )))
             }
         };
-        let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
         loop {
             if let Some(sent) = last_sent {
                 if !wait_within(interval.saturating_sub(sent.elapsed()), deadline) {
@@ -431,12 +439,7 @@ fn dispatch(
             };
             manifest.dispatching(index)?;
             last_sent = Some(Instant::now());
-            let (result, retry_after) = context.workflow_post_observed(
-                &segments,
-                body.clone(),
-                &path,
-                left.map(|left| left.min(REQUEST_TIMEOUT)),
-            );
+            let (result, retry_after) = send(left.map(|left| left.min(REQUEST_TIMEOUT)));
             let (state, details) = classify(result, retry_after, &operation);
             manifest.outcome(index, state, details)?;
             match state {
@@ -479,13 +482,6 @@ fn dispatch(
         }
     }
     Ok(None)
-}
-
-fn cancel_body(parameters: &Map<String, Value>) -> Value {
-    match parameters.get("reason").and_then(Value::as_str) {
-        Some(reason) => json!({"reason": reason}),
-        None => Value::Array(Vec::new()),
-    }
 }
 
 /// Map one response to a target state. Anything that may have been admitted
@@ -531,6 +527,11 @@ fn classify(
                 503 if retry_after.is_some() => State::Pressure,
                 401 | 403 => State::Pending,
                 404 | 410 => State::Skipped,
+                // Of a cancellation, only these say that the run is closed.
+                409 if operation == "cancel" => match reason {
+                    None | Some("run_not_active" | "selected_run_not_current") => State::Skipped,
+                    Some(_) => State::Refused,
+                },
                 409 if !reason.is_some_and(|reason| reason.contains("request_id")) => {
                     State::Skipped
                 }
@@ -766,11 +767,26 @@ mod tests {
         assert_eq!(state(http(401, json!({})), None), State::Pending);
         assert_eq!(state(http(404, json!({})), None), State::Skipped);
         assert_eq!(
-            state(http(409, json!({"reason": "run_closed"})), None),
+            state(http(409, json!({"reason": "run_not_active"})), None),
             State::Skipped
         );
         assert_eq!(
-            state(http(409, json!({"reason": "request_id_conflict"})), None),
+            state(
+                http(
+                    409,
+                    json!({"reason": "active_claim_cancellation_not_supported"})
+                ),
+                None
+            ),
+            State::Refused
+        );
+        assert_eq!(
+            classify(
+                http(409, json!({"reason": "request_id_conflict"})),
+                None,
+                "signal"
+            )
+            .0,
             State::Refused
         );
         assert_eq!(state(http(422, json!({})), None), State::Refused);

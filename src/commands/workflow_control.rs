@@ -36,42 +36,72 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = workflow_id.filter(|id| !id.is_empty()).ok_or_else(|| {
         CliError::Invalid("workflow-id is required unless --all-matching is used.".into())
     })?;
-    run_command(context, input, workflow_id, "cancel", "Workflow cancelled")
-}
-
-pub fn terminate(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let workflow_id = input.arg("workflow-id").unwrap_or_default();
-    run_command(
-        context,
-        input,
-        workflow_id,
-        "terminate",
-        "Workflow terminated",
-    )
-}
-
-/// One cancel or terminate: the current run, or `--run-id`'s run.
-fn run_command(
-    context: &Context,
-    input: &Input,
-    workflow_id: &str,
-    action: &str,
-    title: &str,
-) -> Result<i32, CliError> {
+    let body = cancel_body(reason(input), cleanup_timeout(input)?);
     context.preflight()?;
     let run_id = input.opt("run-id").flatten();
-    let (segments, path) = match run_id {
+    let result = with_namespace(
+        context
+            .request_cancellation(workflow_id, run_id, body, None)
+            .0?,
+        &context.connection.namespace,
+        None,
+    );
+    if context.mode.machine_readable() {
+        output::print_json(&result);
+        return Ok(0);
+    }
+    let field = |key: &str| text(result.get(key));
+    let deadline = text(result.pointer("/cancellation_request/cleanup_deadline_at"));
+    formatter::writeln_out(if result["duplicate"] == true {
+        "<info>Cancellation was already requested</info>"
+    } else {
+        "<info>Cancellation requested</info>"
+    });
+    formatter::writeln_out(&format!("  Workflow ID: {}", field("workflow_id")));
+    formatter::writeln_out(&format!("  Run ID: {}", field("run_id")));
+    write_namespace_line(&result);
+    formatter::writeln_out(&format!("  Status: {}", field("run_status")));
+    if !matches!(
+        result["run_status"].as_str(),
+        Some("completed" | "failed" | "cancelled" | "terminated" | "timed_out")
+    ) {
+        formatter::writeln_out(&format!("  Time to clean up: until {deadline}"));
+    }
+    Ok(0)
+}
+
+/// `--cleanup-timeout`, in seconds.
+pub(crate) fn cleanup_timeout(input: &Input) -> Result<Option<i64>, CliError> {
+    input.number("cleanup-timeout", 1..=3600)
+}
+
+pub(crate) fn cancel_body(reason: Option<&str>, cleanup_timeout: Option<i64>) -> Value {
+    let mut body = Map::new();
+    if let Some(reason) = reason {
+        body.insert("reason".into(), json!(reason));
+    }
+    if let Some(seconds) = cleanup_timeout {
+        body.insert("cleanup_timeout_seconds".into(), json!(seconds));
+    }
+    Value::Object(body)
+}
+
+/// Close the current run, or `--run-id`'s run, at once.
+pub fn terminate(context: &Context, input: &Input) -> Result<i32, CliError> {
+    context.preflight()?;
+    let workflow_id = input.arg("workflow-id").unwrap_or_default();
+    let (segments, path) = match input.opt("run-id").flatten() {
         Some(run_id) => (
-            vec!["workflows", workflow_id, "runs", run_id, action],
-            format!("/workflows/{workflow_id}/runs/{run_id}/{action}"),
+            vec!["workflows", workflow_id, "runs", run_id, "terminate"],
+            format!("/workflows/{workflow_id}/runs/{run_id}/terminate"),
         ),
         None => (
-            vec!["workflows", workflow_id, action],
-            format!("/workflows/{workflow_id}/{action}"),
+            vec!["workflows", workflow_id, "terminate"],
+            format!("/workflows/{workflow_id}/terminate"),
         ),
     };
     let result = post(context, &segments, reason_body(input), &path)?;
-    command_result(context, title, &result)
+    command_result(context, "Workflow terminated", &result)
 }
 
 pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
@@ -143,14 +173,15 @@ fn post(context: &Context, segments: &[&str], body: Value, path: &str) -> Result
     ))
 }
 
-fn reason_body(input: &Input) -> Value {
-    match input.opt("reason").flatten() {
-        Some(reason) => json!({"reason": reason}),
-        None => json!({}),
-    }
+fn reason(input: &Input) -> Option<&str> {
+    input.opt("reason").flatten()
 }
 
-/// The receipt cancel, terminate, archive and repair print.
+fn reason_body(input: &Input) -> Value {
+    cancel_body(reason(input), None)
+}
+
+/// The receipt terminate, archive and repair print.
 fn command_result(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -227,6 +258,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             "--yes is required when using --all-matching with --json.".into(),
         ));
     }
+    let body = cancel_body(reason(input), cleanup_timeout(input)?);
     let info = context.preflight()?;
     let namespace = context.connection.namespace.clone();
     let Filters {
@@ -297,7 +329,6 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         return Ok(0);
     }
 
-    let body = reason_body(input);
     let mut results = Vec::new();
     let mut failures = Vec::new();
     for target in &targets {
@@ -323,13 +354,8 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             ));
             continue;
         };
-        let workflow_id = target.workflow_id.as_str();
-        let outcome = context.workflow_post(
-            &["workflows", workflow_id, "runs", run_id, "cancel"],
-            body.clone(),
-            &format!("/workflows/{workflow_id}/runs/{run_id}/cancel"),
-            None,
-        );
+        let (outcome, _) =
+            context.request_cancellation(&target.workflow_id, Some(run_id), body.clone(), None);
         match outcome {
             Ok(result) => results.push(with_namespace(result, &namespace, None)),
             // A malformed success response stops the batch.
@@ -362,7 +388,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         return Ok(exit);
     }
     formatter::writeln_out(&format!(
-        "<info>Cancelled {cancelled} workflow{}.</info>",
+        "<info>Requested cancellation of {cancelled} workflow{}.</info>",
         if cancelled == 1 { "" } else { "s" }
     ));
     formatter::writeln_out(&format!(
@@ -489,7 +515,7 @@ pub(crate) fn select(
 /// stdin, also when stdin is a pipe. `-n`, `-q` or end of input mean no.
 fn cancel_question(count: usize, query: &str) -> String {
     format!(
-        "Cancel {count} workflow{} matching [{}]? [y/N] ",
+        "Ask {count} workflow{} matching [{}] to cancel? [y/N] ",
         if count == 1 { "" } else { "s" },
         formatter::escape(query)
     )

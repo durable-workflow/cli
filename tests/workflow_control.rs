@@ -208,17 +208,30 @@ fn page(workflows: Value, token: Option<&str>) -> Reply {
     )
 }
 
-/// Answers every cancel with a receipt for the run in its path.
+/// Accepts every cancellation request for the run in its path, as the Server
+/// does: without a `control_plane` object. Other commands get a receipt.
 fn cancelled(line: &str) -> Reply {
     let path = line.split(' ').nth(1).unwrap_or_default();
     let parts: Vec<&str> = path.split('/').collect();
+    if !path.ends_with("/request-cancellation") {
+        return Reply::Json(
+            200,
+            json!({
+                "workflow_id": parts.get(4).copied().unwrap_or_default(),
+                "outcome": "accepted",
+                "control_plane": contract("terminate"),
+            }),
+        );
+    }
     Reply::Json(
-        200,
+        202,
         json!({
             "workflow_id": parts.get(4).copied().unwrap_or_default(),
-            "run_id": parts.get(6).copied().unwrap_or_default(),
-            "outcome": "cancelled",
-            "control_plane": contract("cancel"),
+            "run_id": parts.get(6).copied().unwrap_or("run-current"),
+            "accepted": true,
+            "duplicate": false,
+            "run_status": "waiting",
+            "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
         }),
     )
 }
@@ -282,12 +295,13 @@ fn batch_cancel_posts_to_each_selected_run_never_the_instance() {
     );
     assert_eq!(summary["cancelled"], 2);
     assert_eq!(summary["results"][0]["run_id"], "run-a");
+    assert_eq!(summary["results"][0]["outcome"], "cancellation_requested");
     assert_eq!(
         server.lines(),
         [
             "GET /prefix/api/workflows?query=customer-42&workflow_type=orders.process&status=running&page_size=100 HTTP/1.1",
-            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
         ]
     );
     assert_eq!(server.body(1), json!({"reason": "customer request"}));
@@ -327,8 +341,8 @@ fn a_refused_run_is_reported_and_never_retried_against_its_successor() {
     assert_eq!(
         server.posts(),
         [
-            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
         ]
     );
     let summary = json_stdout(&output);
@@ -394,7 +408,7 @@ fn a_lost_single_cancel_response_is_a_transport_failure_sent_once() {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(
         server.posts(),
-        ["POST /prefix/api/workflows/chk-42/runs/run-7/cancel HTTP/1.1"]
+        ["POST /prefix/api/workflows/chk-42/runs/run-7/request-cancellation HTTP/1.1"]
     );
 }
 
@@ -458,8 +472,8 @@ fn a_workflow_seen_again_keeps_its_first_selected_run() {
         [
             "GET /prefix/api/workflows?query=customer-42&status=running&page_size=2 HTTP/1.1",
             "GET /prefix/api/workflows?query=customer-42&status=running&page_size=1&next_page_token=page-1 HTTP/1.1",
-            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
         ]
     );
     assert_eq!(
@@ -560,7 +574,7 @@ fn confirmation_reads_one_answer_from_stdin() {
         assert_eq!(output.status.code(), Some(0), "{answer:?}: {output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "Cancel 1 workflow matching [customer-42]? [y/N] "
+            "Ask 1 workflow matching [customer-42] to cancel? [y/N] "
         );
         assert_eq!(server.posts().len(), usize::from(cancels), "{answer:?}");
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -693,5 +707,68 @@ fn server_error_text_is_not_console_markup() {
     assert!(
         stderr.contains("<error>FORGED</error>\\u{001b}[2J"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
+    let scratch = Scratch::new();
+    let server = Server::new(
+        info(),
+        Box::new(|_, index| {
+            Reply::Json(
+                if index == 0 { 202 } else { 200 },
+                json!({
+                    "workflow_id": "chk-42",
+                    "run_id": "run-7",
+                    "accepted": true,
+                    "duplicate": index > 0,
+                    "run_status": if index == 0 { "waiting" } else { "cancelled" },
+                    "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:01:00.000000Z"},
+                }),
+            )
+        }),
+    );
+    let cancel = [
+        "workflow:cancel",
+        "chk-42",
+        "--reason=refund",
+        "--cleanup-timeout=60",
+    ];
+    for (title, end) in [
+        (
+            "Cancellation requested",
+            "Status: waiting\n  Time to clean up: until 2026-12-23T12:01:00.000000Z",
+        ),
+        ("Cancellation was already requested", "Status: cancelled"),
+    ] {
+        let output = scratch.run(&server.url, &cancel);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!(
+                "{title}\n  Workflow ID: chk-42\n  Run ID: run-7\n  Namespace: orders\n  {end}\n"
+            )
+        );
+    }
+    let too_long = scratch.run(
+        &server.url,
+        &["workflow:cancel", "chk-42", "--cleanup-timeout=3601"],
+    );
+    assert_eq!(too_long.status.code(), Some(2), "{too_long:?}");
+    assert_eq!(
+        server.posts(),
+        vec!["POST /prefix/api/workflows/chk-42/request-cancellation HTTP/1.1"; 2]
+    );
+    assert_eq!(
+        server.body(0),
+        json!({"reason": "refund", "cleanup_timeout_seconds": 60})
+    );
+
+    let server = Server::new(info(), Box::new(cancelled_any));
+    scratch.run(&server.url, &["workflow:terminate", "chk-42"]);
+    assert_eq!(
+        server.posts(),
+        ["POST /prefix/api/workflows/chk-42/terminate HTTP/1.1"]
     );
 }

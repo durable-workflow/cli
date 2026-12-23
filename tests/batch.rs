@@ -217,12 +217,18 @@ fn receipt(line: &str) -> Value {
     if line.contains("/update/") {
         return update_receipt("update_accepted");
     }
-    let operation = if line.contains("/signal/") {
-        "signal"
-    } else {
-        "cancel"
-    };
-    json!({"outcome": "accepted", "command_id": "cmd-1", "control_plane": contract(operation)})
+    if line.contains("/signal/") {
+        return json!({"outcome": "accepted", "command_id": "cmd-1", "control_plane": contract("signal")});
+    }
+    let parts: Vec<&str> = line.split([' ', '/']).collect();
+    let after = |name: &str| parts[parts.iter().position(|part| *part == name).unwrap() + 1];
+    json!({
+        "workflow_id": after("workflows"),
+        "run_id": after("runs"),
+        "accepted": true,
+        "duplicate": false,
+        "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
+    })
 }
 
 fn update_receipt(outcome: &str) -> Value {
@@ -349,9 +355,9 @@ fn cancel_records_the_selection_before_any_mutation_and_each_outcome() {
     assert_eq!(
         server.posts(),
         [
-            "POST /prefix/api/workflows/wf-a/runs/run-a/cancel HTTP/1.1",
-            "POST /prefix/api/workflows/wf-b/runs/run-b/cancel HTTP/1.1",
-            "POST /prefix/api/workflows/wf-c/runs/run-c/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/wf-a/runs/run-a/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/wf-b/runs/run-b/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/wf-c/runs/run-c/request-cancellation HTTP/1.1",
         ]
     );
     let summary = json_stdout(&output);
@@ -597,7 +603,7 @@ fn a_successor_seen_on_a_later_page_keeps_the_first_run() {
     assert_eq!(header["targets"][0]["run_id"], "run-a1");
     assert_eq!(header["targets"][1]["workflow_id"], "wf-b");
     assert_eq!(header["targets"].as_array().unwrap().len(), 2);
-    assert!(server.posts()[0].contains("/wf-a/runs/run-a1/cancel"));
+    assert!(server.posts()[0].contains("/wf-a/runs/run-a1/request-cancellation"));
 }
 
 #[test]

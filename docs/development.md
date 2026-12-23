@@ -69,8 +69,8 @@ Human output prints Server values as text, never as console markup.
 `workflow:cancel`, `terminate`, `archive`, `redrive` and `repair` make one request per target and refuse redirects. A lost
 response is reported as a transport failure and is never submitted again.
 `workflow:cancel --all-matching` selects at most `--limit` workflows from the
-visibility list, pins each to the run the list reported, and cancels that run
-only, never the workflow's current run, which may be a successor. A workflow
+visibility list, pins each to the run the list reported, and asks that run to
+cancel, never the workflow's current run, which may be a successor. A workflow
 listed without a run ID is reported, not cancelled. A repeated page token, or
 a page that adds nothing new, stops the selection before any cancellation.
 Without `--yes` the confirmation is asked on stderr and one answer line is

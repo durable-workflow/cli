@@ -1579,11 +1579,11 @@
   },
   {
    "name": "batch:cancel",
-   "description": "Cancel the workflows a visibility query selects, with a resumable manifest",
-   "synopsis": "batch:cancel [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--query QUERY] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [--reason [REASON]] [--manifest MANIFEST] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json]",
+   "description": "Ask the workflows a visibility query selects to cancel, with a resumable manifest",
+   "synopsis": "batch:cancel [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--query QUERY] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [--reason [REASON]] [--cleanup-timeout [CLEANUP-TIMEOUT]] [--manifest MANIFEST] [--rate [RATE]] [--deadline DEADLINE] [-y|--yes] [--json]",
    "aliases": [],
    "hidden": false,
-   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection in a new private manifest\nbefore cancelling anything. Each run is cancelled with exactly one request\nand its outcome is recorded as it arrives. If the batch stops, resume it\nwith <comment>dw batch:resume</comment>: targets already done are never sent again, and a\ntarget whose outcome is unknown is reported for inspection, never resent.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:cancel --query='customer-42' --manifest=cancel-42.jsonl</info>\n  <info>dw batch:cancel --query='customer-42' --reason=offboarded --manifest=c.jsonl --yes --json</info>",
+   "help": "Select up to <comment>--limit</comment> workflows with a visibility query, pin each to the run\nthe listing reported, and record the selection in a new private manifest\nbefore cancelling anything. Each run is asked to cancel with exactly one request,\nas <comment>dw workflow:cancel</comment> does, and the answer is recorded as it arrives. If the batch stops, resume it\nwith <comment>dw batch:resume</comment>: targets already done are never sent again, and a\ntarget whose outcome is unknown is reported for inspection, never resent.\nThe manifest format and the recovery steps are described in\nhttps://github.com/durable-workflow/cli/blob/main/docs/batch-operations.md\n\n<comment>Examples:</comment>\n\n  <info>dw batch:cancel --query='customer-42' --manifest=cancel-42.jsonl</info>\n  <info>dw batch:cancel --query='customer-42' --reason=offboarded --manifest=c.jsonl --yes --json</info>",
    "definition": {
     "arguments": [],
     "options": {
@@ -1684,6 +1684,15 @@
       "is_value_required": false,
       "is_multiple": false,
       "description": "Cancellation reason",
+      "default": null
+     },
+     "cleanup-timeout": {
+      "name": "--cleanup-timeout",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Seconds the workflow has to clean up, 1 to 3600 (600 if omitted)",
       "default": null
      },
      "manifest": {
@@ -12033,11 +12042,11 @@
   },
   {
    "name": "workflow:cancel",
-   "description": "Close a workflow as cancelled",
-   "synopsis": "workflow:cancel [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--reason [REASON]] [--run-id [RUN-ID]] [--all-matching ALL-MATCHING] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [-y|--yes] [--json] [--] [<workflow-id>]",
+   "description": "Ask a workflow to cancel, so that it can clean up first",
+   "synopsis": "workflow:cancel [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--reason [REASON]] [--cleanup-timeout [CLEANUP-TIMEOUT]] [--run-id [RUN-ID]] [--all-matching ALL-MATCHING] [-t|--type [TYPE]] [--status [STATUS]] [-l|--limit [LIMIT]] [-y|--yes] [--json] [--] [<workflow-id>]",
    "aliases": [],
    "hidden": false,
-   "help": "Close the workflow run as cancelled immediately. Open tasks and timers are\ncancelled; workflow code does not resume to run cleanup. Arrange compensation\nbefore this command or use external reconciliation.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:cancel chk-42</info>\n  <info>dw workflow:cancel chk-42 --reason=\"user cancelled in UI\"</info>\n  <info>dw workflow:cancel chk-42 --run-id=01HZ...</info>\n  <info>dw workflow:cancel --all-matching='customer-42' --yes</info>",
+   "help": "Ask the workflow to cancel, as the SDKs do. Its code gets a cancellation error\nat the step it waits for, can clean up, for example refund a payment, and then\ncloses as cancelled. The command returns once the Server has recorded the\nrequest, not when the workflow has closed.\n\nIf the cleanup isn't finished after <comment>--cleanup-timeout</comment> seconds, the Server closes\nthe workflow as cancelled. Asking again doesn't extend that time.\nTo close a workflow at once, without cleanup, use <comment>workflow:terminate</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:cancel chk-42</info>\n  <info>dw workflow:cancel chk-42 --reason=\"user cancelled in UI\"</info>\n  <info>dw workflow:cancel chk-42 --cleanup-timeout=60</info>\n  <info>dw workflow:cancel chk-42 --run-id=01HZ...</info>\n  <info>dw workflow:cancel --all-matching='customer-42' --yes</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
@@ -12112,6 +12121,15 @@
       "description": "Cancellation reason",
       "default": null
      },
+     "cleanup-timeout": {
+      "name": "--cleanup-timeout",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Seconds the workflow has to clean up, 1 to 3600 (600 if omitted)",
+      "default": null
+     },
      "run-id": {
       "name": "--run-id",
       "shortcut": "",
@@ -12127,7 +12145,7 @@
       "accept_value": true,
       "is_value_required": true,
       "is_multiple": false,
-      "description": "Cancel every workflow matching a visibility query",
+      "description": "Ask every workflow matching a visibility query to cancel",
       "default": null
      },
      "type": {
@@ -14603,11 +14621,11 @@
   },
   {
    "name": "workflow:terminate",
-   "description": "Terminate a workflow immediately",
+   "description": "Close a workflow at once, without cleanup",
    "synopsis": "workflow:terminate [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--reason [REASON]] [--run-id [RUN-ID]] [--json] [--] <workflow-id>",
    "aliases": [],
    "hidden": false,
-   "help": "Force-stop a workflow. Unlike <comment>workflow:cancel</comment>,\ntermination does not give the workflow a chance to clean up \u2014 use it\nfor runaway or unreachable workflows.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:terminate chk-42 --reason=\"runaway loop\"</info>\n  <info>dw workflow:terminate chk-42 --run-id=01HZ...</info>",
+   "help": "Close the workflow as terminated at once. Its code doesn't run again, so it\ncan't clean up. Use it for a workflow that is stuck or out of control. To let\na workflow clean up first, use <comment>workflow:cancel</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:terminate chk-42 --reason=\"runaway loop\"</info>\n  <info>dw workflow:terminate chk-42 --run-id=01HZ...</info>",
    "definition": {
     "arguments": {
      "workflow-id": {

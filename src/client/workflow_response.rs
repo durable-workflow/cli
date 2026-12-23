@@ -7,12 +7,7 @@ use serde_json::{Map, Value};
 /// `control_plane` object into the response.
 pub fn normalize(mut body: Value, version: Option<&str>, path: &str) -> Result<Value, String> {
     let expected = compat::CONTROL_PLANE_VERSION;
-    if version != Some(expected) {
-        return Err(format!(
-            "Server error: the response for [{path}] has control-plane version [{}], not [{expected}].",
-            version.unwrap_or("missing")
-        ));
-    }
+    check_version(version, path)?;
     let contract = body
         .get("control_plane")
         .and_then(Value::as_object)
@@ -42,6 +37,40 @@ pub fn normalize(mut body: Value, version: Option<&str>, path: &str) -> Result<V
         "control_plane_version",
         Some(&Value::from(expected)),
     );
+    Ok(body)
+}
+
+fn check_version(version: Option<&str>, path: &str) -> Result<(), String> {
+    let expected = compat::CONTROL_PLANE_VERSION;
+    if version == Some(expected) {
+        return Ok(());
+    }
+    Err(format!(
+        "Server error: the response for [{path}] has control-plane version [{}], not [{expected}].",
+        version.unwrap_or("missing")
+    ))
+}
+
+/// Checks that an accepted cancellation request belongs to the workflow and
+/// run it was sent for, and adds the `outcome` that every command prints.
+pub fn cancellation(
+    mut body: Value,
+    version: Option<&str>,
+    workflow_id: &str,
+    run_id: Option<&str>,
+) -> Result<Value, String> {
+    let path = format!("/workflows/{workflow_id}/request-cancellation");
+    check_version(version, &path)?;
+    if body["accepted"] != true
+        || body["workflow_id"] != workflow_id
+        || run_id.is_some_and(|run_id| body["run_id"] != run_id)
+        || !body["cancellation_request"]["cleanup_deadline_at"].is_string()
+    {
+        return Err(format!(
+            "Server error: the response for [{path}] isn't an accepted cancellation of that workflow."
+        ));
+    }
+    body["outcome"] = Value::from("cancellation_requested");
     Ok(body)
 }
 

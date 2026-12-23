@@ -824,7 +824,7 @@ class EndToEndCases:
                 ("refused", {"signal": "go", "timeout_seconds": -1}, "The Server refused the step: HTTP 422"),
                 ("unknown", {"wait": 1}, "one step: activity, signal, sleep_seconds, complete or fail")):
             with self.subTest(workflow):
-                self.start_steps(workflow, step)
+                self.start_steps(workflow, {"sleep_seconds": 0}, step)
                 worker.wait_for(message)
                 # The run stays open for a corrected script, or until somebody cancels it.
                 self.cancel(workflow)
@@ -832,7 +832,7 @@ class EndToEndCases:
 
     def cancel(self, workflow):
         run = self.api("GET", f"/workflows/{workflow}")["run_id"]
-        self.api("POST", f"/workflows/{workflow}/runs/{run}/request-cancellation", {"cleanup_timeout_seconds": 300})
+        self.api("POST", f"/workflows/{workflow}/runs/{run}/cancel", {"cleanup_timeout_seconds": 300})
 
     def assert_cancelled(self, workflow):
         self.assertIn(f"{workflow} cancelled", self.client("result", workflow, code=1).stderr)
@@ -855,19 +855,20 @@ class EndToEndCases:
                 self.cancel(workflow)
                 self.assert_cancelled(workflow)
 
-    def test_a_cancellation_request_between_steps(self):
-        # Before the first step, and while handle() chooses it.
+    def test_a_cancellation_before_a_worker_and_between_steps(self):
+        # No worker has the first run, so it closes at once.
         self.start_steps("before", {"signal": "go"})
         self.cancel("before")
+        self.assertIn("before cancelled", self.client("result", "before", code=1).stderr)
+        # The second one is cancelled while handle() chooses the step after the signal.
         worker = self.edited("workflow", "slow", self.language.slow)
-        self.assert_cancelled("before")
         self.start_steps("during")
-        self.wait_for_event("during", "WorkflowStarted")
+        self.wait_for_event("during", "SignalWaitOpened")
+        self.client("signal", "during", "go")
         time.sleep(1)
         self.cancel("during")
         self.assert_cancelled("during")
-        # Server 3.74.0 refuses the step, and later ones take the task back.
-        self.assertRegex(worker.log(), "during: The Server refused the step|The step wasn't recorded")
+        self.assertIn("The step wasn't recorded", worker.log())
 
     def test_long_runs_and_large_results(self):
         self.start_edited()

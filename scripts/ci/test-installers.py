@@ -172,6 +172,28 @@ class ShellInstallerTest(unittest.TestCase):
         self.assertEqual("dw 2.0.0-rc.35", report["active_version"])
         self.assertIsNone(report["remediation"])
 
+    def test_an_install_outside_path_says_what_to_run(self):
+        self.release("latest/download", "2.0.0")
+        for name in ("bin", "it's here"):
+            with self.subTest(name):
+                directory = self.root / name
+                self.mocked()  # writes the fake curl
+                result = self.install(
+                    directory, [self.root / "tools", *SYSTEM_PATH],
+                    DURABLE_WORKFLOW_RELEASE_BASE_URL="https://releases.invalid/releases",
+                    MOCK_ROOT=str(self.releases), MOCK_LOG=str(self.root / "curl.log"))
+                self.assertEqual(1, result.returncode)
+                self.assertIn(f"dw 2.0.0 is installed: {directory}/dw", result.stdout)
+                self.assertIn("One more step", result.stderr)
+                for worrying in ("not found", "unavailable", "not ready", "warning"):
+                    self.assertNotIn(worrying, result.stdout + result.stderr)
+                commands = [line.strip() for line in result.stderr.splitlines() if line.startswith("    ")]
+                self.assertEqual(2, len(commands))
+                for command in commands:
+                    shell = subprocess.run(["/bin/sh", "-c", f"{command}\ndw --version"], capture_output=True,
+                                           text=True, env={"PATH": ":".join(SYSTEM_PATH)})
+                    self.assertEqual("dw 2.0.0\n", shell.stdout, command)
+
     def test_a_stale_shell_hash_is_reported_and_fixed_in_the_invoking_shell(self):
         script = """
 dw --version > "$OUT/before"

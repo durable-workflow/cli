@@ -289,10 +289,18 @@ async fn serve(settings: Settings, mut data: Data) -> Result<i32, CliError> {
     let listener = tokio::net::TcpListener::bind(settings.address)
         .await
         .map_err(|error| {
-            CliError::Failure(format!(
-                "Cannot bind development Server at {}: {error}",
-                settings.address
-            ))
+            if error.kind() == std::io::ErrorKind::AddrInUse {
+                CliError::Failure(format!(
+                    "Port {} is already in use, perhaps by a Server that you started earlier. \
+                     Stop that program, or choose another port with --port.",
+                    settings.address.port()
+                ))
+            } else {
+                CliError::Failure(format!(
+                    "Cannot bind development Server at {}: {error}",
+                    settings.address
+                ))
+            }
         })?;
     let address = listener
         .local_addr()

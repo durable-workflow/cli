@@ -457,7 +457,12 @@ fn base_recommendations(error: &CliError, context: &ErrorContext) -> Vec<Value> 
             help,
         )],
         CliError::Http { status, .. } => match status {
-            401 | 403 => vec![item(
+            401 => vec![item(
+                "auth.failed",
+                "Check the token. It comes from --token, DURABLE_WORKFLOW_AUTH_TOKEN, or the selected environment.",
+                context.doctor_command(),
+            )],
+            403 => vec![item(
                 "auth.failed",
                 "Check the selected environment, auth token source, and namespace permissions.",
                 context.doctor_command(),

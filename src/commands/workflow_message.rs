@@ -1031,6 +1031,8 @@ fn cli_fields(payload: &Map<String, Value>) -> Value {
 /// How often `--wait` polls, and how often JSON callers get a diagnostic.
 const WAIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const WAIT_DIAGNOSTIC_INTERVAL: Duration = Duration::from_secs(30);
+/// How long a run may wait before the text output looks for a missing worker.
+const WAIT_WORKER_GRACE: Duration = Duration::from_secs(4);
 
 pub fn start(context: &Context, input: &Input) -> Result<i32, CliError> {
     let info = context.preflight(false)?;
@@ -1135,6 +1137,7 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
     let workflow_id = php::to_string(started.get("workflow_id"));
     let path = format!("/workflows/{workflow_id}");
     let mut last_diagnostic: Option<Instant> = None;
+    let mut next_worker_check = Some(Instant::now() + WAIT_WORKER_GRACE);
     let describe = loop {
         let describe = context.workflow_get(&["workflows", &workflow_id], &[], &path)?;
         if is_terminal(&describe) {
@@ -1147,6 +1150,15 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
             }
         } else {
             formatter::write_out(".");
+            if next_worker_check.is_some_and(|at| Instant::now() >= at) {
+                next_worker_check = if no_worker_polls(context, &workflow_id) {
+                    formatter::writeln_out("");
+                    formatter::writeln_out(&no_worker_line(&describe));
+                    None
+                } else {
+                    Some(Instant::now() + WAIT_DIAGNOSTIC_INTERVAL)
+                };
+            }
         }
         std::thread::sleep(WAIT_POLL_INTERVAL);
     };
@@ -1187,6 +1199,28 @@ fn wait_for_terminal(context: &Context, started: &Value, json_mode: bool) -> Res
         ));
     }
     Ok(exit)
+}
+
+/// Whether the Server finds no worker for the run. An error counts as no:
+/// the wait itself goes on and reports what matters.
+fn no_worker_polls(context: &Context, workflow_id: &str) -> bool {
+    let path = format!("/workflows/{workflow_id}/debug");
+    context
+        .workflow_get(&["workflows", workflow_id, "debug"], &[], &path)
+        .ok()
+        .and_then(|debug| debug.get("findings").and_then(Value::as_array).cloned())
+        .is_some_and(|findings| {
+            findings.iter().any(|finding| {
+                finding.get("code").and_then(Value::as_str) == Some("no_active_pollers")
+            })
+        })
+}
+
+fn no_worker_line(describe: &Value) -> String {
+    format!(
+        "<comment>No worker takes tasks from the queue \"{}\". Start your worker, or check that it uses this queue. The workflow is kept until then.</comment>",
+        field(describe, "task_queue")
+    )
 }
 
 /// 2.x `emitWaitDiagnostic()`: one JSON line on stderr describing why the

@@ -29,7 +29,7 @@ import time
 import uuid
 from urllib.parse import quote
 
-from avro_json import call, envelope, persist, problem, unavailable
+from avro_json import call, envelope, log, persist, problem, unavailable
 
 TYPE = "{{type}}"
 QUEUE = "{{queue}}"
@@ -50,12 +50,17 @@ def start(workflow_id, arguments):
 def result(workflow_id):
     """Waits for the workflow to close and returns its result. The Server shows
     the keys of a map sorted here, whatever order the workflow wrote them in."""
+    waited = 0
     while True:
         status, answer = persist("GET", f"/workflows/{quote(workflow_id, safe='')}")
         if status != 200:
             raise Refused(problem(status, answer))
         if answer.get("is_terminal"):
             break
+        waited += 1
+        if waited == 5:
+            log("The workflow is still open. Do its workers run? "
+                f"This says what it waits for: dw debug workflow {workflow_id}")
         time.sleep(1)
     if answer["status"] != "completed":
         reason = (answer.get("failure") or {}).get("message") or answer.get("closed_reason")

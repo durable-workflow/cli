@@ -509,6 +509,12 @@ fn busy_port_refuses_before_creating_a_database() {
     let port = format!("--port={}", listener.local_addr().unwrap().port());
     let output = project.run(&["server:start-dev", &port]);
     assert_eq!(output.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("is already in use"), "{message}");
+    assert!(
+        message.contains("choose another port with --port"),
+        "{message}"
+    );
     assert!(!project.0.join("config/dev-server/database.sqlite").exists());
 }
 

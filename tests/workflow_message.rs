@@ -579,6 +579,53 @@ fn start_wait_polls_until_terminal_and_explains_the_wait_in_json() {
 }
 
 #[test]
+fn start_wait_says_once_that_no_worker_takes_the_queue() {
+    let scratch = Scratch::new();
+    let describe = |status: &str, bucket: &str| {
+        ok(json!({
+            "workflow_id": "chk-42",
+            "task_queue": "orders",
+            "status": status,
+            "status_bucket": bucket,
+            "control_plane": contract("describe", json!({})),
+        }))
+    };
+    let server = Server::new(vec![
+        ok(json!({
+            "workflow_id": "chk-42",
+            "run_id": "run-1",
+            "outcome": "started_new",
+            "control_plane": contract("start", json!({})),
+        })),
+        describe("pending", "running"),
+        describe("pending", "running"),
+        describe("pending", "running"),
+        ok(json!({
+            "run_id": "run-1",
+            "findings": [{"severity": "warning", "code": "no_active_pollers", "message": "No pollers."}],
+            "control_plane": contract("debug", json!({})),
+        })),
+        describe("pending", "running"),
+        describe("completed", "completed"),
+    ]);
+    let output = scratch.run(
+        &server.url,
+        &[
+            "workflow:start",
+            "-t",
+            "orders.Checkout",
+            "-w",
+            "chk-42",
+            "--wait",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = "No worker takes tasks from the queue \"orders\". Start your worker";
+    assert_eq!(text.matches(line).count(), 1, "{text}");
+}
+
+#[test]
 fn query_posts_input_without_a_key_and_prints_the_result() {
     let scratch = Scratch::new();
     let server = Server::new(vec![ok(json!({

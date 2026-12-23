@@ -363,23 +363,45 @@ if [ "$OUTPUT_MODE" = "json" ]; then
         "$active_version_json" \
         "$remediation_json"
 else
-    printf 'Installed path: %s\n' "$installed_path"
-    printf 'Resolved active path: %s\n' "${active_path:-not found}"
-    printf 'Installed version: %s\n' "${installed_version:-unavailable}"
-    printf 'Active version: %s\n' "${active_version:-unavailable}"
+    # "dw 2.41.0 (commit ..., built ...)" -> "dw 2.41.0"
+    short_version=$(printf '%s\n' "$installed_version" | awk '{ print $1, $2 }')
+    print_command() { printf '\n    %s\n\n' "$1" >&2; }
+
+    # The plain form is easier to read. Unusual directory names need the quoted one.
+    path_line="$persistent_shell_line"
+    case "$remediation_shell_name:$INSTALL_DIR" in
+        fish:*|*:*[!A-Za-z0-9_./-]*) ;;
+        *) path_line="export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+    esac
 
     case "$install_status" in
-        ready)
-            info "Installation ready: ordinary $BIN_NAME invocations use the installed release."
-            ;;
-        shell-cache-refresh-required)
-            warn "Installation is not ready: the invoking $parent_shell_label shell may still cache the pre-install $BIN_NAME path."
-            printf 'For this %s shell, run:\n    %s\n' "$parent_shell_label" "$current_shell_command" >&2
+        installed-version-unavailable)
+            warn "$installed_path is installed, but it doesn't run on this machine. To see why, run: $installed_path --version"
             ;;
         *)
-            warn "Installation is not ready: ordinary $BIN_NAME invocations do not select the installed release ($install_status)."
-            printf 'For this %s shell, run:\n    %s\n' "$parent_shell_label" "$current_shell_command" >&2
-            printf 'For new %s shells, add this exact line to %s:\n    %s\n' "$parent_shell_label" "$shell_profile" "$persistent_shell_line" >&2
+            info "$short_version is installed: $installed_path"
+            ;;
+    esac
+
+    case "$install_status" in
+        ready|installed-version-unavailable)
+            ;;
+        not-on-path)
+            printf "One more step: your shell doesn't look in that directory yet. Run this now:\n" >&2
+            if [ "$remediation_shell_name" = "fish" ]; then print_command "$current_shell_command"; else print_command "$path_line"; fi
+            printf 'For new terminals, add this line to %s:\n' "$shell_profile" >&2
+            print_command "$path_line"
+            ;;
+        shell-cache-refresh-required)
+            printf 'One more step: your shell still remembers the old %s in %s. Run this now:\n' "$BIN_NAME" "$active_path" >&2
+            print_command "$current_shell_command"
+            ;;
+        *)
+            printf 'One more step: your shell finds another %s first: %s (%s). Run this now:\n' \
+                "$BIN_NAME" "$active_path" "${active_version:-unknown version}" >&2
+            print_command "$current_shell_command"
+            printf 'For new terminals, add this line to %s:\n' "$shell_profile" >&2
+            print_command "$path_line"
             ;;
     esac
 fi

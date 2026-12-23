@@ -18,12 +18,12 @@ class BuildWorkflowTest(unittest.TestCase):
         self.jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
         self.gate = self.jobs['target-branch-qualification']
 
-    def test_the_rust_job_compares_every_parity_case(self):
-        run = '\n'.join(step.get('run', '') for step in self.jobs['rust']['steps'])
-        self.assertIn('python3 parity/parity.py --verbose', run)
-        self.assertIn('parity.py --server-cases-only',
-                      '\n'.join(step.get('run', '') for step in self.jobs['rust-live-parity']['steps']))
-        self.assertNotIn('--ignored', run)
+    def test_the_tests_run(self):
+        runs = {name: '\n'.join(step.get('run', '') for step in job['steps'])
+                for name, job in self.jobs.items() if 'steps' in job}
+        self.assertIn('cargo test --locked', runs['rust'])
+        self.assertNotIn('--ignored', runs['rust'])
+        self.assertIn('test_published_servers.py', runs['published-servers'])
 
     def test_required_gate_includes_every_job(self):
         self.assertEqual(set(self.jobs) - {'target-branch-qualification'}, set(self.gate['needs']))

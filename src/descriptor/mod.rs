@@ -294,16 +294,15 @@ impl ApplicationView {
         let mut namespaces: Vec<NamespaceView> = Vec::new();
         let mut commands = Vec::new();
         for (name, entry) in names {
+            if entry.hidden && !show_hidden {
+                continue;
+            }
             let key = namespace_key(&name);
             if namespaces.last().is_none_or(|current| current.id != key) {
-                // Symfony keeps the namespace even when all its commands are hidden.
                 namespaces.push(NamespaceView {
                     id: key,
                     names: vec![],
                 });
-            }
-            if entry.hidden && !show_hidden {
-                continue;
             }
             if name == entry.name {
                 commands.push(entry);

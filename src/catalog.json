@@ -1,5 +1,4 @@
 {
- "source": "dw 2.3.5",
  "commands": [
   {
    "name": "_complete",
@@ -408,7 +407,7 @@
   {
    "name": "doctor",
    "description": "Diagnose the resolved dw connection and server compatibility state",
-   "synopsis": "doctor [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT]",
+   "synopsis": "doctor [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json]",
    "aliases": [],
    "hidden": false,
    "help": "Dump the resolved CLI version, server URL, namespace, profile, token source,\nTLS verification mode, and server compatibility metadata from /api/cluster/info.\n\n<comment>Examples:</comment>\n\n  <info>dw doctor</info>\n  <info>dw doctor --env=prod --output=json</info>",
@@ -468,6 +467,15 @@
       "is_multiple": false,
       "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
       "default": "table"
+     },
+     "json": {
+      "name": "--json",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Output as JSON",
+      "default": false
      },
      "help": {
       "name": "--help",
@@ -1047,7 +1055,7 @@
   {
    "name": "watch",
    "description": "Watch long-running resources and print state changes",
-   "synopsis": "watch [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--run-id [RUN-ID]] [-i|--interval [INTERVAL]] [--max-polls [MAX-POLLS]] [--] <resource> <id>",
+   "synopsis": "watch [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--run-id [RUN-ID]] [-i|--interval [INTERVAL]] [--max-polls [MAX-POLLS]] [--] <resource> <id>",
    "aliases": [],
    "hidden": false,
    "help": "Watch a workflow until it reaches a terminal state. The command polls the\nworkflow describe endpoint and prints only fields that changed since the\nprevious poll.\n\n<comment>Examples:</comment>\n\n  <info>dw watch workflow chk-42</info>\n  <info>dw watch workflow chk-42 --run-id=01HZ...</info>\n  <info>dw watch workflow chk-42 --interval=5 --max-polls=60</info>",
@@ -1122,6 +1130,15 @@
       "is_multiple": false,
       "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
       "default": "table"
+     },
+     "json": {
+      "name": "--json",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Output as JSON",
+      "default": false
      },
      "run-id": {
       "name": "--run-id",
@@ -1230,7 +1247,7 @@
    "description": "Poll for one activity task",
    "synopsis": "activity-task:poll [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--task-queue TASK-QUEUE] [--build-id [BUILD-ID]] [--poll-request-id [POLL-REQUEST-ID]] [--registration-token REGISTRATION-TOKEN] [--json] [--] <worker-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Poll the worker protocol directly for one activity task. This is intended\nfor diagnostics and smoke tests; production workers should use an SDK.\nFinish the leased attempt with <comment>dw activity:complete</comment> or\n<comment>dw activity:fail</comment>, passing its task ID, attempt ID, the worker ID\nas <comment>--lease-owner</comment>, and the worker's registration token.\n\nWith <comment>--registration-token</comment>, or <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>,\nthe poll also carries the worker's registration token. Completing,\nfailing or paging the leased task needs it on Native Server 3.50.0 and later.\n\n<comment>Examples:</comment>\n\n  <info>dw activity-task:poll cli-worker --task-queue=orders</info>\n  <info>dw activity-task:poll cli-worker --task-queue=orders --registration-token=$TOKEN --json</info>",
    "definition": {
     "arguments": {
@@ -1423,7 +1440,7 @@
    "description": "Complete an activity task externally",
    "synopsis": "activity:complete [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner [LEASE-OWNER]] [--registration-token REGISTRATION-TOKEN] [--json] [-i|--input [INPUT]] [--input-file [INPUT-FILE]] [--input-encoding [INPUT-ENCODING]] [--] <task-id> <attempt-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Complete an activity from outside the worker process. Supply the leased\n<comment>activity_attempt_id</comment> so the server can validate ownership\nand enforce the at-most-one terminal outcome per attempt. If the attempt\nhas already settled (for example, a redelivery recorded completion\nfirst), the server returns <comment>recorded=false</comment> with a reason\ncode \u2014 that is the redelivery path, not a failure.\n\nThe result is JSON, which dw encodes as an Avro payload envelope, as the\nSDKs do; without input the activity returns null. An explicit\n<comment>{\"codec\":\"avro\",\"blob\":\"...\"}</comment> envelope is sent unchanged.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:complete act-123 att-456 --input='{\"ok\":true}'</info>\n  <info>dw activity:complete act-123 att-456 --input-file=result.json --json</info>\n  <info>dw activity:complete act-123 att-456 --lease-owner=cli-worker --registration-token=$TOKEN --input='{\"ok\":true}'</info>",
    "definition": {
     "arguments": {
@@ -1789,7 +1806,7 @@
    "description": "Fail an activity task externally",
    "synopsis": "activity:fail [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner [LEASE-OWNER]] [-m|--message MESSAGE] [-t|--type [TYPE]] [--failure-kind FAILURE-KIND] [--retryable] [--non-retryable] [--timeout-type TIMEOUT-TYPE] [--cancelled] [--malformed-output] [--details DETAILS] [--registration-token REGISTRATION-TOKEN] [--json] [--] <task-id> <attempt-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Fail an activity from outside the worker process. Activity attempts are\nat-least-once; each retry runs as a fresh attempt with a new\n<comment>activity_attempt_id</comment> while the\n<comment>activity_execution_id</comment> stays stable across the retry\nchain. <comment>--non-retryable</comment> tells the server to skip the\nretry policy and surface the failure to the workflow immediately. If the\nnamed <comment>activity_attempt_id</comment> has already settled, the\nserver returns <comment>recorded=false</comment> with a reason \u2014 that is\nredelivery, not a failure to fail.\n\n<comment>--details</comment> attaches structured failure details. dw encodes the JSON\nas an Avro payload envelope, as the SDKs do; an explicit\n<comment>{\"codec\":\"avro\",\"blob\":\"...\"}</comment> envelope is sent unchanged.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw activity:fail act-123 att-456 -m \"upstream returned 500\"</info>\n  <info>dw activity:fail act-123 att-456 -m \"bad input\" -t ValidationError --non-retryable</info>\n  <info>dw activity:fail act-123 att-456 -m \"card declined\" --details='{\"code\":\"card_declined\"}' --non-retryable</info>",
    "definition": {
     "arguments": {
@@ -5578,7 +5595,7 @@
    "description": "Complete a leased routed workflow query task",
    "synopsis": "query-task:complete [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner LEASE-OWNER] [--result RESULT] [--registration-token REGISTRATION-TOKEN] [--json] [--] <query-task-id> <attempt>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Complete a routed workflow query task through the worker protocol. The result\noption is parsed from JSON. As the SDKs do, dw sends the JSON result and its\nAvro payload envelope, encoded with the sole v2 payload codec; JSON is never\nsent as a workflow payload codec. An explicit\n<comment>{\"codec\":\"avro\",\"blob\":\"...\"}</comment> envelope is sent as the result envelope.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw query-task:complete query-123 1 --lease-owner=cli-worker --result='{\"ready\":true}'</info>\n  <info>dw query-task:complete query-123 1 --lease-owner=cli-worker --result='42' --json</info>",
    "definition": {
     "arguments": {
@@ -5768,7 +5785,7 @@
    "description": "Fail a leased routed workflow query task",
    "synopsis": "query-task:fail [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner LEASE-OWNER] [-m|--message MESSAGE] [--reason REASON] [-t|--type [TYPE]] [--stack-trace [STACK-TRACE]] [--registration-token REGISTRATION-TOKEN] [--json] [--] <query-task-id> <attempt>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Report a routed workflow query-task failure through the worker protocol. Use a\nstable reason so callers and agents can distinguish unknown queries, decode\nfailures, and runtime errors.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw query-task:fail query-123 1 --lease-owner=cli-worker --message=\"unknown query\"</info>\n  <info>dw query-task:fail query-123 1 --message=\"decode failed\" --reason=decode_failure --type=DecodeError --json</info>",
    "definition": {
     "arguments": {
@@ -5985,7 +6002,7 @@
    "description": "Poll and lease one routed workflow query task",
    "synopsis": "query-task:poll [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--task-queue TASK-QUEUE] [--json] [--] <worker-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Poll the worker protocol directly for one routed workflow query task. This is\nintended for diagnostics and CLI/SDK parity checks; production workers should\nuse an SDK.\n\n<comment>Examples:</comment>\n\n  <info>dw query-task:poll cli-worker --task-queue=orders</info>\n  <info>dw query-task:poll cli-worker --task-queue=orders --json</info>",
    "definition": {
     "arguments": {
@@ -8909,7 +8926,7 @@
   {
    "name": "server:health",
    "description": "Check the health of the Durable Workflow server",
-   "synopsis": "server:health [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT]",
+   "synopsis": "server:health [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json]",
    "aliases": [],
    "hidden": false,
    "help": "Check server health and exit with <comment>NETWORK (3)</comment> if the\nserver is unreachable.\n\n<comment>Examples:</comment>\n\n  <info>dw server:health</info>\n  <info>dw server:health --server=http://localhost:8080</info>",
@@ -8969,6 +8986,15 @@
       "is_multiple": false,
       "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
       "default": "table"
+     },
+     "json": {
+      "name": "--json",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Output as JSON",
+      "default": false
      },
      "help": {
       "name": "--help",
@@ -9048,7 +9074,7 @@
   {
    "name": "server:info",
    "description": "Display server version, capabilities, and role topology",
-   "synopsis": "server:info [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT]",
+   "synopsis": "server:info [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json]",
    "aliases": [
     "cluster:info"
    ],
@@ -9110,6 +9136,15 @@
       "is_multiple": false,
       "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
       "default": "table"
+     },
+     "json": {
+      "name": "--json",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Output as JSON",
+      "default": false
      },
      "help": {
       "name": "--help",
@@ -12905,7 +12940,7 @@
    "description": "Report a registered worker alive",
    "synopsis": "worker:heartbeat [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--interval INTERVAL] [--registration-token REGISTRATION-TOKEN] [--json] [--] <worker-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Report a worker registered with <comment>dw worker:register</comment> alive, so the\nServer keeps offering it tasks. The Server stops offering tasks to a\nregistration that has not reported for its stale window, 30 seconds by\ndefault; the acknowledgement shows the window. Native Server 3.50.0 and\nlater refuse a heartbeat without the worker's current registration token:\npass it with <comment>--registration-token</comment>, or set\n<comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\nWith <comment>--interval</comment> the command sends a heartbeat every that many seconds\nuntil it is interrupted or a heartbeat is refused, and reports that cadence\nto the Server. Run it in the background while you drive the worker by hand: only the\nfirst acknowledgement is printed, and a refused heartbeat ends the command\nwith its error. With <comment>--json</comment> every acknowledgement is printed, one JSON\ndocument per line.\n\n<comment>Examples:</comment>\n\n  <info>dw worker:heartbeat cli-worker</info>\n  <info>dw worker:heartbeat cli-worker --registration-token=$TOKEN --json</info>\n  <info>dw worker:heartbeat cli-worker --interval=10 &</info>",
    "definition": {
     "arguments": {
@@ -13246,7 +13281,7 @@
    "description": "Register a diagnostic worker with the server",
    "synopsis": "worker:register [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--task-queue TASK-QUEUE] [--runtime RUNTIME] [--sdk-version [SDK-VERSION]] [--build-id [BUILD-ID]] [--workflow-type [WORKFLOW-TYPE]] [--activity-type [ACTIVITY-TYPE]] [--max-workflow-tasks [MAX-WORKFLOW-TASKS]] [--max-activity-tasks [MAX-ACTIVITY-TASKS]] [--capability [CAPABILITY]] [--json] [--] [<worker-id>]",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Register a worker identity for direct worker-protocol diagnostics. Real SDK\nworkers register automatically; this command is useful when smoke-testing\ntask routing, leases, and workflow-task completion from the CLI.\n\nThe <comment>--build-id</comment> option names the compatibility marker this\ndiagnostic worker advertises as part of its supported set. Markers are\nopaque strings; the engine performs exact-string equality and the\nworkers-only <comment>*</comment> wildcard only, so a diagnostic worker\nregistered without <comment>--build-id</comment> sees only runs that were\nstamped with no required marker. Reserve the wildcard for single-build\nfleets and test harnesses \u2014 runs themselves are never stamped with\n<comment>*</comment>.\n\nThe response's <comment>registration_token</comment> proves this worker's task\nleases. Native Server 3.50.0 and later refuse lease requests without it:\npass it to the task commands with <comment>--registration-token</comment> or\n<comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>. Registering again replaces it.\n\n<comment>--capability</comment> declares a worker capability; repeat it for more.\nDeclare <comment>query_tasks</comment> to have routed workflow queries offered to\n<comment>dw query-task:poll</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw worker:register cli-worker --task-queue=orders --workflow-type=orders.Checkout</info>\n  <info>dw worker:register py-worker --runtime=python --activity-type=email.send --json</info>\n  <info>dw worker:register cli-2026-04-17 --task-queue=orders --build-id=build-2026-04-17</info>\n  <info>export DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN=$(dw worker:register cli-worker --task-queue=orders --capability=query_tasks --json | jq -r .registration_token)</info>",
    "definition": {
     "arguments": {
@@ -16783,7 +16818,7 @@
    "description": "Complete a leased workflow task",
    "synopsis": "workflow-task:complete [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner LEASE-OWNER] [--complete-result [COMPLETE-RESULT]] [--command [COMMAND]] [--registration-token REGISTRATION-TOKEN] [--json] [--] <task-id> <attempt>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Complete a leased workflow task through the worker protocol. By default the\ncommand emits a single <comment>complete_workflow</comment> command; pass\n<comment>--command</comment> for lower-level SDK command payloads.\n<comment>--complete-result</comment> is the workflow result as JSON; without it the\nworkflow returns null. dw encodes it, and the payloads in each\n<comment>--command</comment> (results, activity and child arguments, memo entries), as\nAvro payload envelopes, as the SDKs do. An explicit\n<comment>{\"codec\":\"avro\",\"blob\":\"...\"}</comment> envelope, or a base64 Avro blob string,\nis sent unchanged.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow-task:complete task-123 1 --lease-owner=cli-worker</info>\n  <info>dw workflow-task:complete task-123 1 --lease-owner=cli-worker --complete-result='{\"total\":42}'</info>\n  <info>dw workflow-task:complete task-123 1 --lease-owner=cli-worker --command='{\"type\":\"schedule_activity\",\"activity_type\":\"orders.charge\",\"arguments\":[\"order-42\"],\"queue\":\"orders\"}'</info>\n  <info>dw workflow-task:complete task-123 1 --command='{\"type\":\"fail_workflow\",\"message\":\"boom\"}' --json</info>\n  <info>dw workflow-task:complete task-123 1 --lease-owner=cli-worker --registration-token=$TOKEN --command='{\"type\":\"fail_workflow\",\"message\":\"boom\"}'</info>",
    "definition": {
     "arguments": {
@@ -16982,7 +17017,7 @@
    "description": "Fail a leased workflow task",
    "synopsis": "workflow-task:fail [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner LEASE-OWNER] [-m|--message MESSAGE] [-t|--type [TYPE]] [--stack-trace [STACK-TRACE]] [--registration-token REGISTRATION-TOKEN] [--json] [--] <task-id> <attempt>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Report a worker-side failure for the named workflow-task attempt through\nthe worker protocol. Workflow tasks are replayed deterministically,\nnot retried against application logic, so this records that the worker\ncould not durably commit the decision \u2014 the engine replays the same\nhistory into a fresh task. It is distinct from completing a task with\na workflow-level fail_workflow command, which writes WorkflowFailed\ninto the run.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow-task:fail task-123 1 --lease-owner=cli-worker --message=\"replay mismatch\"</info>\n  <info>dw workflow-task:fail task-123 1 --message=\"bad command\" --type=NonDeterminism --stack-trace=trace.txt --json</info>",
    "definition": {
     "arguments": {
@@ -17190,7 +17225,7 @@
    "description": "Fetch the next history page for a leased workflow task",
    "synopsis": "workflow-task:history [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--lease-owner LEASE-OWNER] [--attempt ATTEMPT] [--registration-token REGISTRATION-TOKEN] [--json] [--] <task-id> <page-token>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Fetch additional workflow history for a leased workflow task when the initial\npoll response includes a next_history_page_token. This is a worker-protocol\ndiagnostic command for SDK parity and smoke testing.\n\nNative Server 3.50.0 and later refuse this request unless it carries the\nlease owner's current worker registration token. Pass the\n<comment>registration_token</comment> that <comment>dw worker:register</comment> returned with\n<comment>--registration-token</comment>, or set <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow-task:history task-123 page-2 --lease-owner=cli-worker --attempt=1</info>\n  <info>dw workflow-task:history task-123 page-2 --lease-owner=cli-worker --attempt=1 --json</info>",
    "definition": {
     "arguments": {
@@ -17380,7 +17415,7 @@
    "description": "Poll and lease one workflow task",
    "synopsis": "workflow-task:poll [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--task-queue TASK-QUEUE] [--build-id [BUILD-ID]] [--poll-request-id [POLL-REQUEST-ID]] [--history-page-size [HISTORY-PAGE-SIZE]] [--accept-history-encoding [ACCEPT-HISTORY-ENCODING]] [--registration-token REGISTRATION-TOKEN] [--json] [--] <worker-id>",
    "aliases": [],
-   "hidden": false,
+   "hidden": true,
    "help": "Poll the worker protocol directly for one workflow task. This is intended\nfor diagnostics and smoke tests; production workers should use an SDK.\n\nWith <comment>--registration-token</comment>, or <comment>DURABLE_WORKFLOW_WORKER_REGISTRATION_TOKEN</comment>,\nthe poll also carries the worker's registration token. Completing,\nfailing or paging the leased task needs it on Native Server 3.50.0 and later.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow-task:poll cli-worker --task-queue=orders</info>\n  <info>dw workflow-task:poll cli-worker --task-queue=orders --history-page-size=100 --json</info>",
    "definition": {
     "arguments": {

@@ -89,7 +89,7 @@ jobs:
           node --test scripts/ci/test-maintenance-advisories.js
 
   rust:
-    name: Rust CLI (unit tests and 2.x parity)
+    name: Rust CLI (unit tests)
     needs: [action-policy]
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
@@ -122,15 +122,9 @@ jobs:
         env:
           DW_REQUIRE_COMPLETION_SHELLS: '1'
       - run: cargo build --locked
-      - name: Fetch the pinned 2.x reference CLI
-        run: parity/fetch-reference.sh
-      - name: Compare against the 2.x CLI
-        run: |
-          python3 -m unittest discover -s parity -p 'test_*.py'
-          python3 parity/parity.py --verbose
 
-  rust-live-parity:
-    name: Rust CLI (2.x parity against published Servers)
+  published-servers:
+    name: Rust CLI (against published Servers)
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -150,25 +144,8 @@ jobs:
         with:
           toolchain: 1.99.0
       - run: cargo build --locked
-      - name: Fetch the pinned 2.x reference CLI
-        run: parity/fetch-reference.sh
-      - name: Start the published PHP and native Servers
-        # Compose files are checksum-verified and images pinned by digest
-        # (parity/servers.json).
-        env:
-          DW_PARITY_TOKEN: parity-token
-        run: echo "DW_PARITY_SERVERS=$(parity/start-servers.sh)" >> "$GITHUB_ENV"
-      - name: Compare against the 2.x CLI on both Servers
-        env:
-          DW_PARITY_TOKEN: parity-token
-        run: python3 parity/parity.py --server-cases-only --verbose
-      - name: Run the batch commands against each Server (cli#60)
-        env:
-          DW_PARITY_TOKEN: parity-token
-        run: python3 parity/live_batch.py
-      - name: Stop the Servers
-        if: always()
-        run: parity/start-servers.sh down
+      - name: Run the everyday and the batch commands against each Server
+        run: python3 scripts/ci/test_published_servers.py --dw target/debug/dw --verbose
 
   native-server-pin:
     name: Embedded Native Server pin
@@ -218,7 +195,7 @@ jobs:
   target-branch-qualification:
     name: Target branch qualification
     if: ${{ always() && github.server_url == 'https://github.com' }}
-    needs: [action-policy, release-contracts, rust, rust-live-parity, scaffold, native-server-pin]
+    needs: [action-policy, release-contracts, rust, published-servers, scaffold, native-server-pin]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -232,12 +209,12 @@ jobs:
         env:
           CONTRACTS_RESULT: ${{ needs.release-contracts.result }}
           RUST_RESULT: ${{ needs.rust.result }}
-          RUST_LIVE_PARITY_RESULT: ${{ needs.rust-live-parity.result }}
+          PUBLISHED_SERVERS_RESULT: ${{ needs.published-servers.result }}
           SCAFFOLD_RESULT: ${{ needs.scaffold.result }}
           NATIVE_SERVER_PIN_RESULT: ${{ needs.native-server-pin.result }}
         run: |
           test "$CONTRACTS_RESULT" = success
           test "$RUST_RESULT" = success
-          test "$RUST_LIVE_PARITY_RESULT" = success
+          test "$PUBLISHED_SERVERS_RESULT" = success
           test "$SCAFFOLD_RESULT" = success
           test "$NATIVE_SERVER_PIN_RESULT" = success

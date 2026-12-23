@@ -4,9 +4,8 @@
 //! `DumpCompletionCommand`, `CompleteCommand`, `CompletionInput` and the
 //! shell outputs.
 //!
-//! 2.x has no input-dependent completers: every suggested value is a fixed
-//! list, recorded from the 2.x CLI in `completion.json`
-//! (`parity/update-completion.sh`).
+//! Command names come from the catalog. `completion.json` holds the fixed
+//! values of options and arguments.
 
 use super::completion_log;
 use crate::catalog;
@@ -580,17 +579,36 @@ enum Suggestion<'a> {
     Option(&'a Opt),
 }
 
-fn suggested_values(command: &str, kind: &str, name: &str) -> Vec<String> {
-    tables()["values"][command][kind][name]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
+/// Every visible command and alias with its description.
+fn visible_commands() -> impl Iterator<Item = (&'static str, &'static str)> {
+    catalog::all()
+        .iter()
+        .filter(|entry| !entry.hidden)
+        .flat_map(|entry| {
+            std::iter::once(&entry.name)
+                .chain(&entry.aliases)
+                .map(|name| (name.as_str(), entry.description.as_str()))
         })
-        .unwrap_or_default()
+}
+
+/// The values to offer for an option or argument. `completion.json` holds
+/// the fixed lists; names come from the catalog.
+fn suggested_values(command: &str, kind: &str, name: &str) -> Vec<String> {
+    if let Some(items) = tables()["values"][command][kind][name].as_array() {
+        return items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+    }
+    match (command, kind, name) {
+        (_, "options", "output") => ["table", "json", "jsonl"].map(str::to_string).to_vec(),
+        ("help", "arguments", "command_name") => visible_commands()
+            .map(|(name, _)| name.to_string())
+            .collect(),
+        ("list", "arguments", "namespace") => crate::lookup::namespaces(),
+        _ => vec![],
+    }
 }
 
 fn render(shell: &str, suggestions: &[Suggestion]) {
@@ -716,12 +734,12 @@ fn run_complete(input: &Input) -> Result<i32, String> {
             if completion.completion_type == CompletionType::ArgumentValue
                 && completion.completion_name.as_deref() == Some("command")
             {
-                for item in tables()["application"].as_array().into_iter().flatten() {
-                    suggestions.push(Suggestion::Value {
-                        value: item["value"].as_str().unwrap_or_default().to_string(),
-                        description: item["description"].as_str().unwrap_or_default().to_string(),
-                    });
-                }
+                suggestions.extend(visible_commands().map(|(value, description)| {
+                    Suggestion::Value {
+                        value: value.to_string(),
+                        description: description.to_string(),
+                    }
+                }));
             } else if completion.completion_type == CompletionType::OptionName {
                 definition = application;
                 suggestions.extend(definition.opts.iter().map(Suggestion::Option));
@@ -809,6 +827,31 @@ mod tests {
             (first.completion_type, first.completion_name.as_deref()),
             (CompletionType::ArgumentValue, Some("command"))
         );
+    }
+
+    #[test]
+    fn every_visible_command_is_offered() {
+        let offered: Vec<&str> = visible_commands().map(|(name, _)| name).collect();
+        for name in [
+            "batch:cancel",
+            "task-queue:pause-activities",
+            "workflows:list",
+        ] {
+            assert!(offered.contains(&name), "{name}");
+        }
+        for name in ["_complete", "workflow-task:poll", "worker:register"] {
+            assert!(!offered.contains(&name), "{name}");
+        }
+        assert_eq!(
+            suggested_values("help", "arguments", "command_name"),
+            offered
+        );
+        let formats = suggested_values("batch:cancel", "options", "output");
+        assert_eq!(formats, ["table", "json", "jsonl"]);
+        // A table for a command that is gone would never be read.
+        for command in tables()["values"].as_object().unwrap().keys() {
+            assert!(catalog::entry(command).is_some(), "{command}");
+        }
     }
 
     #[test]

@@ -41,11 +41,11 @@ QUEUE='{{queue}}'
 # takes. A signal that arrives before its step isn't lost. The result of
 # sleep_seconds is null, so count the results to see which steps are done.
 #
-# max_attempts in retry_policy says how often an activity is tried. Use 1 for
-# work that must not happen twice, such as a payment. With
-# heartbeat_timeout, a worker that was killed is noticed after that many seconds,
-# and without it after about five minutes. When an activity fails for good, the
-# workflow fails with its message.
+# An activity is tried until it succeeds or gives up. When it gives up, the
+# workflow fails with its message. For work that must not happen twice, add
+# "retry_policy": {"max_attempts": 1} to its step. With heartbeat_timeout, a
+# worker that was killed is noticed after that many seconds, and without it after
+# about five minutes.
 #
 # Decide only from $1, and finish within seconds. Leave the real work, such as
 # HTTP requests, to activities. handle() runs again for the steps that are done,
@@ -53,8 +53,7 @@ QUEUE='{{queue}}'
 # open: it then stops until they are back.
 handle() {
   case $(jq '.results | length' <<<"$1") in
-    0) jq -c '{activity: "greet", arguments: .arguments, heartbeat_timeout: 10,
-         retry_policy: {max_attempts: 3, backoff_seconds: [1, 10]}}' <<<"$1" ;;
+    0) jq -c '{activity: "greet", arguments: .arguments, heartbeat_timeout: 10}' <<<"$1" ;;
     *) jq -c '{complete: .results[0]}' <<<"$1" ;;
   esac
 }

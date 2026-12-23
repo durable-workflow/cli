@@ -138,7 +138,9 @@ pub(crate) fn failure_line(result: &Value) -> Option<String> {
 /// Why the last attempt of an open activity failed, and when the Server
 /// offers the next one.
 pub(crate) fn last_failure(activity: &Value) -> Option<String> {
-    let failure = activity.get("last_failure").filter(|failure| failure.is_object())?;
+    let failure = activity
+        .get("last_failure")
+        .filter(|failure| failure.is_object())?;
     let field = |name: &str| {
         failure
             .get(name)

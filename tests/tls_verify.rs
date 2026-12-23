@@ -258,3 +258,43 @@ fn profile_false_skips_verification_and_flag_true_overrides_it() {
     assert_ne!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(server.served(), served);
 }
+
+#[test]
+fn a_profile_turns_verification_off_only_for_its_own_server() {
+    let scratch = Scratch::new();
+    let (own, other) = (SelfSignedServer::start(), SelfSignedServer::start());
+    let set = scratch.run(
+        &[
+            "env:set",
+            "self-signed",
+            "--server",
+            &own.url,
+            "--tls-verify=false",
+            "--make-default",
+        ],
+        &[],
+    );
+    assert_eq!(set.status.code(), Some(0), "{set:?}");
+    let slash = format!("{}/", own.url);
+    let output = scratch.run(&["server:health", "--server", &slash], &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let named = ["server:health", "--env=self-signed", "--server", &other.url];
+    let variable = [("DURABLE_WORKFLOW_SERVER_URL", other.url.as_str())];
+    for (args, env) in [(&named[..], &[][..]), (&["server:health"], &variable)] {
+        let output = scratch.run(args, env);
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("invalid peer certificate"), "{text}");
+        assert!(text.contains("[self-signed]"), "{text}");
+        assert!(text.contains("pass --tls-verify=false"), "{text}");
+    }
+    assert_eq!(other.served(), 0);
+
+    let given = [&named[..], &["--tls-verify=false"]].concat();
+    let output = scratch.run(&given, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let env = [variable[0], ("DURABLE_WORKFLOW_TLS_VERIFY", "false")];
+    let output = scratch.run(&["server:health"], &env);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}

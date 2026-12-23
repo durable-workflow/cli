@@ -72,6 +72,20 @@ impl Context {
         if !connection.tls_verify {
             warn_tls_verification_disabled(&connection.server);
         }
+        if let Some(profile) = connection
+            .profile
+            .as_ref()
+            .filter(|_| connection.token_withheld)
+        {
+            warn_token_withheld(&profile.name, &connection.server);
+        }
+        if let Some(profile) = connection
+            .profile
+            .as_ref()
+            .filter(|_| connection.tls_setting_ignored)
+        {
+            let _ = TLS_SETTING_IGNORED.set(profile.name.clone());
+        }
         let mut builder = Client::builder(connection.server.trim_end_matches('/'))
             .token(connection.token.clone())
             .namespace(connection.namespace.clone())
@@ -395,6 +409,52 @@ fn warn_tls_verification_disabled(server: &str) {
     });
 }
 
+/// The profile whose `tls_verify: false` doesn't count for the Server in use.
+static TLS_SETTING_IGNORED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Why the certificate was refused, if that is what stopped the request.
+fn certificate_error(error: &reqwest::Error) -> Option<String> {
+    let mut cause = std::error::Error::source(error);
+    let mut found = None;
+    while let Some(error) = cause {
+        let text = error.to_string();
+        if text.contains("certificate") {
+            found = Some(text);
+        }
+        cause = error.source();
+    }
+    found
+}
+
+fn unreachable_message(error: &reqwest::Error) -> String {
+    let mut message = format!("Server unreachable: {error}");
+    if let Some(reason) = certificate_error(error) {
+        message += &format!(": {reason}.");
+        if let Some(profile) = TLS_SETTING_IGNORED.get() {
+            message += &format!(
+                " The dw environment [{profile}] turns certificate checks off, but only for its own Server. To turn them off here too, pass --tls-verify=false."
+            );
+        }
+    }
+    message
+}
+
+/// Once per process, before the first request. A saved token goes only to the
+/// Server it was saved for.
+fn warn_token_withheld(profile: &str, server: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    let server = reqwest::Url::parse(server)
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|_| "this address".into());
+    WARNED.call_once(|| {
+        crate::formatter::writeln_err_quiet(&format!(
+            "<comment>The token of the dw environment [{}] was not sent to {}, because it was saved for another Server. If this Server needs a token, pass --token.</comment>",
+            crate::formatter::display_text(profile),
+            crate::formatter::display_text(&server)
+        ));
+    });
+}
+
 pub fn warn_first(info: &Value, include_worker_protocol: bool) {
     write_warning(info, include_worker_protocol, false);
 }
@@ -437,7 +497,7 @@ fn decode_body(response: &durable_workflow::RawResponse) -> Value {
 pub fn map_error(error: SdkError) -> CliError {
     match error {
         SdkError::Transport(error) if error.is_timeout() => CliError::Timeout(format!("Request timed out: {error}")),
-        SdkError::Transport(error) => CliError::Network(format!("Server unreachable: {error}")),
+        SdkError::Transport(error) => CliError::Network(unreachable_message(&error)),
         SdkError::Http { status, body } => CliError::from_http(status.as_u16(), &body),
         SdkError::InvalidBaseUrl => CliError::Invalid(
             "Invalid server URL: pass the Server or Cloud runtime base URL without the /api suffix.".into(),

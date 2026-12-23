@@ -103,6 +103,11 @@ dw doctor --env=local
 dw server:info --env=local
 ```
 
+An option such as `--server` wins over the profile you name with `--env`. That
+wins over the `DURABLE_WORKFLOW_*` variables, and those win over the default
+profile. A profile's token, and its `--tls-verify=false`, count only for that
+profile's Server.
+
 An unknown profile fails instead of silently falling back to another runtime.
 Literal tokens are redacted from normal profile output; prefer `--token-env`
 so credentials remain outside the config file.

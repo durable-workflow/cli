@@ -371,6 +371,10 @@ pub struct Connection {
     pub token: Option<String>,
     pub tls_verify: bool,
     pub profile: Option<Profile>,
+    /// The profile has a token, but it was saved for another Server.
+    pub token_withheld: bool,
+    /// The profile turns certificate checks off, but for another Server.
+    pub tls_setting_ignored: bool,
     sources: ConnectionSources,
 }
 
@@ -464,8 +468,22 @@ fn validate_runtime_url(server: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connection, CliError> {
-    let (profile, profile_source) = if let Some(env) = flags.env {
+const DEFAULT_SERVER: &str = "http://localhost:8080";
+
+/// Whether both addresses have the same scheme, host and port.
+fn same_server(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a.trim()), reqwest::Url::parse(b.trim())) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
+/// The profile that `--env`, `DW_ENV` or `dw env:use` names, and which of them.
+pub fn select_profile(
+    store: &ProfileStore,
+    env_flag: Option<&str>,
+) -> Result<(Option<Profile>, Option<&'static str>), CliError> {
+    Ok(if let Some(env) = env_flag {
         (Some(store.require(env, "--env")?), Some("flag"))
     } else if let Some(env) = env_string("DW_ENV") {
         (Some(store.require(&env, "DW_ENV")?), Some("DW_ENV"))
@@ -476,37 +494,67 @@ pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connecti
         )
     } else {
         (None, None)
+    })
+}
+
+/// The order, from strong to weak: an option on the command line, the profile
+/// that `--env` names, the `DURABLE_WORKFLOW_*` variables, the profile of
+/// `DW_ENV` or `dw env:use`, the defaults (cli#252). A profile's token and its
+/// `tls_verify: false` count only for the Server of that profile.
+pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connection, CliError> {
+    let (profile, profile_source) = select_profile(store, flags.env)?;
+    // With `--env`, no value comes from a variable. A token would otherwise go
+    // to a Server that it isn't meant for.
+    let named = profile.as_ref().filter(|_| flags.env.is_some());
+    let variable = |env: &'static str| match named {
+        Some(_) => None,
+        None => env_string(env),
     };
 
-    let pick =
-        |flag: Option<&str>, env: &'static str, profile_value: Option<&String>, default: &str| {
-            if let Some(value) = flag {
-                (value.to_string(), "flag")
-            } else if let Some(value) = env_string(env) {
-                (value, env)
-            } else if let Some(value) = profile_value {
-                (value.clone(), "profile")
-            } else {
-                (default.to_string(), "default")
-            }
-        };
+    let pick = |flag: Option<&str>,
+                option: &str,
+                env: &'static str,
+                profile_value: Option<&String>,
+                default: &str| {
+        if let Some(value) = flag {
+            Ok((value.to_string(), "flag"))
+        } else if let Some(value) = variable(env) {
+            Ok((value, env))
+        } else if let Some(value) = profile_value {
+            Ok((value.clone(), "profile"))
+        } else if let Some(profile) = named.filter(|_| env_string(env).is_some()) {
+            Err(missing_from_profile(profile, option, env))
+        } else {
+            Ok((default.to_string(), "default"))
+        }
+    };
 
     let (server, server_source) = pick(
         flags.server,
+        "server",
         "DURABLE_WORKFLOW_SERVER_URL",
         profile.as_ref().and_then(|p| p.server.as_ref()),
-        "http://localhost:8080",
-    );
+        DEFAULT_SERVER,
+    )?;
     validate_runtime_url(&server)?;
     let (namespace, namespace_source) = pick(
         flags.namespace,
+        "namespace",
         "DURABLE_WORKFLOW_NAMESPACE",
         profile.as_ref().and_then(|p| p.namespace.as_ref()),
         "default",
+    )?;
+    let own_server = same_server(
+        &server,
+        profile
+            .as_ref()
+            .and_then(|profile| profile.server.as_deref())
+            .unwrap_or(DEFAULT_SERVER),
     );
+    let mut token_withheld = false;
     let (token, token_source, token_env) = if let Some(value) = flags.token {
         (Some(value.to_string()), "flag", None)
-    } else if let Some(value) = env_string("DURABLE_WORKFLOW_AUTH_TOKEN") {
+    } else if let Some(value) = variable("DURABLE_WORKFLOW_AUTH_TOKEN") {
         (
             Some(value),
             "DURABLE_WORKFLOW_AUTH_TOKEN",
@@ -514,26 +562,42 @@ pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connecti
         )
     } else {
         let resolved = profile.as_ref().and_then(Profile::resolve_token);
+        if let Some(profile) = named.filter(|_| resolved.is_none()) {
+            if env_string("DURABLE_WORKFLOW_AUTH_TOKEN").is_some() {
+                return Err(missing_from_profile(
+                    profile,
+                    "token",
+                    "DURABLE_WORKFLOW_AUTH_TOKEN",
+                ));
+            }
+        }
+        token_withheld = resolved.is_some() && !own_server;
         match profile
             .as_ref()
             .and_then(|profile| profile.token_source.as_ref())
         {
+            _ if token_withheld => (None, "none", None),
             Some(TokenSource::Env(name)) => (resolved, "profile_env", Some(name.clone())),
             Some(TokenSource::Literal(_)) => (resolved, "profile_literal", None),
             None => (None, "none", None),
         }
     };
+    let mut tls_setting_ignored = false;
     let (tls_verify, tls_source) = match flags.tls_verify {
         Some(value) => (parse_boolean(value, "--tls-verify")?, "flag"),
-        None => match env_string("DURABLE_WORKFLOW_TLS_VERIFY") {
+        None => match variable("DURABLE_WORKFLOW_TLS_VERIFY") {
             Some(value) => (
                 parse_boolean(&value, "DURABLE_WORKFLOW_TLS_VERIFY")?,
                 "DURABLE_WORKFLOW_TLS_VERIFY",
             ),
-            None => profile
-                .as_ref()
-                .map(|p| (p.tls_verify, "profile"))
-                .unwrap_or((true, "default")),
+            None => match &profile {
+                Some(profile) if !profile.tls_verify && !own_server => {
+                    tls_setting_ignored = true;
+                    (true, "default")
+                }
+                Some(profile) => (profile.tls_verify, "profile"),
+                None => (true, "default"),
+            },
         },
     };
 
@@ -543,6 +607,8 @@ pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connecti
         token,
         tls_verify,
         profile,
+        token_withheld,
+        tls_setting_ignored,
         sources: ConnectionSources {
             server: server_source,
             namespace: namespace_source,
@@ -552,6 +618,31 @@ pub fn resolve(store: &ProfileStore, flags: &ConnectionFlags) -> Result<Connecti
             tls: tls_source,
         },
     })
+}
+
+/// `--env` names a profile without a value that a variable has. Using the
+/// variable would mix two connections, so the command stops.
+fn missing_from_profile(profile: &Profile, option: &str, env: &str) -> CliError {
+    let name = &profile.name;
+    let (problem, set) = match (option, &profile.token_source) {
+        ("token", Some(TokenSource::Env(variable))) => (
+            format!(
+                "The dw environment [{name}] reads its token from {variable}, which is not set."
+            ),
+            format!("Set {variable}"),
+        ),
+        ("token", _) => (
+            format!("The dw environment [{name}] has no token."),
+            format!("Add one with `dw env:set {name} --token-env=<variable>`"),
+        ),
+        _ => (
+            format!("The dw environment [{name}] has no {option}."),
+            format!("Add one with `dw env:set {name} --{option}=<value>`"),
+        ),
+    };
+    CliError::Invalid(format!(
+        "{problem} {env} is set, but it is not used together with --env. {set}, or pass --{option}."
+    ))
 }
 
 pub fn parse_boolean(value: &str, source: &str) -> Result<bool, CliError> {
@@ -642,6 +733,19 @@ mod tests {
     }
 
     #[test]
+    fn a_server_is_its_scheme_host_and_port() {
+        for (a, b, same) in [
+            ("https://a.test", "https://A.test:443/", true),
+            ("http://a.test:80", "http://a.test/base", true),
+            ("https://a.test", "http://a.test", false),
+            ("https://a.test", "https://a.test:8443", false),
+            ("https://a.test", "https://b.a.test", false),
+        ] {
+            assert_eq!(same_server(a, b), same, "{a} {b}");
+        }
+    }
+
+    #[test]
     fn effective_config_redacts_auth_and_preserves_source_contracts() {
         let connection = Connection {
             server: "https://example.test".into(),
@@ -656,6 +760,8 @@ mod tests {
                 tls_verify: false,
                 output: None,
             }),
+            token_withheld: false,
+            tls_setting_ignored: false,
             sources: ConnectionSources {
                 server: "profile",
                 namespace: "DURABLE_WORKFLOW_NAMESPACE",

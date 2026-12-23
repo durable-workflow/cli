@@ -469,14 +469,10 @@ fn error_mode(input: &Input, server_command: bool) -> Mode {
             return None;
         }
         let store = config::ProfileStore::new().ok()?;
-        let flags = config::ConnectionFlags {
-            env: input.opt_str("env"),
-            server: None,
-            namespace: None,
-            token: None,
-            tls_verify: None,
-        };
-        config::resolve(&store, &flags).ok()?.profile?.output
+        config::select_profile(&store, input.opt_str("env"))
+            .ok()?
+            .0?
+            .output
     })
     .unwrap_or(Mode::Table)
 }

@@ -185,25 +185,6 @@ fn recommendations(diagnostic: &Value, code: i32) -> Vec<Value> {
         result.push(advice("doctor.clean", "info",
             "Connection, auth discovery, TLS settings, and advertised protocol metadata look ready for CLI operations.", None));
     }
-    if reachable {
-        result.push(advice("semantics.execution_contract", "info", concat!(
-            "Duplicate activity attempts and replayed workflow tasks are normal v2 behaviour. ",
-            "Consult durable-workflow/workflow:docs/architecture/execution-guarantees.md for the at-least-once, ",
-            "deterministic-replay, and exactly-once-at-the-durable-state-layer guarantees, and ",
-            "use activity_execution_id / workflow_command_id as the framework idempotency surfaces."), None));
-        result.push(advice(
-            "semantics.worker_compatibility_contract",
-            "info",
-            concat!(
-            "Mixed-version deployments are driven by opaque compatibility markers. ",
-            "Consult durable-workflow/workflow:docs/architecture/worker-compatibility.md for the ",
-            "run-pinned-at-start, inheritance-through-retry-continue-as-new-and-child-runs, ",
-            "claim-time-enforcement, and no-compatible-worker-is-an-explicit-operational-state ",
-            "guarantees, plus the operator-driven rollout-and-rollback posture and the ",
-            "heartbeat-TTL ceiling that bound fleet staleness."),
-            None,
-        ));
-    }
     result
 }
 

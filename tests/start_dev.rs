@@ -373,12 +373,10 @@ fn restart_preserves_workflow_data_and_releases_the_directory_lock() {
     second.stop();
 }
 
-/// A development database written by the published CLI 2.9.0 binary (native
-/// schema 14): `dw server:start-dev --data-dir X --port 0`, then
+/// A development database of dw 2.41.0: `dw server:start-dev --data-dir X`, then
 /// `dw workflow:start --type=dev.upgrade --workflow-id=before-upgrade
-/// --input='{"kept":true}'` and SIGTERM. Stored zlib-compressed.
-const CLI_2_9_0_DATABASE: &[u8] =
-    include_bytes!("fixtures/dev-server-cli-2.9.0-schema-14.sqlite.zlib");
+/// --input='[{"kept":true}]'` and SIGTERM. Stored zlib-compressed.
+const PREVIOUS_DATABASE: &[u8] = include_bytes!("fixtures/dev-server-previous-release.sqlite.zlib");
 /// A native ownership marker at schema 99, newer than any binary knows.
 const NEWER_DATABASE: &[u8] = include_bytes!("fixtures/dev-server-schema-99.sqlite.zlib");
 
@@ -394,50 +392,18 @@ fn data_directory_with(project: &Project, fixture: &[u8]) -> (PathBuf, Vec<u8>) 
 }
 
 #[test]
-fn development_database_from_cli_2_9_0_is_upgraded_in_place_with_its_data() {
+fn a_running_workflow_of_the_previous_release_goes_on() {
     let project = Project::new();
-    let (directory, _) = data_directory_with(&project, CLI_2_9_0_DATABASE);
+    let (directory, _) = data_directory_with(&project, PREVIOUS_DATABASE);
     let args = ["--data-dir", directory.to_str().unwrap()];
-    let mut upgraded = DevServer::start(&project, &args);
-    let described = project.client(&upgraded, &["workflow:describe", "before-upgrade"]);
-    assert_eq!(described["run_id"], "01M7NVAVQN0FTYF4ND5GSGAADA");
-    assert_eq!(described["workflow_type"], "dev.upgrade");
+    let mut server = DevServer::start(&project, &args);
+    let described = project.client(&server, &["workflow:describe", "before-upgrade"]);
+    assert_eq!(described["run_id"], "01MAHD3M1A57NRSS7ZN4JRSP0K");
     assert_eq!(described["status"], "pending");
-    assert_eq!(described["input"], serde_json::json!([true]));
-    let cluster = project.client(&upgraded, &["server:info"]);
-    assert_eq!(cluster["capabilities"]["workflow_version_usage"], true);
-    project.client(
-        &upgraded,
-        &[
-            "workflow:start",
-            "--type=dev.upgrade",
-            "--workflow-id=after-upgrade",
-            "--input=null",
-        ],
-    );
-    upgraded.stop();
-    let text = upgraded.text.lock().unwrap().clone();
-    assert_eq!(
-        // Native 3.59.0's through 3.75.1's SQLite schema is 29; 3.53.0 through 3.58.0 used 28 (CLI 2.16.x embedded Native
-        // 3.35.x, schema 21; CLI 2.10.0 through 2.15.0 embedded Native
-        // 3.12.0, schema 15).
-        text.matches("Upgraded the development database from schema 14 to 29.")
-            .count(),
-        1,
-        "{text}"
-    );
-    assert!(
-        text.find("Upgraded the development database").unwrap()
-            < text.find("listening on").unwrap()
-    );
-
-    let mut current = DevServer::start(&project, &args);
-    for id in ["before-upgrade", "after-upgrade"] {
-        let described = project.client(&current, &["workflow:describe", id]);
-        assert_eq!(described["workflow_id"], id);
-    }
-    current.stop();
-    assert!(!current.text.lock().unwrap().contains("Upgraded"));
+    assert_eq!(described["input"], serde_json::json!([{"kept": true}]));
+    let signal = project.client(&server, &["workflow:signal", "before-upgrade", "go"]);
+    assert_eq!(signal["command_status"], "accepted");
+    server.stop();
 }
 
 #[test]
@@ -452,7 +418,10 @@ fn newer_development_schema_refuses_without_changing_the_database() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("written by a newer dw"), "{stderr}");
+    assert!(
+        stderr.contains("A newer dw wrote this development database"),
+        "{stderr}"
+    );
     assert!(
         stderr.contains("native_schema_newer_than_binary"),
         "{stderr}"

@@ -40,9 +40,7 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
     context.preflight()?;
     let run_id = input.opt("run-id").flatten();
     let result = with_namespace(
-        context
-            .request_cancellation(workflow_id, run_id, body, None)
-            .0?,
+        context.cancel(workflow_id, run_id, body, None).0?,
         &context.connection.namespace,
         None,
     );
@@ -52,7 +50,9 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
     }
     let field = |key: &str| text(result.get(key));
     let deadline = text(result.pointer("/cancellation_request/cleanup_deadline_at"));
-    formatter::writeln_out(if result["duplicate"] == true {
+    formatter::writeln_out(if result["outcome"] == "cancelled" {
+        "<info>Workflow cancelled</info>"
+    } else if result["duplicate"] == true {
         "<info>Cancellation was already requested</info>"
     } else {
         "<info>Cancellation requested</info>"
@@ -61,11 +61,13 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
     formatter::writeln_out(&format!("  Run ID: {}", field("run_id")));
     write_namespace_line(&result);
     formatter::writeln_out(&format!("  Status: {}", field("run_status")));
-    if !matches!(
+    // A second request can find the workflow closed.
+    if matches!(
         result["run_status"].as_str(),
-        Some("completed" | "failed" | "cancelled" | "terminated" | "timed_out")
+        Some("pending" | "running" | "waiting")
     ) {
         formatter::writeln_out(&format!("  Time to clean up: until {deadline}"));
+        formatter::writeln_out("  dw workflow:terminate closes it now.");
     }
     Ok(0)
 }
@@ -354,8 +356,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             ));
             continue;
         };
-        let (outcome, _) =
-            context.request_cancellation(&target.workflow_id, Some(run_id), body.clone(), None);
+        let (outcome, _) = context.cancel(&target.workflow_id, Some(run_id), body.clone(), None);
         match outcome {
             Ok(result) => results.push(with_namespace(result, &namespace, None)),
             // A malformed success response stops the batch.

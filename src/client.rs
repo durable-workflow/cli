@@ -245,55 +245,35 @@ impl Context {
         self.workflow_exchange(request, path)
     }
 
-    /// Asks a run, or the workflow's current run, to cancel. The Server
-    /// answers this route without a `control_plane` object.
-    pub fn request_cancellation(
+    /// Asks a run, or the workflow's current run, to cancel.
+    pub fn cancel(
         &self,
         workflow_id: &str,
         run_id: Option<&str>,
         body: Value,
         timeout: Option<Duration>,
     ) -> (Result<Value, CliError>, Option<u64>) {
-        let mut segments = vec!["workflows", workflow_id];
-        if let Some(run_id) = run_id {
-            segments.extend(["runs", run_id]);
+        match run_id {
+            Some(run_id) => self.workflow_post_observed(
+                &["workflows", workflow_id, "runs", run_id, "cancel"],
+                body,
+                &format!("/workflows/{workflow_id}/runs/{run_id}/cancel"),
+                timeout,
+            ),
+            None => self.workflow_post_observed(
+                &["workflows", workflow_id, "cancel"],
+                body,
+                &format!("/workflows/{workflow_id}/cancel"),
+                timeout,
+            ),
         }
-        segments.push("request-cancellation");
-        let mut request = RawRequest::post(segments).json(body);
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
-        self.exchange(request, |response| {
-            workflow_response::cancellation(
-                decode_body(response)?,
-                response.control_plane_version(),
-                workflow_id,
-                run_id,
-            )
-            .map_err(CliError::Failure)
-        })
     }
 
+    /// One request, its checked answer, and its `Retry-After`.
     fn workflow_exchange(
         &self,
         request: RawRequest,
         path: &str,
-    ) -> (Result<Value, CliError>, Option<u64>) {
-        self.exchange(request, |response| {
-            workflow_response::normalize(
-                decode_body(response)?,
-                response.control_plane_version(),
-                path,
-            )
-            .map_err(CliError::Failure)
-        })
-    }
-
-    /// One request, its answer as `read` checks it, and its `Retry-After`.
-    fn exchange(
-        &self,
-        request: RawRequest,
-        read: impl Fn(&durable_workflow::RawResponse) -> Result<Value, CliError>,
     ) -> (Result<Value, CliError>, Option<u64>) {
         let request = request.control_plane_version(compat::CONTROL_PLANE_VERSION);
         let response = match self.runtime.block_on(async {
@@ -313,7 +293,10 @@ impl Context {
             let body = String::from_utf8_lossy(response.body_bytes());
             Err(self.http_error(status, &body))
         } else {
-            read(&response)
+            decode_body(&response).and_then(|body| {
+                workflow_response::normalize(body, response.control_plane_version(), path)
+                    .map_err(CliError::Failure)
+            })
         };
         (result, retry_after)
     }

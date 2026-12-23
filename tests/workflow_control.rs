@@ -208,12 +208,12 @@ fn page(workflows: Value, token: Option<&str>) -> Reply {
     )
 }
 
-/// Accepts every cancellation request for the run in its path, as the Server
-/// does: without a `control_plane` object. Other commands get a receipt.
+/// Accepts every cancellation for the run in its path. Other commands get a
+/// receipt.
 fn cancelled(line: &str) -> Reply {
     let path = line.split(' ').nth(1).unwrap_or_default();
     let parts: Vec<&str> = path.split('/').collect();
-    if !path.ends_with("/request-cancellation") {
+    if !path.ends_with("/cancel") {
         return Reply::Json(
             200,
             json!({
@@ -230,7 +230,9 @@ fn cancelled(line: &str) -> Reply {
             "run_id": parts.get(6).copied().unwrap_or("run-current"),
             "accepted": true,
             "duplicate": false,
+            "outcome": "cancellation_requested",
             "run_status": "waiting",
+            "control_plane": contract("cancel"),
             "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
         }),
     )
@@ -300,8 +302,8 @@ fn batch_cancel_posts_to_each_selected_run_never_the_instance() {
         server.lines(),
         [
             "GET /prefix/api/workflows?query=customer-42&workflow_type=orders.process&status=running&page_size=100 HTTP/1.1",
-            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
         ]
     );
     assert_eq!(server.body(1), json!({"reason": "customer request"}));
@@ -341,8 +343,8 @@ fn a_refused_run_is_reported_and_never_retried_against_its_successor() {
     assert_eq!(
         server.posts(),
         [
-            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
         ]
     );
     let summary = json_stdout(&output);
@@ -408,7 +410,7 @@ fn a_lost_single_cancel_response_is_a_transport_failure_sent_once() {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(
         server.posts(),
-        ["POST /prefix/api/workflows/chk-42/runs/run-7/request-cancellation HTTP/1.1"]
+        ["POST /prefix/api/workflows/chk-42/runs/run-7/cancel HTTP/1.1"]
     );
 }
 
@@ -472,8 +474,8 @@ fn a_workflow_seen_again_keeps_its_first_selected_run() {
         [
             "GET /prefix/api/workflows?query=customer-42&status=running&page_size=2 HTTP/1.1",
             "GET /prefix/api/workflows?query=customer-42&status=running&page_size=1&next_page_token=page-1 HTTP/1.1",
-            "POST /prefix/api/workflows/order-7/runs/run-a/request-cancellation HTTP/1.1",
-            "POST /prefix/api/workflows/order-8/runs/run-c/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/order-7/runs/run-a/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/order-8/runs/run-c/cancel HTTP/1.1",
         ]
     );
     assert_eq!(
@@ -716,15 +718,19 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
     let server = Server::new(
         info(),
         Box::new(|_, index| {
+            // The third run had nothing to clean up.
+            let request = json!({"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:01:00.000000Z"});
             Reply::Json(
                 if index == 0 { 202 } else { 200 },
                 json!({
                     "workflow_id": "chk-42",
                     "run_id": "run-7",
                     "accepted": true,
-                    "duplicate": index > 0,
+                    "duplicate": index == 1,
+                    "outcome": if index == 2 { "cancelled" } else { "cancellation_requested" },
                     "run_status": if index == 0 { "waiting" } else { "cancelled" },
-                    "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:01:00.000000Z"},
+                    "cancellation_request": if index == 2 { Value::Null } else { request },
+                    "control_plane": contract("cancel"),
                 }),
             )
         }),
@@ -738,9 +744,10 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
     for (title, end) in [
         (
             "Cancellation requested",
-            "Status: waiting\n  Time to clean up: until 2026-12-23T12:01:00.000000Z",
+            "Status: waiting\n  Time to clean up: until 2026-12-23T12:01:00.000000Z\n  dw workflow:terminate closes it now.",
         ),
         ("Cancellation was already requested", "Status: cancelled"),
+        ("Workflow cancelled", "Status: cancelled"),
     ] {
         let output = scratch.run(&server.url, &cancel);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -758,7 +765,7 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
     assert_eq!(too_long.status.code(), Some(2), "{too_long:?}");
     assert_eq!(
         server.posts(),
-        vec!["POST /prefix/api/workflows/chk-42/request-cancellation HTTP/1.1"; 2]
+        vec!["POST /prefix/api/workflows/chk-42/cancel HTTP/1.1"; 3]
     );
     assert_eq!(
         server.body(0),

@@ -227,6 +227,9 @@ fn receipt(line: &str) -> Value {
         "run_id": after("runs"),
         "accepted": true,
         "duplicate": false,
+        "outcome": "cancellation_requested",
+        "run_status": "waiting",
+        "control_plane": contract("cancel"),
         "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
     })
 }
@@ -355,9 +358,9 @@ fn cancel_records_the_selection_before_any_mutation_and_each_outcome() {
     assert_eq!(
         server.posts(),
         [
-            "POST /prefix/api/workflows/wf-a/runs/run-a/request-cancellation HTTP/1.1",
-            "POST /prefix/api/workflows/wf-b/runs/run-b/request-cancellation HTTP/1.1",
-            "POST /prefix/api/workflows/wf-c/runs/run-c/request-cancellation HTTP/1.1",
+            "POST /prefix/api/workflows/wf-a/runs/run-a/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/wf-b/runs/run-b/cancel HTTP/1.1",
+            "POST /prefix/api/workflows/wf-c/runs/run-c/cancel HTTP/1.1",
         ]
     );
     let summary = json_stdout(&output);
@@ -603,7 +606,7 @@ fn a_successor_seen_on_a_later_page_keeps_the_first_run() {
     assert_eq!(header["targets"][0]["run_id"], "run-a1");
     assert_eq!(header["targets"][1]["workflow_id"], "wf-b");
     assert_eq!(header["targets"].as_array().unwrap().len(), 2);
-    assert!(server.posts()[0].contains("/wf-a/runs/run-a1/request-cancellation"));
+    assert!(server.posts()[0].contains("/wf-a/runs/run-a1/cancel"));
 }
 
 #[test]

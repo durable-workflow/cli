@@ -1,10 +1,10 @@
 {
   "schema": "durable-workflow.polyglot.control-plane-request-fixture",
   "version": 1,
-  "operation": "workflow.request_cancellation",
+  "operation": "workflow.cancel",
   "request": {
     "method": "POST",
-    "path": "/workflows/wf-polyglot-231/request-cancellation"
+    "path": "/workflows/wf-polyglot-231/cancel"
   },
   "semantic_body": {
     "workflow_id": "wf-polyglot-231",
@@ -15,6 +15,7 @@
     "run_id": "run-1",
     "accepted": true,
     "duplicate": false,
+    "outcome": "cancellation_requested",
     "run_status": "waiting",
     "cancellation_request": {
       "request_id": "command-1",

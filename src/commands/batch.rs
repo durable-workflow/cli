@@ -395,7 +395,7 @@ fn dispatch(
                 );
                 let (workflow_id, run_id) = (&workflow_id, &run_id);
                 Box::new(move |timeout| {
-                    context.request_cancellation(workflow_id, Some(run_id), body.clone(), timeout)
+                    context.cancel(workflow_id, Some(run_id), body.clone(), timeout)
                 })
             }
             kind @ ("signal" | "update") => {

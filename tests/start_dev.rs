@@ -1284,7 +1284,7 @@ fn cli_worker_commands_finish_tasks_with_the_registration_token() {
     server.stop();
 }
 
-/// One `dw` example from a bash block of docs/cli-reference.md.
+/// One `dw` command from tests/fixtures/worker-session.sh.
 #[derive(Clone, Debug)]
 struct Example {
     args: Vec<String>,
@@ -1294,7 +1294,7 @@ struct Example {
     background: bool,
 }
 
-/// Shell words, for the quoting the reference's examples use.
+/// Shell words, for the quoting the session uses.
 fn shell_words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -1334,20 +1334,9 @@ fn shell_words(line: &str) -> Vec<String> {
     words
 }
 
-/// The `dw` examples of the first bash block under `heading`.
-fn reference_examples(heading: &str) -> Vec<Example> {
-    let reference = include_str!("../docs/cli-reference.md");
-    let section = reference
-        .split_once(&format!("\n{heading}\n"))
-        .unwrap_or_else(|| panic!("{heading} is not in the CLI reference"))
-        .1;
-    let block = section
-        .split_once("```bash\n")
-        .unwrap()
-        .1
-        .split_once("\n```")
-        .unwrap()
-        .0;
+/// The `dw` commands of tests/fixtures/worker-session.sh.
+fn session_examples() -> Vec<Example> {
+    let block = include_str!("fixtures/worker-session.sh");
     let mut lines = Vec::new();
     let mut pending = String::new();
     for line in block.lines() {
@@ -1392,19 +1381,17 @@ fn reference_examples(heading: &str) -> Vec<Example> {
     examples
 }
 
-/// Every worker-protocol and activity example in docs/cli-reference.md runs
-/// verbatim, with only the placeholders replaced by what the polls return,
+/// Every command in tests/fixtures/worker-session.sh runs verbatim, with only the placeholders replaced by what the polls return,
 /// against the embedded Server, as one session. JSON results, arguments,
 /// details and query results are sent as Avro payloads, and a background
 /// `worker:heartbeat --interval=10` keeps the worker fresh across a pause
 /// longer than the Server's 30 second stale window, while a worker without
 /// heartbeats goes stale.
 #[test]
-fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
+fn worker_commands_run_as_one_session_against_the_embedded_server() {
     let project = Project::new();
     let mut server = DevServer::start(&project, &[]);
-    let mut examples = reference_examples("### Worker Protocol Diagnostics");
-    examples.extend(reference_examples("### Activities"));
+    let examples = session_examples();
     assert!(examples.len() >= 18, "{examples:?}");
     let used = std::cell::RefCell::new(vec![false; examples.len()]);
     let token = std::cell::RefCell::new(None::<String>);
@@ -1544,7 +1531,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
     dw(&[
         "workflow:start",
         "--type=orders.Checkout",
-        "--workflow-id=cli-reference",
+        "--workflow-id=worker-session",
         "--task-queue=orders",
         "--input=[\"order-42\"]",
     ]);
@@ -1629,7 +1616,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
     let query = |answer: &dyn Fn(&str, &str)| -> Output {
         let query = command(&[
             "workflow:query".into(),
-            "cli-reference".into(),
+            "worker-session".into(),
             "status".into(),
             "--json".into(),
         ])
@@ -1669,7 +1656,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
     // workflow with a JSON result.
     dw(&[
         "workflow:signal",
-        "cli-reference",
+        "worker-session",
         "approve",
         "--input={\"approved\":true}",
     ]);
@@ -1679,7 +1666,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
         "--complete-result",
         &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
     );
-    let description = dw(&["workflow:describe", "cli-reference"]);
+    let description = dw(&["workflow:describe", "worker-session"]);
     assert_eq!(description["status"], "completed", "{description}");
     assert_eq!(description["output"], json!({"total": 42}), "{description}");
 
@@ -1687,7 +1674,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
     dw(&[
         "workflow:start",
         "--type=orders.Checkout",
-        "--workflow-id=cli-reference-null",
+        "--workflow-id=worker-session-null",
         "--task-queue=orders",
     ]);
     let (task_id, attempt) = workflow_task(&lease("workflow-task:poll"));
@@ -1696,7 +1683,7 @@ fn cli_reference_worker_examples_run_verbatim_against_the_embedded_server() {
         "bare",
         &[("TASK_ID", &task_id), ("ATTEMPT", &attempt)],
     );
-    let description = dw(&["workflow:describe", "cli-reference-null"]);
+    let description = dw(&["workflow:describe", "worker-session-null"]);
     assert_eq!(description["status"], "completed", "{description}");
     assert_eq!(description["output"], Value::Null, "{description}");
 

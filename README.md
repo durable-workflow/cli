@@ -85,7 +85,7 @@ dw scaffold client --type=greeting --queue=demo
 
 The Bash scripts need `curl` and `jq` 1.7 or later. With `--lang=python` they
 need only Python 3.9 or later. See
-[Workers and clients without an SDK](docs/cli-reference.md#workers-and-clients-without-an-sdk).
+[Workers and clients without an SDK](https://durable-workflow.com/docs/polyglot/worker-without-sdk/).
 
 ## Connect
 
@@ -173,8 +173,8 @@ The plan writes nothing. Counts that reach their scan limit are shown as
 `at least N`. The apply refuses, changing nothing, if the namespace changed
 since the plan, if the proposal differs from the planned one, or if a
 retroactive policy is not confirmed. `namespace:update` still activates a
-policy at once. See the
-[retention plan reference](docs/cli-reference.md#retention-plan-and-guarded-apply).
+policy at once. See
+[Change retention](https://durable-workflow.com/docs/retention/#change-retention).
 
 ## Automation Contract
 
@@ -196,7 +196,6 @@ the patch-stable response envelopes.
 
 - [CLI guide](https://durable-workflow.com/docs/polyglot/cli/)
 - [Command reference](https://durable-workflow.com/docs/polyglot/cli-reference/)
-- [Complete repository reference](docs/cli-reference.md)
 - [Distribution and verification](docs/distribution.md)
 - [Durable Workflow Server](https://github.com/durable-workflow/server)
 

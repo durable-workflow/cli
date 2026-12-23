@@ -10,7 +10,7 @@ existing scripts and profiles keep working. The parity harness checks that.
 | `src/catalog.json` | Every command's name, aliases, options and help text |
 | `src/scaffold/` | The scripts `dw scaffold` writes, with `{{placeholders}}` |
 | `schemas/` | The published JSON Schemas, embedded at build time |
-| `tests/` | Integration tests, and the fixtures other projects read ([conformance](conformance.md)) |
+| `tests/` | Integration tests. Other projects test against `tests/fixtures/` too, so a change there is a change of the API |
 | `parity/` | The comparison with 2.x |
 | `scripts/` | Installers, the Homebrew formula, and release and CI checks |
 

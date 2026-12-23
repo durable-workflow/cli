@@ -1,7 +1,6 @@
 //! Every CLI-owned request fixture in tests/fixtures/control-plane, sent by
-//! the built `dw`. The fixtures are public conformance sources
-//! (docs/conformance.md), so the CLI must send exactly the method, path, query
-//! and body they declare.
+//! the built `dw`. Other projects test against these fixtures, so the CLI must
+//! send exactly the method, path, query and body they declare.
 
 use serde_json::{json, Map, Value};
 use std::fs;

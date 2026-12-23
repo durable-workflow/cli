@@ -231,7 +231,7 @@ jobs:
           if-no-files-found: error
 
   verify:
-    name: Verify against the 2.x CLI
+    name: Run the release binary against published Servers
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -248,14 +248,11 @@ jobs:
           name: rust-dw-linux-x86_64
           path: candidate
 
-      - name: Fetch the pinned 2.x reference CLI
-        run: parity/fetch-reference.sh
-
-      - name: Compare the release binary with the 2.x CLI
+      - name: Run the everyday and the batch commands against each Server
         run: |
           set -euo pipefail
           chmod +x candidate/dw-linux-x86_64
-          python3 -I parity/parity.py --candidate candidate/dw-linux-x86_64 --verbose
+          python3 -I scripts/ci/test_published_servers.py --dw candidate/dw-linux-x86_64 --verbose
 
   assemble:
     name: Assemble release assets

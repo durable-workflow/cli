@@ -518,9 +518,9 @@ mod tests {
     fn listing_marks_namespaces_and_aliases() {
         let text = plain(&application(Some("activity"), false));
         assert!(text.contains(
-            "Available commands for the \"activity\" namespace:\n  activity:complete  Complete"
+            "Available commands for the \"activity\" namespace:\n  activity:describe  [activities:describe] Show"
         ));
-        assert!(text.contains("\n  activity:describe  [activities:describe] Show"));
+        assert!(!text.contains("activity:complete"));
         let raw = plain(&application(None, true));
         assert!(raw.lines().any(|line| line.starts_with("env:list ")
             && line.ends_with("List configured dw environment profiles")));

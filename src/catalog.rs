@@ -1,7 +1,5 @@
-//! The 2.x command surface: every command name, alias, description, usage
-//! line and option definition, generated from the pinned 2.x CLI by
-//! `parity/update-catalog.sh`. Lookup, listings and usage errors use it, so
-//! they match 2.x even for commands this build has not ported yet.
+//! Every command name, alias, description, usage line and option definition,
+//! from `catalog.json`. Parsing, lookup, listings, help and completion use it.
 
 use crate::cli::{ArgSpec, CommandSpec, OptSpec, ValueMode};
 use serde_json::Value;

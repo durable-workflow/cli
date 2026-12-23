@@ -96,7 +96,7 @@ PROJECT_CODE = re.compile(
     r"(?:^|[\s;&|(`$])(?:"
     r"(?:python[0-9.]*|pip[0-9.]*|node|npm|npx|php|composer|cargo|rustc|rustup|make|"
     r"bash|sh|pwsh|ruby|perl|go|java|deno|bun|source|\.)(?=\s|$)"
-    r"|\./|\.\./|scripts/|parity/|release-control/"
+    r"|\./|\.\./|scripts/|release-control/"
     r")",
     re.MULTILINE,
 )

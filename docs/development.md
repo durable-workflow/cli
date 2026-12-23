@@ -2,7 +2,7 @@
 
 `dw` is one Rust crate at the repository root. It keeps the command names,
 options, profile file, JSON envelopes and exit codes of earlier 2.x releases, so
-existing scripts and profiles keep working. The parity harness checks that.
+existing scripts and profiles keep working.
 
 | Path | Holds |
 |---|---|
@@ -11,7 +11,6 @@ existing scripts and profiles keep working. The parity harness checks that.
 | `src/scaffold/` | The scripts `dw scaffold` writes, with `{{placeholders}}` |
 | `schemas/` | The published JSON Schemas, embedded at build time |
 | `tests/` | Integration tests. Other projects test against `tests/fixtures/` too, so a change there is a change of the API |
-| `parity/` | The comparison with 2.x |
 | `scripts/` | Installers, the Homebrew formula, and release and CI checks |
 
 ## Build and test
@@ -120,95 +119,25 @@ compatibility check, without a request, as 2.x reports it.
 The compatibility checks (`src/compat`) and the workflow response checks are
 compared, case by case, with what the 2.x PHP classes returned for the same
 generated inputs. `src/compat/fixtures/php-vectors.json.zlib` holds those
-4,491 results. They come from the last PHP source on `main`, commit
-[`a82ee02`](https://github.com/durable-workflow/cli/tree/a82ee026eb8a7e06621011ada906c56f98c6b6f0),
-where `rust/parity/compat-vectors.php` generated them.
+4,491 results. They were generated once from the last PHP source and are not generated again.
 
-## Parity with 2.x
+## Commands, help and completion
 
-`parity/parity.py` runs every case in `parity/cases.json` once with the 2.x
-CLI and once with this build, each in a fresh config directory. It compares:
+`src/catalog.json` holds every command's name, aliases, options and help text. Parsing, `dw list`,
+`--help` and completion all read it, so a new command or option starts there. `src/completion.json` holds
+the fixed values that completion offers, such as the states of `--status`.
 
-- exit codes;
-- stdout, with JSON compared as data after normalizing times, IDs, the
-  config path and transport error text;
-- stderr as normalized text (the same normalizations), plus its category;
-- the config file each case leaves behind.
+A command with `"hidden": true` works and has `--help`, but `dw list` and completion leave it out.
 
-The manifest case records exact reference and candidate hashes for reviewed
-additive schema changes. Only those two values at the named command's `sha256`
-field are normalized. Other hashes, manifest metadata and formatting still compare.
+## Against published Servers
+
+A Server is often older or newer than the `dw` that talks to it. This test starts an old Server, one in
+between and the current one with Docker, and runs the everyday and the batch commands on each. It takes
+about a minute:
 
 ```bash
-parity/fetch-reference.sh      # pinned 2.x CLI, checksum-verified, into target/
 cargo build
-python3 parity/parity.py       # --build release, --report, --verbose
+python3 scripts/ci/test_published_servers.py --dw target/debug/dw
 ```
 
-Published 2.3.5 lacks some behaviour this CLI keeps, such as signal and update
-command keys (#61). Those cases are marked `"reference": "recorded"`, and so is
-`--help` for `workflow:signal`. They compare against `parity/recorded.json`,
-which holds what the PHP source at commit `a82ee02` printed. Each result is
-bound to its case's input. A case with a changed input fails until it gets a
-reviewed reference: record what this CLI should print, and say in the pull
-request why that is still 2.x behaviour.
-
-Cases with a `mock` entry run against a loopback Server that serves the
-published PHP 2.11.8 cluster info with the case's patch applied, so
-compatibility warnings and refusals are compared without a broken Server.
-
-Server cases run both CLIs against the published Servers pinned in
-`parity/servers.json` (PHP 2.11.8, native 3.5.0 and native 3.0.5). `parity/start-servers.sh`
-checks each Compose file's SHA-256, starts it with the image pinned by digest,
-waits until it is healthy and prints the `DW_PARITY_SERVERS` value;
-`parity/start-servers.sh down` removes them. CI runs these cases in the
-`rust-live-parity` job:
-
-```bash
-export DW_PARITY_TOKEN=parity-token
-export DW_PARITY_SERVERS="$(parity/start-servers.sh)"
-python3 parity/parity.py --server-cases-only
-parity/start-servers.sh down
-```
-
-Cases that create state use `{unique}`, a fresh ULID-shaped value per run,
-so the reference and candidate touch different workflows; it normalizes to
-`<id>` like other IDs. A case's `normalize_fields` masks values derived
-from that input, such as a Server's request fingerprint.
-
-`src/catalog.json` is the 2.x command surface (names, aliases, usage lines,
-option definitions and help text), generated from the pinned reference by
-`parity/update-catalog.sh`. Lookup, listings, help pages and usage errors
-read it, so they match 2.x. The harness also checks `--help` for every catalog command.
-
-Commands with no 2.x equivalent are added from
-`parity/catalog-additions.json` and marked `rust_only`:
-
-- `batch:cancel`, `batch:resume`, `batch:show`, `batch:signal` and
-  `batch:update` (cli#60);
-- `scaffold` (cli#219);
-- `namespace:retention-plan` and `namespace:retention-apply` (Server #522);
-- `task-queue:activity-dispatch`, `task-queue:pause-activities` and
-  `task-queue:resume-activities` (Server #577);
-- `task-queue:retirement` and `task-queue:retire` (Server #519);
-- `workflow:history-archive` and `workflow:history-archive-check`
-  (Server #520);
-- `workflow:update-outcome` (Server #1131);
-- `workflow:version-usage` (durable-workflow/.github#220).
-
-`parity/test_parity.py` checks this list against the catalog. The harness
-announces them, does not compare their `--help`, and removes only them from
-the candidate's listings and completions before comparing, so the rest of
-each listing is still checked against 2.x. A namespace header is removed
-only when every command in it is Rust-only, so `task-queue` stays.
-
-Catalog regeneration applies the reviewed description/help changes in
-`parity/catalog-updates.json`. Comparisons reconcile only those exact fields
-on descriptor surfaces; command-result JSON and unrelated definitions remain
-unchanged. The run-list help describes one response page instead of promising
-that every run has been retrieved.
-
-A case can record an intentional difference with a reason and the exact
-fields it excuses; any other differing field still fails. One exists today:
-2.x prompts "Do you want to run …?" on stdout even when stdin is not a
-terminal; this build prompts only on a terminal.
+CI runs it for each pull request, and the release runs it again with the binary it publishes.

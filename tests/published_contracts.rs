@@ -1,5 +1,5 @@
 //! The schemas, examples and fixtures other projects read from this
-//! repository (docs/conformance.md) keep their published contracts.
+//! repository keep their published contracts.
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

@@ -193,7 +193,6 @@ the patch-stable response envelopes.
 - [Command reference](https://durable-workflow.com/docs/polyglot/cli-reference/)
 - [Complete repository reference](docs/cli-reference.md)
 - [Distribution and verification](docs/distribution.md)
-- [Component conformance](docs/conformance.md)
 - [Durable Workflow Server](https://github.com/durable-workflow/server)
 
 ## Development

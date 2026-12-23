@@ -251,6 +251,25 @@ fn a_description_says_when_a_cancelled_run_closes_at_the_latest() {
 }
 
 #[test]
+fn a_description_says_why_a_run_was_cancelled() {
+    let scratch = Scratch::new();
+    let mut body = run_body("cancelled");
+    body["closed_reason"] = json!("cleanup_timed_out");
+    body["stop_reason"] = json!("The customer changed their mind");
+    let server = Server::new(info(), vec![ok(body)]);
+    let closed = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let closed = String::from_utf8(closed.stdout).unwrap();
+    assert!(
+        closed.contains("  Closed Reason: cleanup_timed_out\n"),
+        "{closed}"
+    );
+    assert!(
+        closed.contains("  Reason: The customer changed their mind\n"),
+        "{closed}"
+    );
+}
+
+#[test]
 fn describe_with_an_empty_run_id_reads_the_current_run() {
     let scratch = Scratch::new();
     let server = Server::new(info(), vec![ok(run_body("running"))]);

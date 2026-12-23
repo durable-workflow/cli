@@ -27,6 +27,7 @@
     "closed_at": { "type": ["string", "null"] },
     "last_progress_at": { "type": ["string", "null"] },
     "closed_reason": { "type": ["string", "null"] },
+    "stop_reason": { "type": "string" },
     "wait_kind": { "type": ["string", "null"] },
     "wait_reason": { "type": ["string", "null"] },
     "input": true,

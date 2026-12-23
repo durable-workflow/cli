@@ -179,6 +179,9 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         format!("  Wait Kind: {}", field("wait_kind")),
         format!("  Wait Reason: {}", field("wait_reason")),
     ];
+    if let Some(reason) = result.get("stop_reason").and_then(Value::as_str) {
+        lines.push(format!("  Reason: {}", formatter::display_text(reason)));
+    }
     lines.extend(cancellation_line(result));
     lines.extend(failure_line(result));
     for activity in fields::items(result.get("retrying_activities")) {

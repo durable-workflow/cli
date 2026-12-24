@@ -24,11 +24,13 @@ export DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:$port" DURABLE_WORKFLOW_AUT
 start_server() {
   printf '%s\n' "$token" > "$work/token"
   chmod 600 "$work/token"
-  env -u DURABLE_WORKFLOW_SERVER_URL -u DURABLE_WORKFLOW_AUTH_TOKEN "$@" \
+  # SQLITE_TMPDIR: on a busy disk, SQLite's temporary files stop all writes for
+  # seconds (durable-workflow/server#2102), and a test runs out of time.
+  env -u DURABLE_WORKFLOW_SERVER_URL -u DURABLE_WORKFLOW_AUTH_TOKEN SQLITE_TMPDIR=/dev/shm "$@" \
     "$dw" server:start-dev --port="$port" --data-dir="$work/data" --token-file="$work/token" \
     > "$work/server.log" 2>&1 &
   server=$!
-  trap 'kill "$server" 2>/dev/null || true; tail -n 60 "$work/server.log"' EXIT
+  trap 'kill "$server" 2>/dev/null || true; grep transition_queue_timeout "$work/server.log" || true; tail -n 60 "$work/server.log"' EXIT
   for _ in $(seq 1 60); do
     if curl --fail --silent "$DURABLE_WORKFLOW_SERVER_URL/api/ready" > /dev/null; then return; fi
     sleep 1

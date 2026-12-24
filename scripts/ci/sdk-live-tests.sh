@@ -58,7 +58,7 @@ case "$sdk" in
     # The settings are those of scripts/ci/live-tests.sh in sdk-php. Left out is
     # NativeTimeoutCleanupHistoryBudgetTest, which needs a Server with small limits
     # for the history.
-    start_server
+    start_server DW_WORKFLOW_TASK_TIMEOUT=10
     mkdir -p "$work/payloads"
     export DURABLE_WORKFLOW_EXTERNAL_PAYLOAD_ROOT="$work/payloads"
     for name in RUNTIME SERVER SCOPED_ABANDON SCOPES SCOPE_WAITS SELECTION_PAIRS SESSION_CAPABILITIES TIMEOUT_CLEANUP; do

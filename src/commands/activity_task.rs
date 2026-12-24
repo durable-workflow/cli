@@ -42,12 +42,10 @@ pub fn activity_list(context: &Context, input: &Input) -> Result<i32, CliError> 
         .iter()
         .map(|activity| {
             let field = |name: &str| text_or(fields::get(activity, name), "-");
-            let state = fields::get(activity, "activity_status")
-                .or_else(|| fields::get(activity, "status"));
             vec![
                 field("activity_id"),
                 field("activity_type"),
-                status_cell(state),
+                status_cell(fields::get(activity, "activity_status")),
                 status_cell(fields::get(activity, "current_attempt_status")),
                 field("current_attempt_id"),
                 field("task_queue"),
@@ -85,10 +83,6 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
         return Ok(0);
     }
     let field = |name: &str| text_or(result.get(name), "-");
-    let status = result
-        .get("activity_status")
-        .filter(|value| !value.is_null())
-        .or_else(|| result.get("status"));
     formatter::writeln_out("<info>Activity Execution</info>");
     write_namespace_line(&result);
     for line in [
@@ -105,7 +99,7 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
         ),
         format!("  Type: {}", field("activity_type")),
         format!("  Class: {}", field("activity_class")),
-        format!("  Status: {}", status_cell(status)),
+        format!("  Status: {}", status_cell(result.get("activity_status"))),
         format!("  Attempt Count: {}", field("attempt_count")),
         format!(
             "  Last Failure: {}",
@@ -130,10 +124,8 @@ pub fn activity_describe(context: &Context, input: &Input) -> Result<i32, CliErr
             .iter()
             .map(|attempt| {
                 let field = |name: &str| text_or(fields::get(attempt, name), "-");
-                let id = fields::get(attempt, "activity_attempt_id")
-                    .or_else(|| fields::get(attempt, "id"));
                 vec![
-                    text_or(id, "-"),
+                    field("activity_attempt_id"),
                     field("attempt_number"),
                     field("status"),
                     field("lease_owner"),

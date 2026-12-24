@@ -11,23 +11,8 @@ use crate::{fields, formatter, output};
 use durable_workflow::RawRequest;
 use serde_json::{json, Map, Value};
 
-/// The external payload storage drivers the Server stores with. Native
-/// refuses every other driver (`development_external_storage_driver_unqualified`),
-/// so dw refuses `s3`, `gcs` and `azure`, which 2.x accepted, before any
-/// request (cli#218). `CompletionValues::EXTERNAL_STORAGE_DRIVERS`.
+/// The external payload storage drivers the Server has.
 const STORAGE_DRIVERS: [&str; 1] = ["local"];
-
-/// The 2.x object-storage options. The `local` driver keeps only
-/// `config.uri`, so a value for any of these is refused before any request
-/// (cli#218). A blank value is still left out, as in 2.x.
-const OBJECT_STORAGE_OPTIONS: [&str; 6] = [
-    "disk",
-    "bucket",
-    "prefix",
-    "region",
-    "endpoint",
-    "auth-profile",
-];
 
 pub fn list(context: &Context, _input: &Input) -> Result<i32, CliError> {
     context.preflight()?;
@@ -154,11 +139,7 @@ pub fn storage_test(context: &Context, input: &Input) -> Result<i32, CliError> {
             "status={}",
             fields::text_or(field("status"), "unknown")
         )];
-        for (name, prefix) in [
-            ("bytes", "bytes="),
-            ("sha256", "sha256="),
-            ("reference_uri", "reference="),
-        ] {
+        for (name, prefix) in [("bytes", "bytes="), ("sha256", "sha256=")] {
             if let Some(value) = field(name).filter(|value| !value.is_null()) {
                 details.push(format!("{prefix}{}", fields::text(Some(value))));
             }
@@ -176,14 +157,6 @@ pub fn set_storage_driver(context: &Context, input: &Input) -> Result<i32, CliEr
     let driver = input.arg("driver").unwrap_or_default().trim().to_string();
     if !STORAGE_DRIVERS.contains(&driver.as_str()) {
         return Err(driver_error());
-    }
-    let refused: Vec<String> = OBJECT_STORAGE_OPTIONS
-        .iter()
-        .filter(|option| string_option(input, option).is_some())
-        .map(|option| format!("--{option}"))
-        .collect();
-    if !refused.is_empty() {
-        return Err(object_storage_option_error(&refused));
     }
     let enabled = !input.flag("disable");
     let mut body = Map::new();
@@ -246,18 +219,6 @@ fn driver_error() -> CliError {
     ))
 }
 
-/// `--bucket is not supported: ...` for the object-storage options given.
-fn object_storage_option_error(options: &[String]) -> CliError {
-    let (named, verb) = match options {
-        [only] => (only.clone(), "is"),
-        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
-        [] => unreachable!("only called with a refused option"),
-    };
-    CliError::Failure(format!(
-        "{named} {verb} not supported: the local driver takes only --uri."
-    ))
-}
-
 /// The trimmed value of an option, or nothing when blank.
 fn string_option(input: &Input, name: &str) -> Option<String> {
     input
@@ -265,26 +226,4 @@ fn string_option(input: &Input, name: &str) -> Option<String> {
         .flatten()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn object_storage_option_errors_name_every_refused_option() {
-        let message = |options: &[&str]| {
-            let options: Vec<String> = options.iter().map(|option| option.to_string()).collect();
-            object_storage_option_error(&options).message().to_string()
-        };
-        assert_eq!(
-            message(&["--bucket"]),
-            "--bucket is not supported: the local driver takes only --uri."
-        );
-        assert_eq!(
-            message(&["--disk", "--bucket", "--auth-profile"]),
-            "--disk, --bucket and --auth-profile are not supported: the local driver takes only --uri."
-        );
-        assert_eq!(driver_error().message(), "driver must be one of: local.");
-    }
 }

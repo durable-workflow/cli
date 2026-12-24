@@ -331,22 +331,7 @@ impl Page {
 pub fn run(context: &Context, input: &Input) -> Result<i32, CliError> {
     let query = Query::parse(input, &context.connection.namespace)?;
     context.preflight()?;
-    let body = context
-        .resource_request(query.request())
-        .map_err(|error| match error {
-            CliError::Http {
-                status,
-                message,
-                body,
-            } if matches!(status, 404 | 405 | 501) => CliError::Http {
-                status,
-                message: format!(
-                    "Workflow version usage is unavailable (HTTP {status}): {message}"
-                ),
-                body,
-            },
-            other => other,
-        })?;
+    let body = context.resource_request(query.request())?;
     let page = Page::parse(&body, &query, &context.connection.namespace)?;
     if context.mode.machine_readable() {
         // One complete page per JSON/JSONL record retains counts even when the

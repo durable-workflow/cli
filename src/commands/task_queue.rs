@@ -89,7 +89,6 @@ fn admission_status(queue: &Value, kind: &str) -> String {
         entry,
         &[
             "server_remaining_active_lease_capacity",
-            "remaining_server_capacity",
             "available_slot_count",
         ],
     );
@@ -295,28 +294,19 @@ fn admission_row(label: &str, entry: &Value, query_tasks: bool) -> Vec<String> {
             capacity.push(format!("lock {}", yes_no(Some(supported))));
         }
     } else {
-        let active = first(
-            entry,
-            &[
-                "server_active_lease_count",
-                "active_lease_count",
-                "leased_count",
-            ],
-        );
+        let active = get("server_active_lease_count");
         let limit = first(
             entry,
             &[
                 "server_max_active_leases_per_queue",
-                "server_limit",
                 "configured_slot_count",
             ],
         );
         if active.is_some() || limit.is_some() {
             capacity.push(format!("active {}/{}", dash(active), dash(limit)));
         }
-        if let Some(remaining) = first(entry, &["server_remaining_active_lease_capacity"])
-            .or_else(|| get("remaining_server_capacity"))
-            .or_else(|| get("available_slot_count"))
+        if let Some(remaining) =
+            get("server_remaining_active_lease_capacity").or_else(|| get("available_slot_count"))
         {
             capacity.push(format!("remaining {}", fields::text(Some(remaining))));
         }
@@ -383,11 +373,7 @@ fn admission_row(label: &str, entry: &Value, query_tasks: bool) -> Vec<String> {
         if let Some(remaining) = get("server_remaining_budget_group_dispatch_capacity") {
             dispatch.push(format!("group remaining {}", fields::text(Some(remaining))));
         }
-        if first(
-            entry,
-            &["server_max_active_leases_per_queue", "server_limit"],
-        )
-        .is_some()
+        if get("server_max_active_leases_per_queue").is_some()
             || get("server_max_active_leases_per_namespace").is_some()
             || get("server_max_dispatches_per_minute").is_some()
             || get("server_max_dispatches_per_minute_per_namespace").is_some()

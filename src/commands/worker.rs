@@ -61,13 +61,6 @@ pub fn list(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-/// A number of `task_slots`, or the worker's own field when it isn't there.
-fn slot(worker: &Value, key: &str, fallback: Option<&str>) -> Option<i64> {
-    worker["task_slots"][key]
-        .as_i64()
-        .or_else(|| worker.get(fallback?)?.as_i64())
-}
-
 /// The free slots and the capacity, unless both are unknown.
 fn slot_labels(available: Option<i64>, capacity: Option<i64>) -> Option<(String, String)> {
     let label = |number: Option<i64>| number.map_or("-".into(), |number| number.to_string());
@@ -76,24 +69,14 @@ fn slot_labels(available: Option<i64>, capacity: Option<i64>) -> Option<(String,
 }
 
 fn slots_summary(worker: &Value) -> String {
-    let pair = |available: &str, capacity: &str, fallback: &str| {
-        slot_labels(
-            slot(worker, available, None),
-            slot(worker, capacity, Some(fallback)),
-        )
-        .map(|(available, capacity)| format!("{available}/{capacity}"))
-        .unwrap_or_else(|| "-".into())
+    let slots = &worker["task_slots"];
+    let pair = |available: &str, capacity: &str| {
+        slot_labels(slots[available].as_i64(), slots[capacity].as_i64())
+            .map(|(available, capacity)| format!("{available}/{capacity}"))
+            .unwrap_or_else(|| "-".into())
     };
-    let workflow = pair(
-        "workflow_available",
-        "workflow_capacity",
-        "max_concurrent_workflow_tasks",
-    );
-    let activity = pair(
-        "activity_available",
-        "activity_capacity",
-        "max_concurrent_activity_tasks",
-    );
+    let workflow = pair("workflow_available", "workflow_capacity");
+    let activity = pair("activity_available", "activity_capacity");
     if workflow == "-" && activity == "-" {
         "-".into()
     } else {
@@ -140,32 +123,15 @@ pub fn describe(context: &Context, input: &Input) -> Result<i32, CliError> {
     ];
     if result["task_slots"].is_object() {
         lines.push("  Task Slots (available / capacity):".into());
-        for (label, available, capacity, fallback) in [
-            (
-                "Workflow",
-                "workflow_available",
-                "workflow_capacity",
-                "max_concurrent_workflow_tasks",
-            ),
-            (
-                "Activity",
-                "activity_available",
-                "activity_capacity",
-                "max_concurrent_activity_tasks",
-            ),
-            (
-                "Sessions",
-                "session_available",
-                "session_capacity",
-                "max_concurrent_worker_sessions",
-            ),
+        let slots = &result["task_slots"];
+        for (label, available, capacity) in [
+            ("Workflow", "workflow_available", "workflow_capacity"),
+            ("Activity", "activity_available", "activity_capacity"),
+            ("Sessions", "session_available", "session_capacity"),
         ] {
-            let line = slot_labels(
-                slot(&result, available, None),
-                slot(&result, capacity, Some(fallback)),
-            )
-            .map(|(available, capacity)| format!("{available} / {capacity}"))
-            .unwrap_or_else(|| "-".into());
+            let line = slot_labels(slots[available].as_i64(), slots[capacity].as_i64())
+                .map(|(available, capacity)| format!("{available} / {capacity}"))
+                .unwrap_or_else(|| "-".into());
             lines.push(format!("    {label}: {line}"));
         }
     }

@@ -295,23 +295,12 @@ fn recent_failures(failures: Option<&Value>) {
 /// Recorded evidence only, never an
 /// inferred callback exit or renewed deadline.
 fn cancellation_cascade(diagnostics: &Value) {
-    if diagnostics.get("cancellation_cascade_supported").is_none()
-        && diagnostics.get("cancellation_cascade").is_none()
-    {
-        return;
-    }
     out("Cancellation Cascade:");
     let Some(view) = diagnostics
         .get("cancellation_cascade")
         .filter(|value| value.is_object())
     else {
-        out(
-            if diagnostics.get("cancellation_cascade_supported") == Some(&Value::Bool(true)) {
-                "  No cooperative cancellation request for this run."
-            } else {
-                "  Unavailable with this Server runtime."
-            },
-        );
+        out("  No cooperative cancellation request for this run.");
         out("");
         return;
     };

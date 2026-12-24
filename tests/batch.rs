@@ -300,6 +300,36 @@ fn resume(scratch: &Scratch, url: &str) -> Output {
 }
 
 #[test]
+fn cancel_names_the_workflows_that_closed_without_their_cleanup() {
+    let scratch = Scratch::new();
+    let message = "No cleanup ran: the history has more than 10,000 events.";
+    let server = server(three(), move |line, _| {
+        let mut body = receipt(line);
+        if line.contains("wf-b") {
+            body["outcome"] = json!("cancelled");
+            body["message"] = json!(message);
+        }
+        Reply::Json(200, body)
+    });
+    let output = start_cancel(&scratch, &server.url);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["targets"][0]["message"], Value::Null);
+    assert_eq!(summary["targets"][1]["message"], message);
+
+    let shown = scratch
+        .plain(&["batch:show", scratch.manifest().to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        stdout.contains(&format!("  wf-b (run run-b): {message}\n")),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("No cleanup ran").count(), 1, "{stdout}");
+}
+
+#[test]
 fn cancel_records_the_selection_before_any_mutation_and_each_outcome() {
     let scratch = Scratch::new();
     let manifest = scratch.manifest();

@@ -702,7 +702,6 @@ pub fn human(error: &CliError, context: &ErrorContext) -> String {
                 | "workflow:archive"
                 | "workflow:redrive"
                 | "workflow:repair"
-                | "workflow:migrate-v1"
                 | "namespace:list"
                 | "namespace:describe"
                 | "namespace:create"

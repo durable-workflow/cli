@@ -8,8 +8,8 @@ Each target's outcome is added to the manifest as it happens.
 without relisting and without resending anything that may already have
 taken effect.
 
-These commands are new in the Rust CLI. The 2.x `workflow:cancel
---all-matching` still works as before; it keeps its results only in memory.
+`dw workflow:cancel --all-matching` does the same as `batch:cancel` for a few
+workflows, but keeps its results only in memory.
 
 ## Start a batch
 
@@ -30,12 +30,14 @@ dw batch:update set-limit --query='tier-2' -i '[5]' --wait=completed --manifest=
   (default 10).
 - `--deadline` bounds the run: whole seconds, or a duration such as `90s`,
   `5m` or `1h30m` (at most 7 days). See [Deadlines](#deadlines).
+- `batch:cancel` asks each workflow to cancel, so that it can clean up first.
+  `--cleanup-timeout` says how many seconds it has (600 if omitted).
 - `batch:update` sends each update with `--wait` (`accepted`, the default, or
   `completed`), checked against the Server's request contract before
   anything is selected.
 
 The manifest holds the Server URL, namespace, operation, its parameters (the
-cancellation reason, or the signal name and its input exactly as sent) and
+cancellation reason and cleanup time, or the signal name and its input exactly as sent) and
 every selected target (for an update, also its wait policy). It never holds your token. Keep it as long as you
 need the record: it can contain workflow IDs and signal input.
 
@@ -118,7 +120,8 @@ An `unknown` target may or may not have taken effect. Before you do anything
 about it:
 
 1. Look at the workflow: `dw workflow:describe <workflow-id> --run-id=<run-id>`.
-   A cancelled run shows a closed status.
+   A cancelled run is closed, or still cleaning up: its history then has
+   `CooperativeCancellationRequested`.
 2. For a signal or update, check the history for it and its command receipt:
    `dw workflow:history <workflow-id> <run-id>`, and look for the target's
    `request_id` (`batch-<manifest-id>-<index>`).

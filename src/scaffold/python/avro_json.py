@@ -24,6 +24,10 @@ NAMESPACE = os.environ.get("DURABLE_WORKFLOW_NAMESPACE") or "default"
 TOKEN = os.environ.get("DURABLE_WORKFLOW_AUTH_TOKEN") or "dev-token"
 
 
+class GiveUp(Exception):
+    """Raise it in an activity's handle() to fail the activity for good."""
+
+
 def log(message):
     print(time.strftime("%H:%M:%S"), message, file=sys.stderr, flush=True)
 

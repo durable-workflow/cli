@@ -1,6 +1,6 @@
 //! workflow:cancel (one run and bounded batches), terminate, archive,
-//! redrive, repair and migrate-v1 against a loopback Server that answers
-//! by request line and records every request.
+//! redrive and repair against a loopback Server that answers by
+//! request line and records every request.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -208,17 +208,32 @@ fn page(workflows: Value, token: Option<&str>) -> Reply {
     )
 }
 
-/// Answers every cancel with a receipt for the run in its path.
+/// Accepts every cancellation for the run in its path. Other commands get a
+/// receipt.
 fn cancelled(line: &str) -> Reply {
     let path = line.split(' ').nth(1).unwrap_or_default();
     let parts: Vec<&str> = path.split('/').collect();
+    if !path.ends_with("/cancel") {
+        return Reply::Json(
+            200,
+            json!({
+                "workflow_id": parts.get(4).copied().unwrap_or_default(),
+                "outcome": "accepted",
+                "control_plane": contract("terminate"),
+            }),
+        );
+    }
     Reply::Json(
-        200,
+        202,
         json!({
             "workflow_id": parts.get(4).copied().unwrap_or_default(),
-            "run_id": parts.get(6).copied().unwrap_or_default(),
-            "outcome": "cancelled",
+            "run_id": parts.get(6).copied().unwrap_or("run-current"),
+            "accepted": true,
+            "duplicate": false,
+            "outcome": "cancellation_requested",
+            "run_status": "waiting",
             "control_plane": contract("cancel"),
+            "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
         }),
     )
 }
@@ -282,6 +297,7 @@ fn batch_cancel_posts_to_each_selected_run_never_the_instance() {
     );
     assert_eq!(summary["cancelled"], 2);
     assert_eq!(summary["results"][0]["run_id"], "run-a");
+    assert_eq!(summary["results"][0]["outcome"], "cancellation_requested");
     assert_eq!(
         server.lines(),
         [
@@ -560,7 +576,7 @@ fn confirmation_reads_one_answer_from_stdin() {
         assert_eq!(output.status.code(), Some(0), "{answer:?}: {output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "Cancel 1 workflow matching [customer-42]? [y/N] "
+            "Ask 1 workflow matching [customer-42] to cancel? [y/N] "
         );
         assert_eq!(server.posts().len(), usize::from(cancels), "{answer:?}");
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -681,68 +697,6 @@ fn bodies_hold_only_the_given_options() {
 }
 
 #[test]
-fn migrate_v1_sends_the_unwrapped_projection_from_stdin() {
-    let scratch = Scratch::new();
-    let server = Server::new(
-        info(),
-        Box::new(|_, _| {
-            Reply::Json(
-                200,
-                json!({"status": "dry_run", "control_plane": contract("import")}),
-            )
-        }),
-    );
-    let output = scratch.run_with_stdin(
-        &server.url,
-        &[
-            "workflow:migrate-v1",
-            "-",
-            "--source-id= legacy ",
-            "--dry-run",
-            "--json",
-        ],
-        r#"{"data":{"id":42,"logs":{},"0":"kept"}}"#,
-    );
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(
-        server.lines(),
-        ["POST /prefix/api/workflows/import/waterline-v1 HTTP/1.1"]
-    );
-    assert_eq!(
-        server.body(0),
-        json!({"source_id": "legacy", "workflow": {"id": 42, "logs": {}, "0": "kept"}, "dry_run": true})
-    );
-}
-
-#[test]
-fn migrate_v1_refuses_bad_input_before_any_request() {
-    let scratch = Scratch::new();
-    let server = Server::new(info(), Box::new(cancelled_any));
-    for (stdin, args, message) in [
-        (
-            "{}",
-            vec!["workflow:migrate-v1", "-", "--json"],
-            "--source-id is required.",
-        ),
-        (
-            "[1]",
-            vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be a JSON object.",
-        ),
-        (
-            "{",
-            vec!["workflow:migrate-v1", "-", "--source-id=s", "--json"],
-            "Waterline projection must be valid JSON: EOF while parsing an object at line 1 column 1",
-        ),
-    ] {
-        let output = scratch.run_with_stdin(&server.url, &args, stdin);
-        assert_eq!(output.status.code(), Some(2), "{stdin}: {output:?}");
-        assert_eq!(json_stdout(&output)["error"], message);
-    }
-    assert!(server.lines().is_empty());
-}
-
-#[test]
 fn server_error_text_is_not_console_markup() {
     let scratch = Scratch::new();
     let server = Server::new(
@@ -755,5 +709,73 @@ fn server_error_text_is_not_console_markup() {
     assert!(
         stderr.contains("<error>FORGED</error>\\u{001b}[2J"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
+    let scratch = Scratch::new();
+    let server = Server::new(
+        info(),
+        Box::new(|_, index| {
+            // The third run had nothing to clean up.
+            let request = json!({"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:01:00.000000Z"});
+            Reply::Json(
+                if index == 0 { 202 } else { 200 },
+                json!({
+                    "workflow_id": "chk-42",
+                    "run_id": "run-7",
+                    "accepted": true,
+                    "duplicate": index == 1,
+                    "outcome": if index == 2 { "cancelled" } else { "cancellation_requested" },
+                    "run_status": if index == 0 { "waiting" } else { "cancelled" },
+                    "cancellation_request": if index == 2 { Value::Null } else { request },
+                    "control_plane": contract("cancel"),
+                }),
+            )
+        }),
+    );
+    let cancel = [
+        "workflow:cancel",
+        "chk-42",
+        "--reason=refund",
+        "--cleanup-timeout=60",
+    ];
+    for (title, end) in [
+        (
+            "Cancellation requested",
+            "Status: waiting\n  Time to clean up: until 2026-12-23T12:01:00.000000Z\n  dw workflow:terminate closes it now.",
+        ),
+        ("Cancellation was already requested", "Status: cancelled"),
+        ("Workflow cancelled", "Status: cancelled"),
+    ] {
+        let output = scratch.run(&server.url, &cancel);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!(
+                "{title}\n  Workflow ID: chk-42\n  Run ID: run-7\n  Namespace: orders\n  {end}\n"
+            )
+        );
+    }
+    let too_long = scratch.run(
+        &server.url,
+        &["workflow:cancel", "chk-42", "--cleanup-timeout=3601"],
+    );
+    assert_eq!(too_long.status.code(), Some(2), "{too_long:?}");
+    assert_eq!(
+        server.posts(),
+        vec!["POST /prefix/api/workflows/chk-42/cancel HTTP/1.1"; 3]
+    );
+    assert_eq!(
+        server.body(0),
+        json!({"reason": "refund", "cleanup_timeout_seconds": 60})
+    );
+
+    let server = Server::new(info(), Box::new(cancelled_any));
+    scratch.run(&server.url, &["workflow:terminate", "chk-42"]);
+    assert_eq!(
+        server.posts(),
+        ["POST /prefix/api/workflows/chk-42/terminate HTTP/1.1"]
     );
 }

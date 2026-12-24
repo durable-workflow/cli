@@ -245,6 +245,31 @@ impl Context {
         self.workflow_exchange(request, path)
     }
 
+    /// Asks a run, or the workflow's current run, to cancel.
+    pub fn cancel(
+        &self,
+        workflow_id: &str,
+        run_id: Option<&str>,
+        body: Value,
+        timeout: Option<Duration>,
+    ) -> (Result<Value, CliError>, Option<u64>) {
+        match run_id {
+            Some(run_id) => self.workflow_post_observed(
+                &["workflows", workflow_id, "runs", run_id, "cancel"],
+                body,
+                &format!("/workflows/{workflow_id}/runs/{run_id}/cancel"),
+                timeout,
+            ),
+            None => self.workflow_post_observed(
+                &["workflows", workflow_id, "cancel"],
+                body,
+                &format!("/workflows/{workflow_id}/cancel"),
+                timeout,
+            ),
+        }
+    }
+
+    /// One request, its checked answer, and its `Retry-After`.
     fn workflow_exchange(
         &self,
         request: RawRequest,
@@ -263,25 +288,17 @@ impl Context {
         let retry_after = response
             .header("retry-after")
             .and_then(|value| value.trim().parse::<u64>().ok());
-        (self.workflow_response(&response, path), retry_after)
-    }
-
-    fn workflow_response(
-        &self,
-        response: &durable_workflow::RawResponse,
-        path: &str,
-    ) -> Result<Value, CliError> {
         let status = response.status();
-        if status >= 400 {
+        let result = if status >= 400 {
             let body = String::from_utf8_lossy(response.body_bytes());
-            return Err(self.http_error(status, &body));
-        }
-        workflow_response::normalize(
-            decode_body(response)?,
-            response.control_plane_version(),
-            path,
-        )
-        .map_err(CliError::Failure)
+            Err(self.http_error(status, &body))
+        } else {
+            decode_body(&response).and_then(|body| {
+                workflow_response::normalize(body, response.control_plane_version(), path)
+                    .map_err(CliError::Failure)
+            })
+        };
+        (result, retry_after)
     }
 
     fn http_error(&self, status: u16, body: &str) -> CliError {

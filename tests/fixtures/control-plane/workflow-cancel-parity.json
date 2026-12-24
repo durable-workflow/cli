@@ -10,6 +10,18 @@
     "workflow_id": "wf-polyglot-231",
     "reason": "customer requested refund"
   },
+  "response_body": {
+    "workflow_id": "wf-polyglot-231",
+    "run_id": "run-1",
+    "accepted": true,
+    "duplicate": false,
+    "outcome": "cancellation_requested",
+    "run_status": "waiting",
+    "cancellation_request": {
+      "request_id": "command-1",
+      "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"
+    }
+  },
   "cli": {
     "argv": {
       "workflow-id": "wf-polyglot-231",

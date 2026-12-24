@@ -228,6 +228,68 @@ fn human_run_descriptions_label_protected_and_unavailable_external_payloads() {
 }
 
 #[test]
+fn a_description_says_when_a_cancelled_run_closes_at_the_latest() {
+    let scratch = Scratch::new();
+    let mut body = run_body("waiting");
+    body["cancellation_request"] = json!({
+        "requested_at": "2026-12-23T12:00:00.000000Z",
+        "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z",
+    });
+    let server = Server::new(info(), vec![ok(body), ok(run_body("waiting"))]);
+    let asked = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let asked = String::from_utf8(asked.stdout).unwrap();
+    assert!(
+        asked.contains(
+            "  Cancellation: requested at 2026-12-23T12:00:00.000000Z, \
+             closes at 2026-12-23T12:10:00.000000Z at the latest\n"
+        ),
+        "{asked}"
+    );
+    let open = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let open = String::from_utf8(open.stdout).unwrap();
+    assert!(!open.contains("Cancellation:"), "{open}");
+}
+
+#[test]
+fn a_description_says_why_a_run_was_cancelled() {
+    let scratch = Scratch::new();
+    let mut body = run_body("cancelled");
+    body["closed_reason"] = json!("cleanup_timed_out");
+    body["stop_reason"] = json!("The customer changed their mind");
+    let server = Server::new(info(), vec![ok(body)]);
+    let closed = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+    let closed = String::from_utf8(closed.stdout).unwrap();
+    assert!(
+        closed.contains("  Closed Reason: cleanup_timed_out\n"),
+        "{closed}"
+    );
+    assert!(
+        closed.contains("  Reason: The customer changed their mind\n"),
+        "{closed}"
+    );
+}
+
+#[test]
+fn a_description_names_the_error_that_ended_the_cleanup() {
+    let scratch = Scratch::new();
+    let mut own = run_body("cancelled");
+    own["closed_reason"] = json!("cleanup_failed");
+    own["cleanup_failure"] = json!({"type": null, "message": "no such order"});
+    let mut refund = own.clone();
+    refund["cleanup_failure"] =
+        json!({"type": "CardError", "message": "declined", "activity_type": "refund"});
+    let server = Server::new(info(), vec![ok(own), ok(refund)]);
+    for line in [
+        "  Cleanup Failed: no such order\n",
+        "  Cleanup Failed in refund: CardError: declined\n",
+    ] {
+        let closed = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+        let closed = String::from_utf8(closed.stdout).unwrap();
+        assert!(closed.contains(line), "{closed}");
+    }
+}
+
+#[test]
 fn describe_with_an_empty_run_id_reads_the_current_run() {
     let scratch = Scratch::new();
     let server = Server::new(info(), vec![ok(run_body("running"))]);

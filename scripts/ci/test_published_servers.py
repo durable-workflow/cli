@@ -24,7 +24,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "ghcr.io/durable-workflow/server"
 TOKEN = "dev-token"
-PREVIOUS = "3.75.1"
+PREVIOUS = "3.76.0"
 OPTIONS = argparse.Namespace(dw=None, server=None)
 
 def current():
@@ -105,7 +105,8 @@ class PublishedServer:
         self.assertIn(name, self.dw("workflow:list", f"--type={kind}"))
         self.assertEqual(len(self.json("workflow:list-runs", name)["runs"]), 1)
         self.json("workflow:signal", name, "go", '--input=["x"]')
-        self.json("workflow:cancel", name, "--reason=check")
+        # No worker has picked it up, so it has nothing to clean up and closes at once.
+        self.assertEqual(self.json("workflow:cancel", name, "--reason=check")["outcome"], "cancelled")
         self.assertEqual(self.json("workflow:describe", name)["status"], "cancelled")
 
     def test_terminate(self):

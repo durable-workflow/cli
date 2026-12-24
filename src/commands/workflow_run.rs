@@ -103,6 +103,19 @@ pub(crate) fn failure_line(result: &Value) -> Option<String> {
     (!error.is_empty()).then(|| format!("  Failure: {}", formatter::display_text(error)))
 }
 
+/// The error that ended the cleanup of a cancelled run.
+fn cleanup_failure_line(result: &Value) -> Option<String> {
+    let failure = fields::get(result, "cleanup_failure")?;
+    let field = |name: &str| {
+        fields::get(failure, name).map(|value| formatter::display_text(&fields::text(Some(value))))
+    };
+    let place = field("activity_type")
+        .map(|activity| format!(" in {activity}"))
+        .unwrap_or_default();
+    let error: Vec<String> = ["type", "message"].into_iter().filter_map(field).collect();
+    Some(format!("  Cleanup Failed{place}: {}", error.join(": ")))
+}
+
 /// Why the last attempt of an open activity failed, and when the Server
 /// offers the next one.
 pub(crate) fn last_failure(activity: &Value) -> Option<String> {
@@ -124,6 +137,16 @@ pub(crate) fn last_failure(activity: &Value) -> Option<String> {
     Some(format!(
         "attempt {} failed: {message}{next}",
         field("attempt").unwrap_or_else(|| "-".into())
+    ))
+}
+
+/// An open run that was asked to cancel, and when it closes at the latest.
+fn cancellation_line(result: &Value) -> Option<String> {
+    let request = fields::get(result, "cancellation_request")?;
+    Some(format!(
+        "  Cancellation: requested at {}, closes at {} at the latest",
+        text(request.get("requested_at")),
+        text(request.get("cleanup_deadline_at"))
     ))
 }
 
@@ -169,6 +192,11 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         format!("  Wait Kind: {}", field("wait_kind")),
         format!("  Wait Reason: {}", field("wait_reason")),
     ];
+    if let Some(reason) = result.get("stop_reason").and_then(Value::as_str) {
+        lines.push(format!("  Reason: {}", formatter::display_text(reason)));
+    }
+    lines.extend(cleanup_failure_line(result));
+    lines.extend(cancellation_line(result));
     lines.extend(failure_line(result));
     for activity in fields::items(result.get("retrying_activities")) {
         if let Some(failure) = last_failure(activity) {

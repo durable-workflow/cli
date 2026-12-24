@@ -51,7 +51,8 @@ class Bash:
       echo) jq -c '.[0].value' <<<"$1" ;;
       text) jq -c '.[0].value | tojson' <<<"$1" ;;
       types) echo '[7,7.0,true,1,[],{},"AP8=",{"$type":"bytes","base64":"AP8="},9007199254740993,{"z":1,"a":2}]' ;;
-      fail) echo "card declined" >&2; false; echo 1 ;;
+      decline) give_up "card declined"; echo 1 ;;
+      flaky) echo "no connection" >&2; [ "$(jq -r '.[0].until' <<<"$1")" -lt "$(date +%s)" ]; echo '"connected"' ;;
       invalid) echo "1 2" ;;
       large) head -c 1000000 /dev/zero | tr '\\0' x | jq -Rsc . ;;
       sleep) sleep "$(jq '.[0].seconds' <<<"$1")"; echo '"slept"' ;;
@@ -107,8 +108,13 @@ class Python:
         return json.dumps(argument["value"], separators=(",", ":"))
     if argument["do"] == "types":
         return types
-    if argument["do"] == "fail":
-        raise RuntimeError("card declined")
+    if argument["do"] == "decline":
+        from avro_json import GiveUp
+        raise GiveUp("card declined")
+    if argument["do"] == "flaky":
+        if argument["until"] >= time.time():
+            raise RuntimeError("no connection")
+        return "connected"
     if argument["do"] == "invalid":
         return float("nan")
     if argument["do"] == "large":
@@ -357,7 +363,7 @@ class PythonValues(unittest.TestCase):
 class Stub:
     """A Server that answers from a list and records every request."""
 
-    INFO = {"version": "3.74.0", "worker_protocol": {"worker_runtimes": {"neutral": "other"}}}
+    INFO = {"version": "3.77.1", "worker_protocol": {"worker_runtimes": {"neutral": "other"}}}
 
     def __init__(self, answer):
         stub = self
@@ -424,7 +430,7 @@ class ProtocolCases:
             with self.subTest(kind), Stub(lambda *_: (200, {"version": "3.73.0", "worker_protocol": {}})) as stub:
                 worker = self.run_worker(stub, kind)
                 self.assertEqual(1, worker.exit_code())
-                self.assertIn(f"needs Durable Workflow Server 3.74.0 or later. {stub.url} runs 3.73.0.", worker.log())
+                self.assertIn(f"needs Durable Workflow Server 3.77.1 or later. {stub.url} runs 3.73.0.", worker.log())
                 self.assertEqual(["/api/cluster/info"], [path for _, path, _ in stub.requests])
 
     def test_no_poll_without_the_strict_confirmation(self):
@@ -818,7 +824,7 @@ class EndToEndCases:
                 ("refused", {"signal": "go", "timeout_seconds": -1}, "The Server refused the step: HTTP 422"),
                 ("unknown", {"wait": 1}, "one step: activity, signal, sleep_seconds, complete or fail")):
             with self.subTest(workflow):
-                self.start_steps(workflow, step)
+                self.start_steps(workflow, {"sleep_seconds": 0}, step)
                 worker.wait_for(message)
                 # The run stays open for a corrected script, or until somebody cancels it.
                 self.cancel(workflow)
@@ -826,7 +832,7 @@ class EndToEndCases:
 
     def cancel(self, workflow):
         run = self.api("GET", f"/workflows/{workflow}")["run_id"]
-        self.api("POST", f"/workflows/{workflow}/runs/{run}/request-cancellation", {"cleanup_timeout_seconds": 300})
+        self.api("POST", f"/workflows/{workflow}/runs/{run}/cancel", {"cleanup_timeout_seconds": 300})
 
     def assert_cancelled(self, workflow):
         self.assertIn(f"{workflow} cancelled", self.client("result", workflow, code=1).stderr)
@@ -849,19 +855,20 @@ class EndToEndCases:
                 self.cancel(workflow)
                 self.assert_cancelled(workflow)
 
-    def test_a_cancellation_request_between_steps(self):
-        # Before the first step, and while handle() chooses it.
+    def test_a_cancellation_before_a_worker_and_between_steps(self):
+        # No worker has the first run, so it closes at once.
         self.start_steps("before", {"signal": "go"})
         self.cancel("before")
+        self.assertIn("before cancelled", self.client("result", "before", code=1).stderr)
+        # The second one is cancelled while handle() chooses the step after the signal.
         worker = self.edited("workflow", "slow", self.language.slow)
-        self.assert_cancelled("before")
         self.start_steps("during")
-        self.wait_for_event("during", "WorkflowStarted")
+        self.wait_for_event("during", "SignalWaitOpened")
+        self.client("signal", "during", "go")
         time.sleep(1)
         self.cancel("during")
         self.assert_cancelled("during")
-        # Server 3.74.0 refuses the step, and later ones take the task back.
-        self.assertRegex(worker.log(), "during: The Server refused the step|The step wasn't recorded")
+        self.assertIn("The step wasn't recorded", worker.log())
 
     def test_long_runs_and_large_results(self):
         self.start_edited()
@@ -872,10 +879,17 @@ class EndToEndCases:
 
     def test_failures_carry_their_message(self):
         self.start_edited()
-        for number, (do, message) in enumerate((("fail", "card declined"), ("invalid", self.language.invalid))):
-            self.client("start", f"fails-{number}", json.dumps([[{"do": do}]]))
+        for number, (do, message) in enumerate((("decline", "card declined"), ("invalid", self.language.invalid))):
+            once = {"opt": {"retry_policy": {"max_attempts": 1}}} if do == "invalid" else {}
+            self.client("start", f"fails-{number}", json.dumps([[{"do": do, **once}]]))
             self.assertIn(message, self.client("result", f"fails-{number}", code=1).stderr)
             self.assertEqual(1, self.kinds(f"fails-{number}").count("ActivityStarted"))
+
+    def test_an_activity_is_tried_until_it_succeeds(self):
+        self.start_edited()
+        self.client("start", "flaky", json.dumps([[{"do": "flaky", "until": int(time.time()) + 8}]]))
+        self.assertEqual(["connected"], json.loads(self.client("result", "flaky").stdout))
+        self.assertGreater(self.kinds("flaky").count("ActivityStarted"), 1)
 
     def test_a_corrected_workflow_script_continues(self):
         broken = self.edited("workflow", "broken", self.language.broken)
@@ -924,9 +938,10 @@ class EndToEndCases:
         self.assertEqual("slept", json.loads(self.client("result", "survives").stdout))
         self.assertEqual(2, self.kinds("survives").count("ActivityStarted"))
 
-    def test_a_worker_killed_mid_activity_without_a_retry_policy(self):
+    def test_a_worker_killed_mid_activity_that_must_not_run_twice(self):
         killed, _ = self.start_edited()
-        self.client("start", "once", json.dumps([[{"do": "sleep", "seconds": 5}]]))
+        self.client("start", "once", json.dumps([[{"do": "sleep", "seconds": 5,
+                                                   "opt": {"retry_policy": {"max_attempts": 1}}}]]))
         killed.wait_for("attempt 1.")
         os.kill(killed.process.pid, signal.SIGKILL)
         self.worker("actions")

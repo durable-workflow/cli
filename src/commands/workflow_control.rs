@@ -1,6 +1,6 @@
 //! Workflow run control: `workflow:cancel` (one run, or a bounded batch
 //! selected by a visibility query), `workflow:terminate`, `workflow:archive`,
-//! `workflow:redrive`, `workflow:repair` and `workflow:migrate-v1`.
+//! `workflow:redrive` and `workflow:repair`.
 //!
 //! Every mutation is one request. A redirect is refused rather than
 //! followed, and a mutation whose response is lost is reported as a
@@ -36,42 +36,74 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
     let workflow_id = workflow_id.filter(|id| !id.is_empty()).ok_or_else(|| {
         CliError::Invalid("workflow-id is required unless --all-matching is used.".into())
     })?;
-    run_command(context, input, workflow_id, "cancel", "Workflow cancelled")
-}
-
-pub fn terminate(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let workflow_id = input.arg("workflow-id").unwrap_or_default();
-    run_command(
-        context,
-        input,
-        workflow_id,
-        "terminate",
-        "Workflow terminated",
-    )
-}
-
-/// One cancel or terminate: the current run, or `--run-id`'s run.
-fn run_command(
-    context: &Context,
-    input: &Input,
-    workflow_id: &str,
-    action: &str,
-    title: &str,
-) -> Result<i32, CliError> {
+    let body = cancel_body(reason(input), cleanup_timeout(input)?);
     context.preflight()?;
     let run_id = input.opt("run-id").flatten();
-    let (segments, path) = match run_id {
+    let result = with_namespace(
+        context.cancel(workflow_id, run_id, body, None).0?,
+        &context.connection.namespace,
+        None,
+    );
+    if context.mode.machine_readable() {
+        output::print_json(&result);
+        return Ok(0);
+    }
+    let field = |key: &str| text(result.get(key));
+    let deadline = text(result.pointer("/cancellation_request/cleanup_deadline_at"));
+    formatter::writeln_out(if result["outcome"] == "cancelled" {
+        "<info>Workflow cancelled</info>"
+    } else if result["duplicate"] == true {
+        "<info>Cancellation was already requested</info>"
+    } else {
+        "<info>Cancellation requested</info>"
+    });
+    formatter::writeln_out(&format!("  Workflow ID: {}", field("workflow_id")));
+    formatter::writeln_out(&format!("  Run ID: {}", field("run_id")));
+    write_namespace_line(&result);
+    formatter::writeln_out(&format!("  Status: {}", field("run_status")));
+    // A second request can find the workflow closed.
+    if matches!(
+        result["run_status"].as_str(),
+        Some("pending" | "running" | "waiting")
+    ) {
+        formatter::writeln_out(&format!("  Time to clean up: until {deadline}"));
+        formatter::writeln_out("  dw workflow:terminate closes it now.");
+    }
+    Ok(0)
+}
+
+/// `--cleanup-timeout`, in seconds.
+pub(crate) fn cleanup_timeout(input: &Input) -> Result<Option<i64>, CliError> {
+    input.number("cleanup-timeout", 1..=3600)
+}
+
+pub(crate) fn cancel_body(reason: Option<&str>, cleanup_timeout: Option<i64>) -> Value {
+    let mut body = Map::new();
+    if let Some(reason) = reason {
+        body.insert("reason".into(), json!(reason));
+    }
+    if let Some(seconds) = cleanup_timeout {
+        body.insert("cleanup_timeout_seconds".into(), json!(seconds));
+    }
+    Value::Object(body)
+}
+
+/// Close the current run, or `--run-id`'s run, at once.
+pub fn terminate(context: &Context, input: &Input) -> Result<i32, CliError> {
+    context.preflight()?;
+    let workflow_id = input.arg("workflow-id").unwrap_or_default();
+    let (segments, path) = match input.opt("run-id").flatten() {
         Some(run_id) => (
-            vec!["workflows", workflow_id, "runs", run_id, action],
-            format!("/workflows/{workflow_id}/runs/{run_id}/{action}"),
+            vec!["workflows", workflow_id, "runs", run_id, "terminate"],
+            format!("/workflows/{workflow_id}/runs/{run_id}/terminate"),
         ),
         None => (
-            vec!["workflows", workflow_id, action],
-            format!("/workflows/{workflow_id}/{action}"),
+            vec!["workflows", workflow_id, "terminate"],
+            format!("/workflows/{workflow_id}/terminate"),
         ),
     };
     let result = post(context, &segments, reason_body(input), &path)?;
-    command_result(context, title, &result)
+    command_result(context, "Workflow terminated", &result)
 }
 
 pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
@@ -135,103 +167,6 @@ pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {
     Ok(0)
 }
 
-pub fn migrate_v1(context: &Context, input: &Input) -> Result<i32, CliError> {
-    let source_id = input
-        .opt("source-id")
-        .flatten()
-        .map(str::trim)
-        .filter(|source| !source.is_empty())
-        .ok_or_else(|| CliError::Invalid("--source-id is required.".into()))?;
-    let projection = read_projection(input.arg("projection").unwrap_or_default())?;
-    context.preflight()?;
-    let body = json!({
-        "source_id": source_id,
-        "workflow": projection,
-        "dry_run": input.flag("dry-run"),
-    });
-    let result = post(
-        context,
-        &["workflows", "import", "waterline-v1"],
-        body,
-        "/workflows/import/waterline-v1",
-    )?;
-    if context.mode.machine_readable() {
-        output::print_json(&result);
-        return Ok(0);
-    }
-    let waterline = &result["identity"]["waterline"];
-    let standalone = &result["identity"]["standalone"];
-    let namespace = fields::get(standalone, "namespace").or(result.get("namespace"));
-    for line in [
-        "<info>Waterline v1 projection</info>".to_string(),
-        format!("  Status: {}", text_or(result.get("status"), "-")),
-        format!(
-            "  Source: {}",
-            text_or(fields::get(waterline, "source_id"), "-")
-        ),
-        format!(
-            "  Waterline ID: {}",
-            text_or(fields::get(waterline, "qualified_workflow_id"), "-")
-        ),
-        format!(
-            "  Workflow ID: {}",
-            text_or(fields::get(standalone, "workflow_id"), "-")
-        ),
-        format!(
-            "  Run ID: {}",
-            text_or(fields::get(standalone, "run_id"), "-")
-        ),
-        format!("  Namespace: {}", text_or(namespace, "-")),
-        "  Read Only: yes".to_string(),
-    ] {
-        formatter::writeln_out(&line);
-    }
-    let unsupported = fields::items(result.get("unsupported_fields"));
-    if !unsupported.is_empty() {
-        formatter::writeln_out("  Unsupported Fields:");
-        for field in unsupported {
-            formatter::writeln_out(&format!(
-                "    - {}: {} ({})",
-                text_or(fields::get(field, "field"), "-"),
-                text_or(fields::get(field, "reason"), "-"),
-                text_or(fields::get(field, "remediation"), "-"),
-            ));
-        }
-    }
-    Ok(0)
-}
-
-/// A Waterline v1 detail object, from a file or
-/// stdin, unwrapping a `data` envelope.
-fn read_projection(path: &str) -> Result<Value, CliError> {
-    use std::io::Read;
-    let contents = if path == "-" {
-        let mut contents = Vec::new();
-        std::io::stdin()
-            .read_to_end(&mut contents)
-            .map(|_| contents)
-    } else {
-        std::fs::read(path)
-    }
-    .map_err(|_| {
-        CliError::Invalid(format!(
-            "Unable to read Waterline projection from [{path}]."
-        ))
-    })?;
-    let value: Value = serde_json::from_slice(&contents).map_err(|error| {
-        CliError::Invalid(format!("Waterline projection must be valid JSON: {error}"))
-    })?;
-    if !value.is_object() {
-        return Err(CliError::Invalid(
-            "Waterline projection must be a JSON object.".into(),
-        ));
-    }
-    match value.get("data") {
-        Some(data) if data.is_object() => Ok(data.clone()),
-        _ => Ok(value),
-    }
-}
-
 fn post(context: &Context, segments: &[&str], body: Value, path: &str) -> Result<Value, CliError> {
     Ok(with_namespace(
         context.workflow_post(segments, body, path, None)?,
@@ -240,14 +175,15 @@ fn post(context: &Context, segments: &[&str], body: Value, path: &str) -> Result
     ))
 }
 
-fn reason_body(input: &Input) -> Value {
-    match input.opt("reason").flatten() {
-        Some(reason) => json!({"reason": reason}),
-        None => json!({}),
-    }
+fn reason(input: &Input) -> Option<&str> {
+    input.opt("reason").flatten()
 }
 
-/// The receipt cancel, terminate, archive and repair print.
+fn reason_body(input: &Input) -> Value {
+    cancel_body(reason(input), None)
+}
+
+/// The receipt terminate, archive and repair print.
 fn command_result(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -324,6 +260,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             "--yes is required when using --all-matching with --json.".into(),
         ));
     }
+    let body = cancel_body(reason(input), cleanup_timeout(input)?);
     let info = context.preflight()?;
     let namespace = context.connection.namespace.clone();
     let Filters {
@@ -394,7 +331,6 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         return Ok(0);
     }
 
-    let body = reason_body(input);
     let mut results = Vec::new();
     let mut failures = Vec::new();
     for target in &targets {
@@ -420,13 +356,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             ));
             continue;
         };
-        let workflow_id = target.workflow_id.as_str();
-        let outcome = context.workflow_post(
-            &["workflows", workflow_id, "runs", run_id, "cancel"],
-            body.clone(),
-            &format!("/workflows/{workflow_id}/runs/{run_id}/cancel"),
-            None,
-        );
+        let (outcome, _) = context.cancel(&target.workflow_id, Some(run_id), body.clone(), None);
         match outcome {
             Ok(result) => results.push(with_namespace(result, &namespace, None)),
             // A malformed success response stops the batch.
@@ -459,7 +389,7 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
         return Ok(exit);
     }
     formatter::writeln_out(&format!(
-        "<info>Cancelled {cancelled} workflow{}.</info>",
+        "<info>Requested cancellation of {cancelled} workflow{}.</info>",
         if cancelled == 1 { "" } else { "s" }
     ));
     formatter::writeln_out(&format!(
@@ -586,7 +516,7 @@ pub(crate) fn select(
 /// stdin, also when stdin is a pipe. `-n`, `-q` or end of input mean no.
 fn cancel_question(count: usize, query: &str) -> String {
     format!(
-        "Cancel {count} workflow{} matching [{}]? [y/N] ",
+        "Ask {count} workflow{} matching [{}] to cancel? [y/N] ",
         if count == 1 { "" } else { "s" },
         formatter::escape(query)
     )

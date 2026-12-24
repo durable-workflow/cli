@@ -8,9 +8,9 @@ use crate::formatter::{self, display_text};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The first Server that accepts workers without an SDK (Server #1984).
+/// The first Server that tries an activity until it succeeds (Server #2106).
 /// Every generated file names it.
-const MINIMUM_SERVER: &str = "3.74.0";
+const MINIMUM_SERVER: &str = "3.77.1";
 
 /// What each script needs from a Server, where these settings are off by default.
 const ACTIVITY_SETTINGS: &str = "  DW_AVRO_JSON_ACTIVITY_ARGUMENTS_ENABLED=true

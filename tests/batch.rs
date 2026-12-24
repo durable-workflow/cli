@@ -217,12 +217,21 @@ fn receipt(line: &str) -> Value {
     if line.contains("/update/") {
         return update_receipt("update_accepted");
     }
-    let operation = if line.contains("/signal/") {
-        "signal"
-    } else {
-        "cancel"
-    };
-    json!({"outcome": "accepted", "command_id": "cmd-1", "control_plane": contract(operation)})
+    if line.contains("/signal/") {
+        return json!({"outcome": "accepted", "command_id": "cmd-1", "control_plane": contract("signal")});
+    }
+    let parts: Vec<&str> = line.split([' ', '/']).collect();
+    let after = |name: &str| parts[parts.iter().position(|part| *part == name).unwrap() + 1];
+    json!({
+        "workflow_id": after("workflows"),
+        "run_id": after("runs"),
+        "accepted": true,
+        "duplicate": false,
+        "outcome": "cancellation_requested",
+        "run_status": "waiting",
+        "control_plane": contract("cancel"),
+        "cancellation_request": {"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:10:00.000000Z"},
+    })
 }
 
 fn update_receipt(outcome: &str) -> Value {

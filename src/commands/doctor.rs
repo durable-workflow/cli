@@ -66,16 +66,6 @@ fn part(value: &Value, keys: &[&str]) -> Value {
 fn server_diagnostic(info: &Value) -> Value {
     let mut server = part(info, &["version", "server_id", "default_namespace"]);
     server["reachable"] = json!(true);
-    server["auth_composition_contract"] = part(
-        &info["auth_composition_contract"],
-        &[
-            "schema",
-            "version",
-            "scope",
-            "canonical_environment",
-            "auth_material",
-        ],
-    );
     server["control_plane"] = part(&info["control_plane"], &["version", "header"]);
     if server["control_plane"].is_object() {
         server["control_plane"]["request_contract"] = part(

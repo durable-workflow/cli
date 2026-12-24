@@ -3,8 +3,11 @@
 # published Native releases.
 #
 # - The release named in Cargo.toml ([package.metadata.native-server])
-#   must be a published durable-workflow/server release whose tag points at
-#   the commit every durable-workflow/server source in Cargo.toml pins.
+#   must be a durable-workflow/server tag that points at the commit every
+#   durable-workflow/server source in Cargo.toml pins. The GitHub release may
+#   still be missing: a Server and the dw that embeds it come out together, and
+#   the Server's GitHub release is the last step. build.yml runs the scaffolds
+#   on the release's published image.
 #   (tests/native_server_pin.rs checks the manifest and lock offline.)
 # - The pin must not be a minor release behind the latest published Native
 #   release. With --require-current-minor that fails (releases);
@@ -72,13 +75,6 @@ tagged="$(awk -v ref="refs/tags/$release^{}" '$2 == ref { print $1 }' "$refs_fil
 [ -n "$tagged" ] || fail "Native $release is not a tag of $server_repo"
 [ "$tagged" = "$rev" ] ||
   fail "Native $release is tagged at $tagged, but $manifest pins $rev"
-
-published() {
-  gh api "repos/$server_repo/releases/tags/$release" --jq '[.draft, .prerelease] | @tsv' > "$refs_file"
-}
-retry published || fail "Native $release has no GitHub release"
-[ "$(cat "$refs_file")" = "$(printf 'false\tfalse')" ] ||
-  fail "Native $release is a draft or prerelease, not a published stable release"
 
 latest_release() {
   gh api "repos/$server_repo/releases/latest" --jq '.tag_name' > "$refs_file"

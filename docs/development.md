@@ -31,7 +31,7 @@ python3 scripts/ci/test_scaffold.py --dw target/debug/dw
 The end-to-end cases use `dw server:start-dev`. The cases for Servers with some
 settings off, and the comparison of the built-in Server with the published one,
 need Docker and `--server-image`, for example
-`--server-image ghcr.io/durable-workflow/server:3.76.0`. CI uses the release
+`--server-image ghcr.io/durable-workflow/server:3.77.1`. CI uses the release
 that `dw` embeds.
 
 `tests/fixtures/avro-json/value-v2.json` is a copy of the shared Avro JSON
@@ -66,12 +66,11 @@ Contradictory identities or operations are refused.
 encoded path segment, and refuse empty, `.` and `..` IDs before any request.
 Human output prints Server values as text, never as console markup.
 
-`workflow:cancel`, `terminate`, `archive`, `redrive`, `repair` and
-`migrate-v1` make one request per target and refuse redirects. A lost
+`workflow:cancel`, `terminate`, `archive`, `redrive` and `repair` make one request per target and refuse redirects. A lost
 response is reported as a transport failure and is never submitted again.
 `workflow:cancel --all-matching` selects at most `--limit` workflows from the
-visibility list, pins each to the run the list reported, and cancels that run
-only, never the workflow's current run, which may be a successor. A workflow
+visibility list, pins each to the run the list reported, and asks that run to
+cancel, never the workflow's current run, which may be a successor. A workflow
 listed without a run ID is reported, not cancelled. A repeated page token, or
 a page that adds nothing new, stops the selection before any cancellation.
 Without `--yes` the confirmation is asked on stderr and one answer line is

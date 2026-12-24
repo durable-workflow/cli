@@ -263,7 +263,7 @@
       "schema": "schemas/output/server-info.schema.json",
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/server-info.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/server-info.schema.json",
-      "sha256": "sha256:606ce77e624db9fcce1541a51c75774f02414752c7bcc2f108ededde91dbd3c9"
+      "sha256": "sha256:4237efb6aad6cc36e584f6fa1b5a38aeafd444ff2bbc40a1c871c3d88f9554dd"
     },
     "storage:test": {
       "output": "--json",
@@ -418,13 +418,6 @@
       "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-history-export.schema.json",
       "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-history-export.schema.json",
       "sha256": "sha256:a78809b013435b70661ff72aa59a521a7d4ba38f1b9b079346f99de146bc9138"
-    },
-    "workflow:migrate-v1": {
-      "output": "--json",
-      "schema": "schemas/output/workflow-v1-projection.schema.json",
-      "schema_id": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-v1-projection.schema.json",
-      "resolver_url": "https://durable-workflow.github.io/cli-json-envelopes/v3/schemas/workflow-v1-projection.schema.json",
-      "sha256": "sha256:b3ee74f7baaea45833fdd0fd1e6e9ec0276991277e24c92bc9bdbf6189b59919"
     },
     "workflow:list": {
       "output": "--json",

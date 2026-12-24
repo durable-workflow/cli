@@ -13,16 +13,15 @@
 #   DW_AVRO_JSON_ACTIVITY_WORKER_INPUT_ENABLED=true
 #   DW_AVRO_JSON_STRICT_ACTIVITY_WORKERS_ENABLED=true
 #
-# Retries: the workflow that starts the activity decides them, not this worker.
-# Its retry policy says how often the activity is tried, also when this worker is
-# killed halfway. With more than one attempt, handle() can run twice, so make it
-# safe to repeat.
+# Retries: an activity is tried until it succeeds, also when this worker is killed
+# halfway. So handle() can run twice: make it safe to repeat. The workflow can
+# limit the attempts, and handle() can give up.
 #
 # Start more copies to run more activities at once. Each copy runs one.
 import threading
 import traceback
 
-from avro_json import Worker, arguments_of, call, die, envelope, has_binary, log, persist, problem
+from avro_json import GiveUp, Worker, arguments_of, call, die, envelope, has_binary, log, persist, problem
 
 TYPE = "{{type}}"
 QUEUE = "{{queue}}"
@@ -30,8 +29,9 @@ QUEUE = "{{queue}}"
 
 def handle(name):
     """Gets the activity's arguments and returns its result: None, a bool, int,
-    float, str or bytes, or a list or dict of them. An exception fails the
-    activity, and its text becomes the message."""
+    float, str or bytes, or a list or dict of them. When it raises an exception,
+    the text becomes the message and the activity is tried again. When that can't
+    help, as with a declined card: raise GiveUp("The card was declined.")"""
     return f"Hello, {name}!"
 
 
@@ -63,7 +63,7 @@ def do_task(worker, task):
         result = envelope(handle(*arguments))
     except (Exception, SystemExit) as error:
         traceback.print_exc()
-        fail(path, fence, str(error) or type(error).__name__, type(error).__name__)
+        fail(path, fence, str(error) or type(error).__name__, type(error).__name__, isinstance(error, GiveUp))
         return
     finally:
         done.set()
@@ -76,9 +76,10 @@ def do_task(worker, task):
         log(f"The result wasn't recorded: {problem(status, answer)}")
 
 
-def fail(path, fence, message, kind):
+def fail(path, fence, message, kind, gave_up=False):
     log(f"Failed: {message}")
-    status, answer = persist("POST", f"{path}/fail", {**fence, "failure": {"message": message[-2000:], "type": kind}})
+    failure = {"message": message[-2000:], "type": kind, "non_retryable": gave_up}
+    status, answer = persist("POST", f"{path}/fail", {**fence, "failure": failure})
     if status != 200:
         log(f"The failure wasn't recorded: {problem(status, answer)}")
 

@@ -712,13 +712,51 @@ fn server_error_text_is_not_console_markup() {
     );
 }
 
+/// The Server's words for a run that it closed without its cleanup.
+const NO_ROOM: &str = "No cleanup ran: the history has more than 10,000 events.";
+
+#[test]
+fn a_batch_says_which_workflows_closed_without_their_cleanup() {
+    let scratch = Scratch::new();
+    let server = Server::new(
+        info(),
+        Box::new(|line, _| {
+            if line.starts_with("GET ") {
+                return page(
+                    json!([{"workflow_id": "order-7", "run_id": "run-a"}, {"workflow_id": "order-8", "run_id": "run-c"}]),
+                    None,
+                );
+            }
+            let Reply::Json(status, mut body) = cancelled(line) else {
+                unreachable!()
+            };
+            if line.contains("order-8") {
+                body["outcome"] = json!("cancelled");
+                body["message"] = json!(NO_ROOM);
+            }
+            Reply::Json(status, body)
+        }),
+    );
+    let output = scratch.run(
+        &server.url,
+        &["workflow:cancel", "--all-matching=customer-42", "--yes"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.ends_with(&format!("\n  order-8 (run run-c): {NO_ROOM}\n")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("order-7 (run run-a):"), "{stdout}");
+}
+
 #[test]
 fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
     let scratch = Scratch::new();
     let server = Server::new(
         info(),
         Box::new(|_, index| {
-            // The third run had nothing to clean up.
+            // The third run had nothing to clean up, and the fourth no room for it.
             let request = json!({"request_id": "cmd-1", "cleanup_deadline_at": "2026-12-23T12:01:00.000000Z"});
             Reply::Json(
                 if index == 0 { 202 } else { 200 },
@@ -727,9 +765,10 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
                     "run_id": "run-7",
                     "accepted": true,
                     "duplicate": index == 1,
-                    "outcome": if index == 2 { "cancelled" } else { "cancellation_requested" },
+                    "message": if index == 3 { json!(NO_ROOM) } else { Value::Null },
+                    "outcome": if index >= 2 { "cancelled" } else { "cancellation_requested" },
                     "run_status": if index == 0 { "waiting" } else { "cancelled" },
-                    "cancellation_request": if index == 2 { Value::Null } else { request },
+                    "cancellation_request": if index >= 2 { Value::Null } else { request },
                     "control_plane": contract("cancel"),
                 }),
             )
@@ -748,6 +787,10 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
         ),
         ("Cancellation was already requested", "Status: cancelled"),
         ("Workflow cancelled", "Status: cancelled"),
+        (
+            "Workflow cancelled",
+            &format!("Status: cancelled\n  {NO_ROOM}"),
+        ),
     ] {
         let output = scratch.run(&server.url, &cancel);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -765,7 +808,7 @@ fn cancel_gives_the_workflow_time_to_clean_up_and_terminate_closes_it() {
     assert_eq!(too_long.status.code(), Some(2), "{too_long:?}");
     assert_eq!(
         server.posts(),
-        vec!["POST /prefix/api/workflows/chk-42/cancel HTTP/1.1"; 3]
+        vec!["POST /prefix/api/workflows/chk-42/cancel HTTP/1.1"; 4]
     );
     assert_eq!(
         server.body(0),

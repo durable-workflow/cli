@@ -3,8 +3,8 @@ name: SDK live tests
 # Runs the live tests of the newest released SDKs against `dw server:start-dev`
 # from this commit. A new embedded Server, or another set of capabilities, can
 # break a worker without any test of the CLI noticing (durable-workflow/cli#241).
-# PHP isn't here, because Composer runs only in the PHP repositories' own reviewed
-# containers. Before a release, run its suite with scripts/ci/sdk-live-tests.sh.
+# PHP isn't here yet: Composer may run only in a reviewed setup, and none works in
+# this repository. Before a release, run its suite with scripts/ci/sdk-live-tests.sh.
 on:
   pull_request:
     branches: [main]

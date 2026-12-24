@@ -24,11 +24,13 @@ export DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:$port" DURABLE_WORKFLOW_AUT
 start_server() {
   printf '%s\n' "$token" > "$work/token"
   chmod 600 "$work/token"
-  env -u DURABLE_WORKFLOW_SERVER_URL -u DURABLE_WORKFLOW_AUTH_TOKEN "$@" \
+  # SQLITE_TMPDIR: on a busy disk, SQLite's temporary files stop all writes for
+  # seconds (durable-workflow/server#2102), and a test runs out of time.
+  env -u DURABLE_WORKFLOW_SERVER_URL -u DURABLE_WORKFLOW_AUTH_TOKEN SQLITE_TMPDIR=/dev/shm "$@" \
     "$dw" server:start-dev --port="$port" --data-dir="$work/data" --token-file="$work/token" \
     > "$work/server.log" 2>&1 &
   server=$!
-  trap 'kill "$server" 2>/dev/null || true; tail -n 60 "$work/server.log"' EXIT
+  trap 'kill "$server" 2>/dev/null || true; grep transition_queue_timeout "$work/server.log" || true; tail -n 60 "$work/server.log"' EXIT
   for _ in $(seq 1 60); do
     if curl --fail --silent "$DURABLE_WORKFLOW_SERVER_URL/api/ready" > /dev/null; then return; fi
     sleep 1
@@ -55,12 +57,23 @@ case "$sdk" in
     DW_TEST_DEV_SERVER=1 go test -count=1 -v ./...
     ;;
   php)
+    # The settings are those of scripts/ci/live-tests.sh in sdk-php. Left out is
+    # NativeTimeoutCleanupHistoryBudgetTest, which needs a Server with small limits
+    # for the history.
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
-    export DURABLE_WORKFLOW_RUNTIME_URL="$DURABLE_WORKFLOW_SERVER_URL"
-    export DURABLE_WORKFLOW_SESSION_CAPABILITIES_URL="$DURABLE_WORKFLOW_SERVER_URL"
-    export DURABLE_WORKFLOW_COOPERATIVE_QUALIFICATION=1 DURABLE_WORKFLOW_CHILD_POLICY_QUALIFICATION=1 \
-      DURABLE_WORKFLOW_CONTINUATION_V2_QUALIFICATION=1 DURABLE_WORKFLOW_CONDITION_CLOCK_QUALIFICATION=1
-    vendor/bin/phpunit --testdox --display-skipped tests/Integration
+    mkdir -p "$work/payloads"
+    export DURABLE_WORKFLOW_EXTERNAL_PAYLOAD_ROOT="$work/payloads"
+    for name in RUNTIME SERVER SCOPED_ABANDON SCOPES SCOPE_WAITS SELECTION_PAIRS SESSION_CAPABILITIES TIMEOUT_CLEANUP; do
+      export "DURABLE_WORKFLOW_${name}_URL=$DURABLE_WORKFLOW_SERVER_URL"
+    done
+    for name in AUTH CLIENT WORKER; do
+      export "DURABLE_WORKFLOW_${name}_TOKEN=$token"
+    done
+    for name in ACTIVITY_FAILURE CHILD_POLICY CONTINUATION_V2 COOPERATIVE EXTERNAL_PAYLOAD; do
+      export "DURABLE_WORKFLOW_${name}_QUALIFICATION=1"
+    done
+    vendor/bin/phpunit --testdox --display-skipped \
+      --exclude-filter NativeTimeoutCleanupHistoryBudgetTest tests/Integration
     ;;
   python)
     python -m venv "$work/venv"
@@ -74,50 +87,36 @@ case "$sdk" in
       DURABLE_WORKFLOW_STICKY_ISOLATED=1 DURABLE_WORKFLOW_CAPACITY_ISOLATED=1
     DURABLE_WORKFLOW_EXPECT_SERVER_VERSION="$(sed -n 's/^release = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
     export DURABLE_WORKFLOW_EXPECT_SERVER_VERSION
-    cargo test --locked --no-run
-    # Some of these tests need settings or a release that neither Server has. So a
-    # failure counts only if the same test passes on the published Server of the
-    # embedded release.
-    : > "$work/failed"
+    failed=0
     for path in tests/*_server.rs; do
       file="$(basename "$path" .rs)"
+      skip=()
       case "$file" in
         # Needs a Server with a small limit for a history transaction.
         history_limit_server) continue ;;
-        # Need the PHP Server or a proxy in front of the Server.
-        cooperative_server|local_activity_server) continue ;;
+        # Needs a proxy in front of the Server.
+        local_activity_server) continue ;;
+        # Ask a PHP script inside the old PHP Server for a cancellation.
+        cooperative_server)
+          skip=(server_scope_cleanup_ server_scope_descendant_ server_scope_group_ server_scope_try_stops server_scope_wait_stops) ;;
+        # Needs a run that another program has prepared.
+        sdk_behavior_flags_server) continue ;;
+        # Accepts only Server 3.11.0.
+        replay_clock_redrive_server) continue ;;
+        # Need staged patches, which the development Server doesn't have.
+        workflow_testing_server) skip=(a_staged_patch native_) ;;
+        # The entry point that the other tests of the file start as a process.
+        workflow_logging_server) skip=(published_logging_worker_entrypoint) ;;
+        # Expect what older Servers did: durable-workflow/sdk-rust#724.
+        activity_checkpoint_server|activity_result_decode_recovery_server|worker_capacity_server) continue ;;
+        activity_retry_info_server) skip=(normal_worker_receives) ;;
+        failure_reporting_server) skip=(local_worker_bounds structured_stack terminal_failure workflow_task_failure) ;;
+        worker_session_server) skip=(server_session_auto_creation server_session_sigkill) ;;
       esac
-      cargo test --locked --test "$file" -- --ignored --test-threads=1 > "$work/$file.log" 2>&1 || true
-      grep '^test result: ' "$work/$file.log" | sed "s/^/$file: /" || { tail -n 40 "$work/$file.log"; exit 1; }
-      sed -n 's/^    \([a-z0-9_:]*\)$/\1/p' "$work/$file.log" | sort -u | sed "s/^/$file /" >> "$work/failed"
+      echo "== $file${skip[*]:+, without ${skip[*]}}"
+      cargo test --locked --quiet --test "$file" -- --ignored --test-threads=1 "${skip[@]/#/--skip=}" || failed=1
     done
-    published="ghcr.io/durable-workflow/server:$DURABLE_WORKFLOW_EXPECT_SERVER_VERSION"
-    docker run --detach --rm --name sdk-live-published --publish 127.0.0.1:8081:8080 \
-      --env DW_AUTH_TOKEN="$token" "$published" > /dev/null
-    for _ in $(seq 1 60); do
-      if curl --fail --silent http://127.0.0.1:8081/api/ready > /dev/null; then break; fi
-      sleep 1
-    done
-    curl --fail --silent --show-error http://127.0.0.1:8081/api/ready > /dev/null
-    # Prove that a test can pass there, or every failure would look like a shared one.
-    DURABLE_WORKFLOW_SERVER_URL=http://127.0.0.1:8081 \
-      cargo test --locked --quiet --test activity_identity_server -- --ignored --test-threads=1
-    different=0
-    while read -r file name; do
-      one=(cargo test --locked --quiet --test "$file" -- --ignored --exact "$name")
-      if "${one[@]}" > "$work/again.log" 2>&1 < /dev/null && grep -q '1 passed' "$work/again.log"; then
-        echo "passes when repeated: $file $name"
-      elif DURABLE_WORKFLOW_SERVER_URL=http://127.0.0.1:8081 "${one[@]}" > "$work/published.log" 2>&1 < /dev/null \
-        && grep -q '1 passed' "$work/published.log"; then
-        echo "FAILS ONLY WITH THIS dw: $file $name"
-        tail -n 40 "$work/again.log"
-        different=1
-      else
-        echo "fails on the published Server too: $file $name"
-      fi
-    done < "$work/failed"
-    docker rm --force sdk-live-published > /dev/null
-    test "$different" = 0
+    test "$failed" = 0
     ;;
   typescript)
     npm ci --ignore-scripts --no-audit --no-fund

@@ -31,7 +31,7 @@ python3 scripts/ci/test_scaffold.py --dw target/debug/dw
 The end-to-end cases use `dw server:start-dev`. The cases for Servers with some
 settings off, and the comparison of the built-in Server with the published one,
 need Docker and `--server-image`, for example
-`--server-image ghcr.io/durable-workflow/server:3.76.0`. CI uses the release
+`--server-image ghcr.io/durable-workflow/server:3.77.0`. CI uses the release
 that `dw` embeds.
 
 `tests/fixtures/avro-json/value-v2.json` is a copy of the shared Avro JSON

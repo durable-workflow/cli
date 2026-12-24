@@ -94,6 +94,9 @@ case "$sdk" in
         history_limit_server) continue ;;
         # Needs a proxy in front of the Server.
         local_activity_server) continue ;;
+        # Ask a PHP script inside the old PHP Server for a cancellation.
+        cooperative_server)
+          skip=(server_scope_cleanup_ server_scope_descendant_ server_scope_group_ server_scope_try_stops server_scope_wait_stops) ;;
         # Needs a run that another program has prepared.
         sdk_behavior_flags_server) continue ;;
         # Accepts only Server 3.11.0.

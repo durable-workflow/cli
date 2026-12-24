@@ -28,6 +28,18 @@
     "last_progress_at": { "type": ["string", "null"] },
     "closed_reason": { "type": ["string", "null"] },
     "stop_reason": { "type": "string" },
+    "cleanup_failure": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["type", "message"],
+      "properties": {
+        "type": { "type": ["string", "null"] },
+        "message": { "type": "string" },
+        "activity_execution_id": { "type": "string" },
+        "activity_type": { "type": "string" },
+        "sequence": { "type": "integer" }
+      }
+    },
     "wait_kind": { "type": ["string", "null"] },
     "wait_reason": { "type": ["string", "null"] },
     "input": true,

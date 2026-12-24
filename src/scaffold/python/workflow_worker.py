@@ -86,7 +86,7 @@ def do_task(worker, task):
             request = cancelled[0]["payload"]["cancellation"]["request_id"]
             if not delivered and not deliver_cancellation(path, fence, task, request, steps, waiting):
                 return
-            step = {"fail": "The run was cancelled."}
+            step = {"cancelled": "The run was cancelled."}
         elif waiting:
             # Something else woke the workflow while its step runs.
             status, answer = persist("POST", f"{path}/fail", {**fence, "failure": {
@@ -203,6 +203,9 @@ def command_for(step):
         return {"type": "complete_workflow", "result": envelope(step["complete"])}
     if "fail" in step:
         return {"type": "fail_workflow", "message": step["fail"]}
+    if "cancelled" in step:
+        # The mark says that nothing went wrong while the run ended.
+        return {"type": "fail_workflow", "message": step["cancelled"], "failure": {"interruption": "cancellation"}}
     raise ValueError("handle() must return one step: activity, signal, sleep_seconds, complete or fail")
 
 

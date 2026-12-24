@@ -103,6 +103,19 @@ pub(crate) fn failure_line(result: &Value) -> Option<String> {
     (!error.is_empty()).then(|| format!("  Failure: {}", formatter::display_text(error)))
 }
 
+/// The error that ended the cleanup of a cancelled run.
+fn cleanup_failure_line(result: &Value) -> Option<String> {
+    let failure = fields::get(result, "cleanup_failure")?;
+    let field = |name: &str| {
+        fields::get(failure, name).map(|value| formatter::display_text(&fields::text(Some(value))))
+    };
+    let place = field("activity_type")
+        .map(|activity| format!(" in {activity}"))
+        .unwrap_or_default();
+    let error: Vec<String> = ["type", "message"].into_iter().filter_map(field).collect();
+    Some(format!("  Cleanup Failed{place}: {}", error.join(": ")))
+}
+
 /// Why the last attempt of an open activity failed, and when the Server
 /// offers the next one.
 pub(crate) fn last_failure(activity: &Value) -> Option<String> {
@@ -182,6 +195,7 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
     if let Some(reason) = result.get("stop_reason").and_then(Value::as_str) {
         lines.push(format!("  Reason: {}", formatter::display_text(reason)));
     }
+    lines.extend(cleanup_failure_line(result));
     lines.extend(cancellation_line(result));
     lines.extend(failure_line(result));
     for activity in fields::items(result.get("retrying_activities")) {

@@ -150,6 +150,29 @@ fn cancellation_line(result: &Value) -> Option<String> {
     ))
 }
 
+/// What keeps an open run's task from being worked on, when the Server tries
+/// again, and what helps.
+fn attention_lines(result: &Value) -> Vec<String> {
+    let Some(attention) = fields::get(result, "task_attention") else {
+        return Vec::new();
+    };
+    let field = |name: &str| fields::get(attention, name).map(|value| text(Some(value)));
+    let problem = field("message").or_else(|| {
+        let losses = field("consecutive")?;
+        Some(format!(
+            "Workers lost the workflow task {losses} times in a row"
+        ))
+    });
+    [
+        ("Problem", problem),
+        ("Next Try", field("next_try_at")),
+        ("What Helps", field("next_step")),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some(format!("  {label}: {}", value?)))
+    .collect()
+}
+
 fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliError> {
     if context.mode.machine_readable() {
         output::print_json(result);
@@ -197,6 +220,7 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
     }
     lines.extend(cleanup_failure_line(result));
     lines.extend(cancellation_line(result));
+    lines.extend(attention_lines(result));
     lines.extend(failure_line(result));
     for activity in fields::items(result.get("retrying_activities")) {
         if let Some(failure) = last_failure(activity) {

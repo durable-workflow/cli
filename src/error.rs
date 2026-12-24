@@ -276,7 +276,7 @@ fn retirement_refusal<'a>(
     }
 }
 
-/// The two retention plan commands (Server #522, native Server 3.30.0).
+/// The two retention plan commands.
 const RETENTION_PLAN_COMMANDS: &[&str] = &["namespace:retention-plan", "namespace:retention-apply"];
 
 /// The next step for a guarded retention apply the Server refused, which

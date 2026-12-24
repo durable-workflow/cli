@@ -249,7 +249,7 @@ fn open_error(error: RuntimeError) -> CliError {
             "A newer dw wrote this development database. Use that dw, or choose another --data-dir to start empty. ({reason})"
         ),
         "native_schema_too_old" => format!(
-            "This development database is too old for this dw. Start dw 2.41.0 once with it, or choose another --data-dir to start empty. ({reason})"
+            "This development database is too old for this dw. Start dw 2.42.0 once with it, or choose another --data-dir to start empty. ({reason})"
         ),
         _ => explain(&error),
     })

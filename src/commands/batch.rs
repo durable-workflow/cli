@@ -12,7 +12,7 @@ use crate::batch_manifest::{self, Manifest, State};
 use crate::cli::Input;
 use crate::client::Context;
 use crate::commands::workflow_control::{
-    cancel_body, cleanup_timeout, confirm, filters, select, Filters,
+    cancel_body, cleanup_timeout, confirm, filters, select, without_cleanup, Filters,
 };
 use crate::commands::workflow_message::message_path;
 use crate::error::CliError;
@@ -506,6 +506,10 @@ fn classify(
                     details.insert(key.into(), value.clone());
                 }
             }
+            let message = without_cleanup(body).filter(|_| operation == "cancel");
+            if let Some(message) = message {
+                details.insert("message".into(), json!(message));
+            }
             if operation == "update" && update_refused(body) {
                 State::Refused
             } else {
@@ -628,6 +632,21 @@ fn report(
     ));
     for (state, count) in manifest.counts() {
         formatter::writeln_out(&format!("  {}: {count}", capitalized(&state)));
+    }
+    for target in &manifest.targets {
+        let message = target
+            .last_outcome
+            .as_ref()
+            .filter(|_| target.state == State::Acknowledged)
+            .and_then(|outcome| outcome.get("message")?.as_str());
+        if let Some(message) = message {
+            formatter::writeln_out(&format!(
+                "<comment>  {} (run {}): {}</comment>",
+                text(&target.workflow_id),
+                text(target.run_id.as_deref().unwrap_or("unknown")),
+                text(message)
+            ));
+        }
     }
     if let Some(stop) = stopped {
         formatter::writeln_out(&format!(

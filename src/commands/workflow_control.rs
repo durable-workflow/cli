@@ -69,7 +69,17 @@ pub fn cancel(context: &Context, input: &Input) -> Result<i32, CliError> {
         formatter::writeln_out(&format!("  Time to clean up: until {deadline}"));
         formatter::writeln_out("  dw workflow:terminate closes it now.");
     }
+    if let Some(message) = without_cleanup(&result) {
+        formatter::writeln_out(&format!("  {}", formatter::display_text(message)));
+    }
     Ok(0)
+}
+
+/// Why the Server closed a cancelled workflow without its cleanup.
+pub(crate) fn without_cleanup(receipt: &Value) -> Option<&str> {
+    (receipt["outcome"] == "cancelled")
+        .then(|| receipt["message"].as_str())
+        .flatten()
 }
 
 /// `--cleanup-timeout`, in seconds.
@@ -383,6 +393,18 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
 
     let exit = if failures.is_empty() { 0 } else { 1 };
     let cancelled = results.len();
+    let closed: Vec<String> = results
+        .iter()
+        .filter_map(|result| {
+            let text = |key: &str| text(result.get(key));
+            let message = formatter::display_text(without_cleanup(result)?);
+            Some(format!(
+                "<comment>  {} (run {}): {message}</comment>",
+                text("workflow_id"),
+                text("run_id")
+            ))
+        })
+        .collect();
     let failed = failures.len();
     if json_mode {
         print_batch_json(&summary_base(&targets, results, failures));
@@ -408,6 +430,9 @@ fn batch_cancel(context: &Context, input: &Input, query: &str) -> Result<i32, Cl
             formatter::display_text(&target.workflow_id),
             formatter::display_text(target.run_id.as_deref().unwrap_or("unknown"))
         ));
+    }
+    for line in &closed {
+        formatter::writeln_out(line);
     }
     for failure in &failures {
         let text = |key: &str| formatter::display_text(&fields::text(failure.get(key)));

@@ -2,8 +2,8 @@ name: Rust release dry run
 
 # Runs the read-only Rust release build (rust-release-build.yml) for pull
 # requests that touch it, so every platform binary is built, smoke tested and
-# compared with the 2.x CLI before any release dispatch. It publishes nothing
-# and holds no secrets, environment or write permission.
+# run against published Servers before a release. It publishes nothing and holds
+# no secrets, environment or write permission.
 
 on:
   pull_request:

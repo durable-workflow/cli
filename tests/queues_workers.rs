@@ -330,33 +330,8 @@ fn invalid_options_are_refused_before_any_request() {
             ],
             2,
         ),
-        // Native stores external payloads only with the local driver
-        // (cli#218); these fail like the 2.x driver check: exit 1.
         (vec!["storage:test", "--driver=s3"], 1),
-        (vec!["storage:test", "--driver=gcs"], 1),
-        (vec!["storage:test", "--driver=azure"], 1),
         (vec!["namespace:set-storage-driver", "billing", "s3"], 1),
-        (vec!["namespace:set-storage-driver", "billing", "gcs"], 1),
-        (vec!["namespace:set-storage-driver", "billing", "azure"], 1),
-        (
-            vec![
-                "namespace:set-storage-driver",
-                "billing",
-                "local",
-                "--bucket=dw",
-            ],
-            1,
-        ),
-        (
-            vec![
-                "namespace:set-storage-driver",
-                "billing",
-                "local",
-                "--uri=file:///p",
-                "--auth-profile=prod",
-            ],
-            1,
-        ),
     ] {
         let server = Server::new(info(), vec![ok(json!({}))]);
         let mut args = args.clone();
@@ -368,7 +343,7 @@ fn invalid_options_are_refused_before_any_request() {
 }
 
 #[test]
-fn object_storage_drivers_and_options_are_refused_with_the_local_driver_named() {
+fn another_storage_driver_is_refused_with_the_local_one_named() {
     let scratch = Scratch::new();
     for (args, message) in [
         (
@@ -378,26 +353,6 @@ fn object_storage_drivers_and_options_are_refused_with_the_local_driver_named() 
         (
             vec!["namespace:set-storage-driver", "billing", "gcs"],
             "driver must be one of: local.",
-        ),
-        (
-            vec![
-                "namespace:set-storage-driver",
-                "billing",
-                "local",
-                "--bucket=dw",
-            ],
-            "--bucket is not supported: the local driver takes only --uri.",
-        ),
-        (
-            vec![
-                "namespace:set-storage-driver",
-                "billing",
-                "local",
-                "--auth-profile=prod",
-                "--disk=d",
-                "--endpoint=https://s3.example",
-            ],
-            "--disk, --endpoint and --auth-profile are not supported: the local driver takes only --uri.",
         ),
     ] {
         let server = Server::new(info(), vec![ok(json!({}))]);
@@ -444,9 +399,6 @@ fn mutation_bodies_match_2x() {
             " local ",
             "--threshold-bytes=4096",
             "--uri= file:///var/lib/dw ",
-            // A blank object-storage option is left out, as in 2.x.
-            "--region=",
-            "--bucket",
             "--disable",
             "--json",
         ],

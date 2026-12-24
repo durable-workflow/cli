@@ -4521,7 +4521,7 @@
   {
    "name": "namespace:set-storage-driver",
    "description": "Configure external payload storage for a namespace",
-   "synopsis": "namespace:set-storage-driver [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--threshold-bytes [THRESHOLD-BYTES]] [--uri [URI]] [--disk [DISK]] [--bucket [BUCKET]] [--prefix [PREFIX]] [--region [REGION]] [--endpoint [ENDPOINT]] [--auth-profile [AUTH-PROFILE]] [--disable] [--json] [--] <name> <driver>",
+   "synopsis": "namespace:set-storage-driver [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--threshold-bytes [THRESHOLD-BYTES]] [--uri [URI]] [--disable] [--json] [--] <name> <driver>",
    "aliases": [],
    "hidden": false,
    "help": "Configure the external payload storage policy that the server applies\nwhen encoded workflow payloads exceed the namespace threshold. The Server\nstores external payloads only with the local driver, in the directory that\n--uri names as a file:// URI.\n\n<comment>Examples:</comment>\n\n  <info>dw namespace:set-storage-driver billing local --uri=file:///var/lib/durable-workflow/payloads/billing --threshold-bytes=2097152</info>\n  <info>dw namespace:set-storage-driver dev local --uri=file:///var/lib/durable-workflow/payloads --json</info>",
@@ -4613,60 +4613,6 @@
       "is_value_required": false,
       "is_multiple": false,
       "description": "Directory for the local driver, as a file:// URI",
-      "default": null
-     },
-     "disk": {
-      "name": "--disk",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
-      "default": null
-     },
-     "bucket": {
-      "name": "--bucket",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
-      "default": null
-     },
-     "prefix": {
-      "name": "--prefix",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
-      "default": null
-     },
-     "region": {
-      "name": "--region",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
-      "default": null
-     },
-     "endpoint": {
-      "name": "--endpoint",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
-      "default": null
-     },
-     "auth-profile": {
-      "name": "--auth-profile",
-      "shortcut": "",
-      "accept_value": true,
-      "is_value_required": false,
-      "is_multiple": false,
-      "description": "Refused: the local driver takes only --uri",
       "default": null
      },
      "disable": {

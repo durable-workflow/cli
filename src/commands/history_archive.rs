@@ -808,11 +808,6 @@ impl Run<'_> {
         if matches!(status, 400 | 401 | 403 | 404 | 409 | 422 | 429) {
             self.acquire_refused.set(true);
         }
-        if status == 404 {
-            return Err(CliError::Failure(
-                "The Server does not serve the external payload backup hold (/api/system/external-payload-backup-hold), which a history archive copies under. Use native Server 3.x or later.".into(),
-            ));
-        }
         if status != 200 {
             return Err(http_error(status, &acquired));
         }

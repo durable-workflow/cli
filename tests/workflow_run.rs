@@ -251,6 +251,40 @@ fn a_description_says_when_a_cancelled_run_closes_at_the_latest() {
 }
 
 #[test]
+fn a_description_says_why_a_task_stands_still() {
+    let scratch = Scratch::new();
+    let mut refused = run_body("waiting");
+    refused["task_attention"] = json!({
+        "reason": "task_hand_out_failed",
+        "message": "The Server can't hand out the workflow task. Its history breaks a rule.",
+        "next_try_at": "2026-12-24T12:00:08.000000Z",
+        "next_step": "Terminate the run, or cancel it.",
+    });
+    let mut lost = run_body("waiting");
+    lost["task_attention"] = json!({"reason": "workflow_task_lease_lost", "consecutive": 4});
+    let server = Server::new(info(), vec![ok(refused), ok(lost), ok(run_body("waiting"))]);
+    let describe = || {
+        let output = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let shown = describe();
+    assert!(
+        shown.contains(
+            "  Problem: The Server can't hand out the workflow task. Its history breaks a rule.\n  \
+             Next Try: 2026-12-24T12:00:08.000000Z\n  What Helps: Terminate the run, or cancel it.\n"
+        ),
+        "{shown}"
+    );
+    let shown = describe();
+    assert!(
+        shown.contains("  Problem: Workers lost the workflow task 4 times in a row\n"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Next Try:"), "{shown}");
+    assert!(!describe().contains("Problem:"));
+}
+
+#[test]
 fn a_description_says_why_a_run_was_cancelled() {
     let scratch = Scratch::new();
     let mut body = run_body("cancelled");

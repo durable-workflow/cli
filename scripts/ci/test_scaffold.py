@@ -363,7 +363,7 @@ class PythonValues(unittest.TestCase):
 class Stub:
     """A Server that answers from a list and records every request."""
 
-    INFO = {"version": "3.77.0", "worker_protocol": {"worker_runtimes": {"neutral": "other"}}}
+    INFO = {"version": "3.77.1", "worker_protocol": {"worker_runtimes": {"neutral": "other"}}}
 
     def __init__(self, answer):
         stub = self
@@ -430,7 +430,7 @@ class ProtocolCases:
             with self.subTest(kind), Stub(lambda *_: (200, {"version": "3.73.0", "worker_protocol": {}})) as stub:
                 worker = self.run_worker(stub, kind)
                 self.assertEqual(1, worker.exit_code())
-                self.assertIn(f"needs Durable Workflow Server 3.77.0 or later. {stub.url} runs 3.73.0.", worker.log())
+                self.assertIn(f"needs Durable Workflow Server 3.77.1 or later. {stub.url} runs 3.73.0.", worker.log())
                 self.assertEqual(["/api/cluster/info"], [path for _, path, _ in stub.requests])
 
     def test_no_poll_without_the_strict_confirmation(self):

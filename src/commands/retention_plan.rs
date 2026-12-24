@@ -1,6 +1,6 @@
 //! `namespace:retention-plan` and `namespace:retention-apply`: preview a
 //! proposed history-retention policy, then apply it only while that plan
-//! still holds (Server #522, native Server 3.30.0).
+//! still holds.
 //!
 //! The plan is one read-only POST. The apply is one guarded POST, never
 //! resent; a refusal (409 or 422) changed nothing and is reported with what

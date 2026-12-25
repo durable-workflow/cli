@@ -5,7 +5,8 @@
 #
 # The tests are the ones in the SDK's repository at TAG, unchanged. Left out are
 # only tests that need another kind of Server, each with its reason below.
-# CHECKOUT is the SDK at TAG with its packages installed, which PHP needs.
+# CHECKOUT is the SDK at TAG with its packages installed, which PHP needs. With
+# SDK_PHP_CI_IMAGE, which sdk-php's setup-php-container.sh sets, PHP runs in that image.
 set -euo pipefail
 
 sdk="$1" tag="$2" dw="$3" work="$4"
@@ -74,7 +75,13 @@ case "$sdk" in
     for name in ACTIVITY_FAILURE CHILD_POLICY CONTINUATION_V2 COOPERATIVE EXTERNAL_PAYLOAD; do
       export "DURABLE_WORKFLOW_${name}_QUALIFICATION=1"
     done
-    vendor/bin/phpunit --testdox --display-skipped \
+    php=(php)
+    if [ -n "${SDK_PHP_CI_IMAGE:-}" ]; then
+      env | grep '^DURABLE_WORKFLOW_' > "$work/env"
+      php=(docker run --rm --init --network host --memory 4g --user "$(id -u):$(id -g)" --env HOME=/tmp
+        --env-file "$work/env" --volume "$PWD:$PWD" --volume "$work:$work" --workdir "$PWD" "$SDK_PHP_CI_IMAGE" php)
+    fi
+    "${php[@]}" vendor/bin/phpunit --testdox --display-skipped \
       --exclude-filter NativeTimeoutCleanupHistoryBudgetTest tests/Integration
     ;;
   python)

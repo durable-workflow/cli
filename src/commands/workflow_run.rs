@@ -116,6 +116,21 @@ fn cleanup_failure_line(result: &Value) -> Option<String> {
     Some(format!("  Cleanup Failed{place}: {}", error.join(": ")))
 }
 
+/// The cancellation of a run that had ended by itself before its workflow got it.
+fn late_cancellation_line(result: &Value) -> Option<String> {
+    let late = fields::get(result, "cancellation_too_late")?;
+    let field = |name: &str| {
+        fields::get(late, name).map(|value| formatter::display_text(&fields::text(Some(value))))
+    };
+    let at = field("requested_at")?;
+    let reason = field("reason")
+        .map(|reason| format!(" ({reason})"))
+        .unwrap_or_default();
+    Some(format!(
+        "  Cancellation Too Late: requested at {at}{reason}, but the workflow had already ended by itself"
+    ))
+}
+
 /// Why the last attempt of an open activity failed, and when the Server
 /// offers the next one.
 pub(crate) fn last_failure(activity: &Value) -> Option<String> {
@@ -219,6 +234,7 @@ fn render(context: &Context, title: &str, result: &Value) -> Result<i32, CliErro
         lines.push(format!("  Reason: {}", formatter::display_text(reason)));
     }
     lines.extend(cleanup_failure_line(result));
+    lines.extend(late_cancellation_line(result));
     lines.extend(cancellation_line(result));
     lines.extend(attention_lines(result));
     lines.extend(failure_line(result));

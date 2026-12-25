@@ -40,6 +40,15 @@
         "sequence": { "type": "integer" }
       }
     },
+    "cancellation_too_late": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["requested_at", "reason"],
+      "properties": {
+        "requested_at": { "type": "string" },
+        "reason": { "type": ["string", "null"] }
+      }
+    },
     "wait_kind": { "type": ["string", "null"] },
     "wait_reason": { "type": ["string", "null"] },
     "input": true,

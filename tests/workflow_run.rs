@@ -324,6 +324,25 @@ fn a_description_names_the_error_that_ended_the_cleanup() {
 }
 
 #[test]
+fn a_description_says_that_a_cancellation_came_too_late() {
+    let scratch = Scratch::new();
+    let mut twice = run_body("completed");
+    twice["cancellation_too_late"] =
+        json!({"requested_at": "2026-12-25T08:20:11.123456Z", "reason": "Ordered twice"});
+    let mut silent = twice.clone();
+    silent["cancellation_too_late"]["reason"] = json!(null);
+    let server = Server::new(info(), vec![ok(twice), ok(silent)]);
+    for reason in [" (Ordered twice)", ""] {
+        let closed = scratch.run(&server.url, &["workflow:describe", "chk-42"]);
+        let closed = String::from_utf8(closed.stdout).unwrap();
+        let line = format!(
+            "  Cancellation Too Late: requested at 2026-12-25T08:20:11.123456Z{reason}, but the workflow had already ended by itself\n"
+        );
+        assert!(closed.contains(&line), "{closed}");
+    }
+}
+
+#[test]
 fn describe_with_an_empty_run_id_reads_the_current_run() {
     let scratch = Scratch::new();
     let server = Server::new(info(), vec![ok(run_body("running"))]);

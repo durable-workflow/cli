@@ -54,7 +54,9 @@ case "$sdk" in
     DW_TEST_SERVER_URL="$DURABLE_WORKFLOW_SERVER_URL" DW_TEST_SERVER_TOKEN="$token" \
       go test -count=1 -v -run '^TestPublishedServer' ./worker
     cd workflowtest
-    DW_TEST_DEV_SERVER=1 go test -count=1 -v ./...
+    # Up to v1.27.0, this test sends a memo key of NUL characters and expects the
+    # answer for a long key. Server 3.78.0 refuses the NUL first (server#2217).
+    DW_TEST_DEV_SERVER=1 go test -count=1 -v -skip '^TestPublishedDevServerAppliesTheStartOptions$' ./...
     ;;
   php)
     # The settings are those of scripts/ci/live-tests.sh in sdk-php. Left out is

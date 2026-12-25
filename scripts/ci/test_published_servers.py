@@ -24,7 +24,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "ghcr.io/durable-workflow/server"
 TOKEN = "dev-token"
-PREVIOUS = "3.76.0"
+PREVIOUS = "3.77.1"
 OPTIONS = argparse.Namespace(dw=None, server=None)
 
 def current():

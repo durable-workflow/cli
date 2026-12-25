@@ -14,7 +14,7 @@ publish = false
 # scripts/ci/check-native-server-pin.sh enforce that; a release also refuses a
 # pin that is a Native minor release behind.
 [package.metadata.native-server]
-release = "3.77.1"
+release = "3.78.0"
 
 [[bin]]
 name = "dw"
@@ -23,7 +23,7 @@ path = "src/main.rs"
 [dependencies]
 # Native development Server, built into every standalone dw binary. Keep its
 # dependency patches on this exact source revision as well.
-durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "7e494c51339af399580741ad5dd0ed4b38ab8866" }
+durable-workflow-server = { git = "https://github.com/durable-workflow/server", rev = "686b2f38c3d9236f87f1c9c5a9068fd808e2a644" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 # Without its default msrv-1-86 feature (sdk-rust#279) the SDK composes with
 # the native Server's newer Avro dependency. `dw` uses only its HTTP client.
@@ -69,9 +69,9 @@ strip = "symbols"
 # Cargo only applies patches from the top-level manifest. These are the
 # reviewed Server dependency sources, including its Avro and SQL adapters.
 [patch.crates-io]
-apache-avro = { git = "https://github.com/durable-workflow/server", rev = "7e494c51339af399580741ad5dd0ed4b38ab8866" }
-sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "7e494c51339af399580741ad5dd0ed4b38ab8866" }
-sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "7e494c51339af399580741ad5dd0ed4b38ab8866" }
+apache-avro = { git = "https://github.com/durable-workflow/server", rev = "686b2f38c3d9236f87f1c9c5a9068fd808e2a644" }
+sqlx-mysql = { git = "https://github.com/durable-workflow/server", rev = "686b2f38c3d9236f87f1c9c5a9068fd808e2a644" }
+sqlx-postgres = { git = "https://github.com/durable-workflow/server", rev = "686b2f38c3d9236f87f1c9c5a9068fd808e2a644" }
 
 [profile.dev]
 debug = 0

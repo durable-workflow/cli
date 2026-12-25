@@ -7,4 +7,4 @@
 # (durable-workflow/cli#202). [env] reaches the Native dependency, which a
 # build.rs rustc-env cannot. It must equal [package.metadata.native-server]
 # release in Cargo.toml: build.rs refuses to build otherwise.
-DW_SERVER_VERSION = { value = "3.77.1", force = true }
+DW_SERVER_VERSION = { value = "3.78.0", force = true }

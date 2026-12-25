@@ -373,7 +373,7 @@ fn restart_preserves_workflow_data_and_releases_the_directory_lock() {
     second.stop();
 }
 
-/// A development database of dw 2.42.0: `dw server:start-dev --data-dir X`, then
+/// A development database of dw 2.43.0: `dw server:start-dev --data-dir X`, then
 /// `dw workflow:start --type=dev.upgrade --workflow-id=before-upgrade
 /// --input='[{"kept":true}]'` and SIGTERM. Stored zlib-compressed.
 const PREVIOUS_DATABASE: &[u8] = include_bytes!("fixtures/dev-server-previous-release.sqlite.zlib");
@@ -398,7 +398,7 @@ fn a_running_workflow_of_the_previous_release_goes_on() {
     let args = ["--data-dir", directory.to_str().unwrap()];
     let mut server = DevServer::start(&project, &args);
     let described = project.client(&server, &["workflow:describe", "before-upgrade"]);
-    assert_eq!(described["run_id"], "01MAJDF2P8XAJGXGYAR1H99XFY");
+    assert_eq!(described["run_id"], "01MAN9TTTFJGWD1MA7XT3BTNB1");
     assert_eq!(described["status"], "pending");
     assert_eq!(described["input"], serde_json::json!([{"kept": true}]));
     let signal = project.client(&server, &["workflow:signal", "before-upgrade", "go"]);

@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, e.g. 2.43.0'
+        description: 'Release tag, e.g. 2.44.0'
         required: true
       release_commit:
         description: 'Exact source commit the tag points at'

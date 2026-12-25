@@ -88,7 +88,8 @@ case "$sdk" in
     export DURABLE_WORKFLOW_EXPECT_SERVER_VERSION
     failed=0
     # Waits 60 seconds for a lease to end, which is how long one lasts by default.
-    start_server DW_WORKFLOW_TASK_TIMEOUT=10
+    # Then it repairs the run itself, so the Server's own repair must stay away.
+    start_server DW_WORKFLOW_TASK_TIMEOUT=10 DW_V2_TASK_REPAIR_LOOP_THROTTLE_SECONDS=3600
     echo "== repair_server"
     cargo test --locked --quiet --test repair_server -- --ignored || failed=1
     kill "$server"

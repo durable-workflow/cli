@@ -82,16 +82,25 @@ case "$sdk" in
     DW_CLI_BIN="$dw" "$work/venv/bin/pytest" tests/integration/ -v -rs
     ;;
   rust)
-    start_server
     export DURABLE_WORKFLOW_LOCAL_ISOLATED=1 DURABLE_WORKFLOW_SESSION_ISOLATED=1 \
       DURABLE_WORKFLOW_STICKY_ISOLATED=1 DURABLE_WORKFLOW_CAPACITY_ISOLATED=1
     DURABLE_WORKFLOW_EXPECT_SERVER_VERSION="$(sed -n 's/^release = "\(.*\)"$/\1/p' "$root/Cargo.toml")"
     export DURABLE_WORKFLOW_EXPECT_SERVER_VERSION
     failed=0
+    # Waits 60 seconds for a lease to end, which is how long one lasts by default.
+    # Then it repairs the run itself, so the Server's own repair must stay away.
+    start_server DW_WORKFLOW_TASK_TIMEOUT=10 DW_V2_TASK_REPAIR_LOOP_THROTTLE_SECONDS=3600
+    echo "== repair_server"
+    cargo test --locked --quiet --test repair_server -- --ignored || failed=1
+    kill "$server"
+    wait "$server" || true
+    rm -rf "$work/data"
+    start_server
     for path in tests/*_server.rs; do
       file="$(basename "$path" .rs)"
       skip=()
       case "$file" in
+        repair_server) continue ;;
         # Needs a Server with a small limit for a history transaction.
         history_limit_server) continue ;;
         # Needs a proxy in front of the Server.

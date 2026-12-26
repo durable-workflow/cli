@@ -63,6 +63,8 @@ case "$sdk" in
     # The settings are those of scripts/ci/live-tests.sh in sdk-php. Left out is
     # NativeTimeoutCleanupHistoryBudgetTest, which needs a Server with small limits
     # for the history.
+    # StagedPatchTest needs a Server with DW_WORKFLOW_TURN_ENROLLMENT, which is off
+    # by default. sdk-php runs both with such Servers.
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
     mkdir -p "$work/payloads"
     export DURABLE_WORKFLOW_EXTERNAL_PAYLOAD_ROOT="$work/payloads"
@@ -82,7 +84,7 @@ case "$sdk" in
         --env-file "$work/env" --volume "$PWD:$PWD" --volume "$work:$work" --workdir "$PWD" "$SDK_PHP_CI_IMAGE" php)
     fi
     "${php[@]}" vendor/bin/phpunit --testdox --display-skipped \
-      --exclude-filter NativeTimeoutCleanupHistoryBudgetTest tests/Integration
+      --exclude-filter 'NativeTimeoutCleanupHistoryBudgetTest|StagedPatchTest' tests/Integration
     ;;
   python)
     python -m venv "$work/venv"

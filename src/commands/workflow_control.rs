@@ -13,6 +13,7 @@ use crate::client::Context;
 use crate::commands::shared::{text, text_or, with_namespace, write_namespace_line};
 use crate::error::CliError;
 use crate::{compat, fields, formatter, output};
+use durable_workflow::RawRequest;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -129,15 +130,141 @@ pub fn archive(context: &Context, input: &Input) -> Result<i32, CliError> {
 }
 
 pub fn repair(context: &Context, input: &Input) -> Result<i32, CliError> {
+    let workflow_id = input.arg("workflow-id").filter(|id| !id.is_empty());
+    let all_blocked = input.flag("all-blocked");
+    let wake = input.flag("wake");
+    if all_blocked {
+        if workflow_id.is_some() {
+            return Err(CliError::Invalid(
+                "Pass either workflow-id or --all-blocked, not both.".into(),
+            ));
+        }
+        if input.opt("run-id").flatten().is_some() {
+            return Err(CliError::Invalid(
+                "--run-id cannot be used with --all-blocked.".into(),
+            ));
+        }
+        return bulk_repair(context, input, wake);
+    }
+    let workflow_id = workflow_id.ok_or_else(|| {
+        CliError::Invalid("workflow-id is required unless --all-blocked is used.".into())
+    })?;
+    if input.flag("dry-run")
+        || input.opt("type").flatten().is_some()
+        || input.opt("queue").flatten().is_some()
+        || input.opt("blocked-after").flatten().is_some()
+        || input.opt("blocked-before").flatten().is_some()
+        || input.opt("limit").flatten().is_some()
+    {
+        return Err(CliError::Invalid(
+            "Bulk repair filters (--type, --queue, --blocked-after, --blocked-before, --dry-run, --limit) require --all-blocked.".into(),
+        ));
+    }
     context.preflight()?;
-    let workflow_id = input.arg("workflow-id").unwrap_or_default();
-    let result = post(
-        context,
-        &["workflows", workflow_id, "repair"],
-        json!({}),
-        &format!("/workflows/{workflow_id}/repair"),
-    )?;
+    let (segments, path) = match input.opt("run-id").flatten() {
+        Some(run_id) => (
+            vec!["workflows", workflow_id, "runs", run_id, "repair"],
+            format!("/workflows/{workflow_id}/runs/{run_id}/repair"),
+        ),
+        None => (
+            vec!["workflows", workflow_id, "repair"],
+            format!("/workflows/{workflow_id}/repair"),
+        ),
+    };
+    let body = if wake {
+        json!({"wake": true})
+    } else {
+        json!({})
+    };
+    let result = post(context, &segments, body, &path)?;
     command_result(context, "Repair requested", &result)
+}
+
+fn bulk_repair(context: &Context, input: &Input, wake: bool) -> Result<i32, CliError> {
+    let mut body = Map::new();
+    if let Some(workflow_type) = input
+        .opt("type")
+        .flatten()
+        .filter(|value| !value.is_empty())
+    {
+        body.insert("workflow_type".into(), json!(workflow_type));
+    }
+    if let Some(queue) = input
+        .opt("queue")
+        .flatten()
+        .filter(|value| !value.is_empty())
+    {
+        body.insert("task_queue".into(), json!(queue));
+    }
+    if let Some(after) = input
+        .opt("blocked-after")
+        .flatten()
+        .filter(|value| !value.is_empty())
+    {
+        body.insert("blocked_after".into(), json!(after));
+    }
+    if let Some(before) = input
+        .opt("blocked-before")
+        .flatten()
+        .filter(|value| !value.is_empty())
+    {
+        body.insert("blocked_before".into(), json!(before));
+    }
+    if wake {
+        if body.contains_key("blocked_after") || body.contains_key("blocked_before") {
+            return Err(CliError::Invalid(
+                "--wake cannot be combined with --blocked-after or --blocked-before.".into(),
+            ));
+        }
+        body.insert("wake".into(), json!(true));
+    }
+    if input.flag("dry-run") {
+        body.insert("dry_run".into(), json!(true));
+    }
+    if let Some(limit) = input.number("limit", 1..=500)? {
+        body.insert("limit".into(), json!(limit));
+    }
+    context.preflight()?;
+    let result = with_namespace(
+        context.resource_request(
+            RawRequest::post(["workflows", "repair"]).json(Value::Object(body)),
+        )?,
+        &context.connection.namespace,
+        None,
+    );
+    if context.mode.machine_readable() {
+        output::print_json(&result);
+        return Ok(0);
+    }
+    let dry_run = result["dry_run"] == true;
+    formatter::writeln_out(if dry_run {
+        "<info>Bulk repair dry run</info>"
+    } else {
+        "<info>Bulk repair completed</info>"
+    });
+    write_namespace_line(&result);
+    formatter::writeln_out(&format!("  Matched: {}", result["matched"]));
+    if !dry_run {
+        formatter::writeln_out(&format!("  Processed: {}", result["processed"]));
+        formatter::writeln_out(&format!("  Repaired: {}", result["repaired"]));
+        formatter::writeln_out(&format!("  Not needed: {}", result["not_needed"]));
+        formatter::writeln_out(&format!("  Refused: {}", result["refused"]));
+    }
+    formatter::writeln_out(&format!("  Remaining: {}", result["remaining"]));
+    if let Some(runs) = result["runs"].as_array() {
+        for run in runs {
+            let workflow_id = text_or(run.get("workflow_id"), "-");
+            let outcome = text_or(run.get("outcome"), "-");
+            let reason = run.get("reason").and_then(Value::as_str);
+            match reason {
+                Some(reason) => {
+                    formatter::writeln_out(&format!("  - {workflow_id}: {outcome} ({reason})"))
+                }
+                None => formatter::writeln_out(&format!("  - {workflow_id}: {outcome}")),
+            }
+        }
+    }
+    Ok(0)
 }
 
 pub fn redrive(context: &Context, input: &Input) -> Result<i32, CliError> {

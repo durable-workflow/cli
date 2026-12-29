@@ -13739,18 +13739,18 @@
   },
   {
    "name": "workflow:repair",
-   "description": "Request repair of a workflow run",
-   "synopsis": "workflow:repair [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--json] [--] <workflow-id>",
+   "description": "Request repair of a workflow run or bulk-repair blocked runs",
+   "synopsis": "workflow:repair [-s|--server [SERVER]] [--namespace [NAMESPACE]] [--token [TOKEN]] [--tls-verify TLS-VERIFY] [--env ENV] [--output OUTPUT] [--run-id [RUN-ID]] [--wake] [--all-blocked] [-t|--type [TYPE]] [--queue [QUEUE]] [--blocked-after [BLOCKED-AFTER]] [--blocked-before [BLOCKED-BEFORE]] [--dry-run] [-l|--limit [LIMIT]] [--json] [--] [<workflow-id>]",
    "aliases": [],
    "hidden": false,
-   "help": "Ask the Server to schedule the next task of a workflow again, for example\nafter its task was lost, or after you have fixed code that couldn't be\nreplayed. Nothing in the history changes. If the workflow isn't stuck,\nnothing happens.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:repair chk-42</info>\n  <info>dw workflow:repair chk-42 --json</info>",
+   "help": "Ask the Server to schedule the next task of a workflow again, for example\nafter its task was lost, or after you have fixed code that couldn't be\nreplayed. Nothing in the history changes. If the workflow isn't stuck,\nnothing happens.\n\nPass <comment>--wake</comment> to schedule one new workflow task for a waiting run that has\nno open workflow task. Pass <comment>--all-blocked</comment> (instead of a workflow ID) to\nrepair many replay-blocked runs in one bounded request, optionally filtered by\ntype, queue, and blocked time.\n\n<comment>Examples:</comment>\n\n  <info>dw workflow:repair chk-42</info>\n  <info>dw workflow:repair chk-42 --wake</info>\n  <info>dw workflow:repair --all-blocked --type=orders --queue=default --dry-run</info>\n  <info>dw workflow:repair --all-blocked --type=orders --limit=100</info>",
    "definition": {
     "arguments": {
      "workflow-id": {
       "name": "workflow-id",
-      "is_required": true,
+      "is_required": false,
       "is_array": false,
-      "description": "Workflow ID",
+      "description": "Workflow ID (omit when using --all-blocked)",
       "default": null
      }
     },
@@ -13808,6 +13808,87 @@
       "is_multiple": false,
       "description": "Output format: table (human-readable), json (single JSON document), jsonl (one JSON object per line, for list commands)",
       "default": "table"
+     },
+     "run-id": {
+      "name": "--run-id",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Target a specific run ID",
+      "default": null
+     },
+     "wake": {
+      "name": "--wake",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Schedule a new workflow task for a waiting run that has no open workflow task",
+      "default": false
+     },
+     "all-blocked": {
+      "name": "--all-blocked",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Bulk-repair replay-blocked runs in the namespace (or waiting runs with --wake)",
+      "default": false
+     },
+     "type": {
+      "name": "--type",
+      "shortcut": "-t",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Bulk filter by workflow type",
+      "default": null
+     },
+     "queue": {
+      "name": "--queue",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Bulk filter by task queue",
+      "default": null
+     },
+     "blocked-after": {
+      "name": "--blocked-after",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Bulk filter: runs blocked at or after this RFC 3339 timestamp",
+      "default": null
+     },
+     "blocked-before": {
+      "name": "--blocked-before",
+      "shortcut": "",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Bulk filter: runs blocked at or before this RFC 3339 timestamp",
+      "default": null
+     },
+     "dry-run": {
+      "name": "--dry-run",
+      "shortcut": "",
+      "accept_value": false,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "List matching runs without repairing any run (requires --all-blocked)",
+      "default": false
+     },
+     "limit": {
+      "name": "--limit",
+      "shortcut": "-l",
+      "accept_value": true,
+      "is_value_required": false,
+      "is_multiple": false,
+      "description": "Maximum number of runs repaired per bulk request, 1 to 500 (100 if omitted)",
+      "default": null
      },
      "json": {
       "name": "--json",

@@ -1,7 +1,7 @@
 name: SDK live tests
 
-# Runs the live tests of the newest released SDKs against `dw server:start-dev`
-# from this commit. A new embedded Server, or another set of capabilities, can
+# Runs the live tests of the SDKs that go out with this version, at their commits in
+# scripts/ci/sdk-commits, against `dw server:start-dev` from this commit. A new embedded Server, or another set of capabilities, can
 # break a worker without any test of the CLI noticing (durable-workflow/cli#241).
 on:
   pull_request:
@@ -9,6 +9,7 @@ on:
     paths:
       - Cargo.lock
       - src/commands/start_dev.rs
+      - scripts/ci/sdk-commits
       - scripts/ci/sdk-live-tests.sh
       - scripts/ci/setup-sdk-php-container.sh
       - .github/workflows/sdk-live-tests.yml
@@ -84,17 +85,12 @@ jobs:
         with:
           name: dw
           path: bin
-      - name: Find the newest release of the SDK
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SDK: ${{ matrix.sdk }}
-        run: echo "SDK_TAG=$(gh api "repos/durable-workflow/sdk-$SDK/releases/latest" --jq .tag_name)" >> "$GITHUB_ENV"
       - name: Run the SDK's live tests
         env:
           SDK: ${{ matrix.sdk }}
         run: |
           chmod +x bin/dw
-          scripts/ci/sdk-live-tests.sh "$SDK" "$SDK_TAG" "$PWD/bin/dw" "$RUNNER_TEMP/live"
+          scripts/ci/sdk-live-tests.sh "$SDK" "$PWD/bin/dw" "$RUNNER_TEMP/live"
 
   # A job of its own, because Composer may run only behind steps without conditions.
   # The PHP container and these steps are the ones of sdk-php's own live tests.
@@ -107,14 +103,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
           persist-credentials: false
-      - name: Find the newest release of the SDK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: echo "SDK_TAG=$(gh api repos/durable-workflow/sdk-php/releases/latest --jq .tag_name)" >> "$GITHUB_ENV"
+      - name: Read the SDK's commit
+        run: echo "SDK_COMMIT=$(sed -n 's/^php //p' scripts/ci/sdk-commits)" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
           repository: durable-workflow/sdk-php
-          ref: ${{ env.SDK_TAG }}
+          ref: ${{ env.SDK_COMMIT }}
           path: sdk-php
           persist-credentials: false
       - name: Check out the fixed APT prerequisite
@@ -147,4 +141,4 @@ jobs:
       - name: Run the SDK's live tests
         run: |
           chmod +x bin/dw
-          scripts/ci/sdk-live-tests.sh php "$SDK_TAG" "$PWD/bin/dw" "$RUNNER_TEMP/live" "$PWD/sdk-php"
+          scripts/ci/sdk-live-tests.sh php "$PWD/bin/dw" "$RUNNER_TEMP/live" "$PWD/sdk-php"

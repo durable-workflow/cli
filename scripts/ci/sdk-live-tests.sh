@@ -119,6 +119,8 @@ case "$sdk" in
         # Ask a PHP script inside the old PHP Server for a cancellation.
         cooperative_server)
           skip=(server_scope_cleanup_ server_scope_descendant_ server_scope_group_ server_scope_try_stops server_scope_wait_stops) ;;
+        # In 6.19.0, a run stands still when it goes on after this test's last step.
+        cancellation_scope_server) skip=(server_scope_delivers_at_a_selection_handle) ;;
         # Needs a run that another program has prepared.
         sdk_behavior_flags_server) continue ;;
         # Accepts only Server 3.11.0.

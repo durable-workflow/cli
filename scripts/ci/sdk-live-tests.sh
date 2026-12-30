@@ -55,9 +55,9 @@ case "$sdk" in
     DW_TEST_SERVER_URL="$DURABLE_WORKFLOW_SERVER_URL" DW_TEST_SERVER_TOKEN="$token" \
       go test -count=1 -v -run '^TestPublishedServer' ./worker
     cd workflowtest
-    # Up to v1.27.0, this test sends a memo key of NUL characters and expects the
-    # answer for a long key. Server 3.78.0 refuses the NUL first (server#2217).
-    DW_TEST_DEV_SERVER=1 go test -count=1 -v -skip '^TestPublishedDevServerAppliesTheStartOptions$' ./...
+    # Up to v1.29.0, this test sends a signal that its workflow doesn't declare to a
+    # run that has continued as new. Server 3.81.0 refuses it there, too.
+    DW_TEST_DEV_SERVER=1 go test -count=1 -v -skip '^TestPublishedDevServerExposesTheWorkflowIdentity$' ./...
     ;;
   php)
     # The settings are those of scripts/ci/live-tests.sh in sdk-php. Left out is
@@ -119,6 +119,8 @@ case "$sdk" in
         # Ask a PHP script inside the old PHP Server for a cancellation.
         cooperative_server)
           skip=(server_scope_cleanup_ server_scope_descendant_ server_scope_group_ server_scope_try_stops server_scope_wait_stops) ;;
+        # In 6.19.0, a run stands still when it goes on after this test's last step.
+        cancellation_scope_server) skip=(server_scope_delivers_at_a_selection_handle) ;;
         # Needs a run that another program has prepared.
         sdk_behavior_flags_server) continue ;;
         # Accepts only Server 3.11.0.

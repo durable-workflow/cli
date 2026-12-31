@@ -1,4 +1,5 @@
 //! The built dw starts a real native Server without any external executables.
+use base64::Engine;
 use serde_json::Value;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -313,6 +314,40 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
         )),
         "{output}"
     );
+}
+
+/// A payload may nest 1,024 levels. A debug build needs more stack for each, so
+/// this uses 500, which is still far more than 2 MiB of stack can take.
+#[test]
+fn takes_and_describes_an_input_that_nests_deeply() {
+    const LEVELS: usize = 500;
+    let project = Project::new();
+    let server = DevServer::start(&project, &[]);
+    // Avro: the schema's fingerprint, then an array of one item per level.
+    let mut bytes = vec![0xc3, 0x01, 0xe2, 0xa3, 0x3d, 0xff, 0x55, 0x80, 0x22, 0x37];
+    bytes.extend([0x0c, 0x02].repeat(LEVELS));
+    bytes.extend(vec![0; LEVELS + 1]);
+    let blob = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let started = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{}/api/workflows", server.url))
+            .bearer_auth("dev-token")
+            .header("X-Durable-Workflow-Control-Plane-Version", "2")
+            .json(&serde_json::json!({
+                "workflow_id": "deep", "workflow_type": "dev.example", "task_queue": "default",
+                "input": {"codec": "avro", "blob": blob},
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    });
+    assert_eq!(started.as_u16(), 201);
+    let described = project.client(&server, &["workflow:describe", "deep"]);
+    assert_eq!(described["input_envelope"]["blob"], blob, "{described}");
 }
 
 /// The scripts from `dw scaffold` need these. The development Server offers

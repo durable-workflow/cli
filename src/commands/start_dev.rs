@@ -205,6 +205,10 @@ fn data_error(error: std::io::Error) -> CliError {
     CliError::Failure(format!("Cannot use development data safely: {error}"))
 }
 
+/// Stack for each thread of the Server, as in its own binary: it walks nested
+/// payloads recursively, and with Tokio's 2 MiB a deep one ends the process.
+const THREAD_STACK_BYTES: usize = 64 * 1024 * 1024;
+
 pub fn run(input: &Input) -> Result<i32, CliError> {
     let mut settings = Settings::parse(input)?;
     let data = Data::open(&settings.directory).map_err(data_error)?;
@@ -214,6 +218,7 @@ pub fn run(input: &Input) -> Result<i32, CliError> {
     data.enter().map_err(data_error)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .thread_stack_size(THREAD_STACK_BYTES)
         .enable_all()
         .build()
         .map_err(|error| {

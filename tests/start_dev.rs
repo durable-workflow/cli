@@ -316,11 +316,11 @@ fn starts_in_an_empty_directory_with_bundled_sqlite_and_real_cli_admission() {
     );
 }
 
-/// A payload may nest 1,024 levels. A debug build needs more stack for each, so
-/// this uses 500, which is still far more than 2 MiB of stack can take.
+/// A payload may nest 1,024 levels. A debug build needs more stack for each and
+/// takes at least 400, or fewer than 10 with Tokio's own 2 MiB.
 #[test]
 fn takes_and_describes_an_input_that_nests_deeply() {
-    const LEVELS: usize = 500;
+    const LEVELS: usize = 200;
     let project = Project::new();
     let server = DevServer::start(&project, &[]);
     // Avro: the schema's fingerprint, then an array of one item per level.

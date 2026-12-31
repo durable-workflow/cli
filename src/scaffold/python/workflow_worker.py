@@ -213,7 +213,7 @@ def history(path, fence, task):
     """The workflow's events, from every page."""
     events, page = [], task
     while True:
-        if has_binary(page):
+        if has_binary(page["history_events"]):
             raise ValueError("the Server sent binary Avro")
         events += page["history_events"]
         cursor = page.get("next_history_page_token")

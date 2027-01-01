@@ -1,7 +1,8 @@
 name: SDK live tests
 
-# Runs the live tests of the SDKs that go out with this version, at their commits in
-# scripts/ci/sdk-commits, against `dw server:start-dev` from this commit. A new embedded Server, or another set of capabilities, can
+# Runs a selection of the live tests of the SDKs that go out with this version, at their
+# commits in scripts/ci/sdk-commits, against `dw server:start-dev` from this commit. The
+# Server in dw is a build of its own, with its own settings and storage: a fault there can
 # break a worker without any test of the CLI noticing (durable-workflow/cli#241).
 on:
   pull_request:
@@ -43,9 +44,12 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4  # stable
         with:
           toolchain: 1.99.0
-      # The release build, as published. The Server in a development build is so slow
-      # that runs with thousands of steps exceed the time limits of the tests.
+      # A development build is so slow that runs with thousands of steps exceed the time
+      # limits of the tests, and the published one takes too long to build.
       - run: cargo build --release --locked
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: dw
@@ -56,7 +60,7 @@ jobs:
     name: ${{ matrix.sdk }}
     needs: [build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +101,7 @@ jobs:
     name: php
     needs: [build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:

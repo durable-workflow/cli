@@ -45,11 +45,12 @@ jobs:
         with:
           toolchain: 1.99.0
       # A development build is so slow that runs with thousands of steps exceed the time
-      # limits of the tests. Without link-time optimization, the build takes half the time.
+      # limits of the tests, and the published one takes too long to build.
       - run: cargo build --release --locked
         env:
           CARGO_PROFILE_RELEASE_LTO: 'false'
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         with:
           name: dw

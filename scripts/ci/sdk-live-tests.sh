@@ -78,7 +78,10 @@ case "$sdk" in
       php=(docker run --rm --init --network host --memory 4g --user "$(id -u):$(id -g)" --env HOME=/tmp
         --env-file "$work/env" --volume "$PWD:$PWD" --volume "$work:$work" --workdir "$PWD" "$SDK_PHP_CI_IMAGE" php)
     fi
+    # Left out: each large value a second time in an activity process, and what the worker
+    # does while the storage is away. Neither depends on the Server's build.
     "${php[@]}" vendor/bin/phpunit --testdox --display-skipped --fail-on-skipped \
+      --filter '/^(?!.*(in a process of its own|RunsOnceWhileTheStorageIsAway))/' \
       tests/Integration/{ActivityFailure,ChildWorkflow,ExternalPayloadDecodeRecovery,ExternalSignal}Test.php \
       tests/Integration/{LargeValue,LocalActivityPlaces,MessageStream,NativeSelectionPair}Test.php \
       tests/Integration/{NativeWorkerSessionCapability,OrdinaryCalls,PortableMemoRestart,UpdateFailure}Test.php
@@ -87,11 +90,10 @@ case "$sdk" in
     python -m venv "$work/venv"
     "$work/venv/bin/pip" install --quiet -e '.[dev]'
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
-    cd tests/integration
     DW_CLI_BIN="$dw" "$work/venv/bin/pytest" -v -rs --durations=10 \
-      test_{child_workflow_id,deepest_values,failure_reporting,local_activity,memo_restart}.py \
-      test_{namespace_external_storage,polyglot,selection_pairs,signal_external_workflow,smoke}.py \
-      test_{sticky_execution,too_much_in_one_task,worker_session,worker_task_families}.py
+      tests/integration/test_{child_workflow_id,deepest_values,failure_reporting,local_activity,memo_restart}.py \
+      tests/integration/test_{namespace_external_storage,polyglot,selection_pairs,signal_external_workflow}.py \
+      tests/integration/test_{smoke,sticky_execution,too_much_in_one_task,worker_session,worker_task_families}.py
     ;;
   rust)
     start_server DW_WORKFLOW_TASK_TIMEOUT=10
@@ -107,12 +109,12 @@ case "$sdk" in
   typescript)
     npm ci --ignore-scripts --no-audit --no-fund
     start_server
-    cd test/integration
     DW_SERVER_URL="$DURABLE_WORKFLOW_SERVER_URL" DW_SERVER_TOKEN="$token" \
       node --test --test-reporter=spec --test-concurrency=1 \
-      {child-retries,corpus,external-payloads,external-signals,features,large-steps-before-local}.integration.ts \
-      {large-values,local-activities,many-steps,message-streams,service-operations}.integration.ts \
-      {start-schedules,test-environment,worker-sessions,workflow-streams}.integration.ts
+      test/integration/{child-retries,corpus,external-payloads,external-signals,features}.integration.ts \
+      test/integration/{large-steps-before-local,large-values,local-activities,many-steps}.integration.ts \
+      test/integration/{message-streams,service-operations,start-schedules}.integration.ts \
+      test/integration/{test-environment,worker-sessions,workflow-streams}.integration.ts
     ;;
   *)
     echo "unknown SDK: $sdk" >&2

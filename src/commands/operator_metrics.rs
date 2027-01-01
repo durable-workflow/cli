@@ -233,18 +233,12 @@ fn projections(projections: &Value) {
 }
 
 fn workers(workers: &Value) {
-    let required = text_or(workers.get("required_compatibility"), "(unset)");
     let active = int(workers, "active_workers");
     let scopes = int(workers, "active_worker_scopes");
-    let supporting = int(workers, "active_workers_supporting_required");
-    out("<info>Worker compatibility fleet</info>");
-    out(&format!("  Required compatibility: {required}"));
+    out("<info>Workers</info>");
     out(&format!(
-        "  Active workers:         {active} ({scopes} queue scopes, {supporting} supporting required)"
+        "  Active workers: {active} ({scopes} queue scopes)"
     ));
-    if active > 0 && supporting == 0 {
-        out("  <comment>No active worker supports the required compatibility marker — new ready tasks will remain claim-blocked.</comment>");
-    }
     let fleet = fields::items(workers.get("fleet"));
     let mut rows = Vec::new();
     for entry in fleet {
@@ -253,22 +247,13 @@ fn workers(workers: &Value) {
             field("worker_id", ""),
             field("connection", "-"),
             field("queue", "-"),
-            list(entry.get("supported")).unwrap_or_else(|| "-".into()),
-            yes_no(entry.get("supports_required")).into(),
             string(entry, "recorded_at").unwrap_or_else(|| "-".into()),
         ]);
     }
     if !rows.is_empty() {
         out("");
         out(&output::render_table(
-            &[
-                "Worker",
-                "Connection",
-                "Queue",
-                "Supported",
-                "Supports required",
-                "Recorded",
-            ],
+            &["Worker", "Connection", "Queue", "Recorded"],
             &rows,
         ));
     }

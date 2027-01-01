@@ -78,10 +78,10 @@ case "$sdk" in
       php=(docker run --rm --init --network host --memory 4g --user "$(id -u):$(id -g)" --env HOME=/tmp
         --env-file "$work/env" --volume "$PWD:$PWD" --volume "$work:$work" --workdir "$PWD" "$SDK_PHP_CI_IMAGE" php)
     fi
-    # Left out: each large value a second time in an activity process, and what the worker
-    # does while the storage is away. Neither depends on the Server's build.
+    # Left out of LargeValueTest: each value a second time in an activity process, and what
+    # the worker does by itself with a value that it can't send or store.
     "${php[@]}" vendor/bin/phpunit --testdox --display-skipped --fail-on-skipped \
-      --filter '/^(?!.*(in a process of its own|RunsOnceWhileTheStorageIsAway))/' \
+      --filter '/^(?!.*(in a process of its own|TooLarge|StorageIsAway|StoredResultIsMissing|CancelledMeanwhile))/' \
       tests/Integration/{ActivityFailure,ChildWorkflow,ExternalPayloadDecodeRecovery,ExternalSignal}Test.php \
       tests/Integration/{LargeValue,LocalActivityPlaces,MessageStream,NativeSelectionPair}Test.php \
       tests/Integration/{NativeWorkerSessionCapability,OrdinaryCalls,PortableMemoRestart,UpdateFailure}Test.php

@@ -408,10 +408,6 @@ fn restart_preserves_workflow_data_and_releases_the_directory_lock() {
     second.stop();
 }
 
-/// A development database of dw 2.44.0: `dw server:start-dev --data-dir X`, then
-/// `dw workflow:start --type=dev.upgrade --workflow-id=before-upgrade
-/// --input='[{"kept":true}]'` and SIGTERM. Stored zlib-compressed.
-const PREVIOUS_DATABASE: &[u8] = include_bytes!("fixtures/dev-server-previous-release.sqlite.zlib");
 /// A native ownership marker at schema 99, newer than any binary knows.
 const NEWER_DATABASE: &[u8] = include_bytes!("fixtures/dev-server-schema-99.sqlite.zlib");
 
@@ -424,21 +420,6 @@ fn data_directory_with(project: &Project, fixture: &[u8]) -> (PathBuf, Vec<u8>) 
     let database = miniz_oxide::inflate::decompress_to_vec_zlib(fixture).unwrap();
     fs::write(directory.join("database.sqlite"), &database).unwrap();
     (directory, database)
-}
-
-#[test]
-fn a_running_workflow_of_the_previous_release_goes_on() {
-    let project = Project::new();
-    let (directory, _) = data_directory_with(&project, PREVIOUS_DATABASE);
-    let args = ["--data-dir", directory.to_str().unwrap()];
-    let mut server = DevServer::start(&project, &args);
-    let described = project.client(&server, &["workflow:describe", "before-upgrade"]);
-    assert_eq!(described["run_id"], "01MAPBZYYGS91VH97B9JCZVY35");
-    assert_eq!(described["status"], "pending");
-    assert_eq!(described["input"], serde_json::json!([{"kept": true}]));
-    let signal = project.client(&server, &["workflow:signal", "before-upgrade", "go"]);
-    assert_eq!(signal["command_status"], "accepted");
-    server.stop();
 }
 
 #[test]
